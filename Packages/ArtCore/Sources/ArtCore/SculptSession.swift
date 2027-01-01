@@ -45,6 +45,10 @@ public final class SculptSession {
     }
     public private(set) var cursor: Cursor?
 
+    /// Things a person has now done with their fingers, so the app can stop explaining them.
+    public enum Skill: String, CaseIterable, Sendable { case sculpt, turn, moveView, undo }
+    public private(set) var practiced: Set<Skill> = []
+
     private var touches = TouchInterpreter()
     private var live: LiveStroke?
     private struct LiveStroke {
@@ -92,6 +96,7 @@ public final class SculptSession {
     /// thumb can hold the brush while the other turns.
     public func turn(by drag: Vec2) {
         flight = nil
+        practiced.insert(.turn)
         camera.orbit(by: drag)
     }
 
@@ -102,8 +107,11 @@ public final class SculptSession {
             case .strokeMoved(let p): moveStroke(p)
             case .strokeEnded: endStroke()
             case .strokeCancelled: cancelStroke()
-            case .orbit(let d): camera.orbit(by: d)
+            case .orbit(let d):
+                practiced.insert(.turn)
+                camera.orbit(by: d)
             case .panZoom(let drag, let scale, let center):
+                practiced.insert(.moveView)
                 camera.pan(by: drag, viewport)
                 camera.zoom(by: scale, around: center, viewport)
             case .doubleTap(let p):
@@ -112,7 +120,9 @@ public final class SculptSession {
                 } else {
                     frameAll(animated: true)
                 }
-            case .undo: undo()
+            case .undo:
+                practiced.insert(.undo)
+                undo()
             case .redo: redo()
             }
         }
@@ -260,7 +270,10 @@ public final class SculptSession {
         }
         current.stroke.finishBatch()
         if current.ended, current.waiting.isEmpty {
-            if let delta = current.stroke.finish() { document.record(delta, on: activeID) }
+            if let delta = current.stroke.finish() {
+                practiced.insert(.sculpt)
+                document.record(delta, on: activeID)
+            }
             live = nil
             cursor = nil
         } else {
@@ -342,6 +355,9 @@ public final class SculptSession {
         document.perform(.mesh(activeID, new))
         return true
     }
+
+    /// Forgets what has been practiced, to explain it all again.
+    public func forgetPractice() { practiced = [] }
 
     private func keepActiveObject() {
         if document.meshes[activeID] == nil,

@@ -73,6 +73,15 @@ struct BrushDial: View {
             Circle()
                 .fill(.white.opacity(0.28))
                 .frame(width: dotSize, height: dotSize)
+            // Small arrows, so it looks like something to push up and down.
+            VStack {
+                Image(systemName: "chevron.compact.up")
+                Spacer()
+                Image(systemName: "chevron.compact.down")
+            }
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.white.opacity(0.75))
+            .padding(.vertical, 11)
             if brush.kind.canReverse {
                 Image(systemName: brush.reversed ? "minus" : "plus")
                     .font(.system(size: 17, weight: .semibold))
@@ -88,6 +97,7 @@ struct BrushDial: View {
                 .onChanged { drag in adjust(drag.translation) }
                 .onEnded { drag in
                     if isSideways == nil { flip() }
+                    if isSideways == false { studio.learn(.size) }
                     start = nil
                     isSideways = nil
                     withAnimation(.easeOut(duration: 0.25)) { studio.isAdjustingBrush = false }
@@ -111,7 +121,7 @@ struct BrushDial: View {
     private var dotSize: CGFloat {
         let range = Brush.radiusRange
         let share = (studio.brush.screenRadius - range.lowerBound) / (range.upperBound - range.lowerBound)
-        return 10 + 34 * CGFloat(share.squareRoot())
+        return 10 + 26 * CGFloat(share.squareRoot())
     }
 
     private func adjust(_ move: CGSize) {
@@ -137,6 +147,13 @@ struct BrushDial: View {
     }
 
     private func flip() {
-        if studio.brush.kind.canReverse { withAnimation { studio.brush.reversed.toggle() } }
+        let kind = studio.brush.kind
+        guard kind.canReverse else {
+            studio.tell("\(kind.title) works one way. Drag this dial for size.")
+            return
+        }
+        withAnimation { studio.brush.reversed.toggle() }
+        studio.learn(.dig)
+        studio.tell("\(kind.title): \(studio.brush.reversed ? kind.directions.1 : kind.directions.0)", for: 1.4)
     }
 }

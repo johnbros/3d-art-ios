@@ -41,16 +41,28 @@ final class Studio {
         set { withMutation(keyPath: \.brush) { session.brush = newValue } }
     }
     var mirror = true {
-        didSet { session.mirror = mirror }
+        didSet {
+            session.mirror = mirror
+            tell(mirror ? "Mirror on: both sides change together" : "Mirror off: only the side you touch changes")
+        }
     }
     var showsBubble = true
     var raisesBrush = false {
-        didSet { session.raise = raisesBrush ? 76 : 0 }
+        didSet {
+            session.raise = raisesBrush ? 76 : 0
+            tell(raisesBrush ? "The brush now works just above your finger" : "The brush is back under your finger")
+        }
     }
     var showsSpeed = false {
         // A resting picture has to start drawing again to have a speed.
         didSet { wake() }
     }
+    /// What has been tried so far. Lessons end by doing them, in any order.
+    private(set) var learned: Set<Lesson> = Lesson.remembered
+    /// A short line that confirms what a button just did.
+    private(set) var notice: String?
+    @ObservationIgnored private var noticeTimer: Task<Void, Never>?
+
     /// The size ring shown while the brush dial is turned.
     var isAdjustingBrush = false
 
@@ -69,7 +81,8 @@ final class Studio {
         // Tests start from a clean ball.
         if ProcessInfo.processInfo.arguments.contains("-startFresh") {
             try? FileManager.default.removeItem(at: folder)
-            UserDefaults.standard.removeObject(forKey: "hasSculpted")
+            Lesson.forget()
+            learned = []
         }
         store = ArtStore(folder: folder)
     }
@@ -160,6 +173,7 @@ final class Studio {
         update(\.isStroking, session.isStroking)
         update(\.triangleCount, session.mesh?.triangleCount ?? 0)
         update(\.bubble, makeBubble())
+        for skill in session.practiced { learn(Lesson(skill)) }
         if session.document.revision != seenRevision {
             seenRevision = session.document.revision
             if isOpen { scheduleSave() }
@@ -180,9 +194,44 @@ final class Studio {
             diameter: Self.bubbleDiameter, magnification: 1.7)
     }
 
+    // MARK: Explaining
+
+    /// The next thing to show someone, or nil once they have tried everything.
+    var lesson: Lesson? { isOpen ? Lesson.allCases.first { !learned.contains($0) } : nil }
+
+    func learn(_ lesson: Lesson) {
+        guard !learned.contains(lesson) else { return }
+        withAnimation(.snappy) { _ = learned.insert(lesson) }
+        Lesson.remember(learned)
+        if self.lesson == nil { tell("That's all of it. Double tap a spot to move in close.", for: 6) }
+    }
+
+    func skipLessons() {
+        withAnimation(.snappy) { learned = Set(Lesson.allCases) }
+        Lesson.remember(learned)
+    }
+
+    func startLessons() {
+        session.forgetPractice()
+        withAnimation(.snappy) { learned = [] }
+        Lesson.remember(learned)
+    }
+
+    func tell(_ text: String, for seconds: Double = 2.6) {
+        withAnimation(.snappy) { notice = text }
+        noticeTimer?.cancel()
+        noticeTimer = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { withAnimation(.easeOut) { notice = nil } }
+        }
+    }
+
     // MARK: Commands
 
-    func undo() { command { $0.undo() } }
+    func undo() {
+        learn(.undo)
+        command { $0.undo() }
+    }
     func redo() { command { $0.redo() } }
     func frameAll() { command { $0.frameAll(animated: true) } }
     func turn(by drag: CGSize) {
@@ -212,7 +261,10 @@ final class Studio {
         let snapshot = old.snapshot(), revision = old.revision
         work {
             let finer = await Self.refine(snapshot)
-            _ = self.session.replaceMesh(old, revision: revision, with: finer)
+            guard self.session.replaceMesh(old, revision: revision, with: finer) else { return }
+            self.tell(self.session.canAddDetail
+                ? "Finer clay: brushes can now make smaller marks"
+                : "Finer clay: this is as fine as it goes for now")
         }
     }
 

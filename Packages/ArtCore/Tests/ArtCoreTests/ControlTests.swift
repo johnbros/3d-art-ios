@@ -276,6 +276,23 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         #expect(s.mesh!.makeMesh() != before)
     }
 
+    @Test func practiceIsNoticedOnlyOnceItWorks() {
+        let s = session()
+        s.touchBegan(.init(id: 1, point: phone.center, time: 0))
+        s.touchEnded(.init(id: 1, point: phone.center, time: 0.05))
+        #expect(s.practiced.isEmpty)
+        drag(s, from: phone.center, to: phone.center + Vec2(50, 0), at: 1)
+        #expect(s.practiced == [.sculpt])
+        drag(s, from: Vec2(20, 640), to: Vec2(120, 640), at: 2)
+        #expect(s.practiced == [.sculpt, .turn])
+        s.touchBegan(.init(id: 1, point: Vec2(100, 300), time: 3))
+        s.touchBegan(.init(id: 2, point: Vec2(200, 300), time: 3.01))
+        for i in 1...5 { s.touchMoved(.init(id: 2, point: Vec2(200 + Float(i) * 10, 300), time: 3 + Double(i) * 0.02)) }
+        #expect(s.practiced == [.sculpt, .turn, .moveView])
+        s.forgetPractice()
+        #expect(s.practiced.isEmpty)
+    }
+
     @Test func twoFingerTapUndoesWithoutLeavingAMark() {
         let s = session()
         let before = s.mesh!.makeMesh()
