@@ -28,6 +28,11 @@ extension XCTestCase {
         sleep(2)
     }
 
+    /// Waits for a finished picture to come up.
+    @MainActor func seePicture(_ app: XCUIApplication, for seconds: TimeInterval) -> Bool {
+        app.buttons["Done"].waitForExistence(timeout: seconds)
+    }
+
     /// A menu item by its title. Its label can go on with a line of explanation.
     @MainActor func menuItem(_ title: String, _ app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch

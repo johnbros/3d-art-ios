@@ -438,7 +438,7 @@ extension ArtDocument {
         func put(_ item: Exchange.Item, as id: ObjectID, name: String) {
             var object = SceneObject(
                 id: id, name: name, transform: item.transform, mirrors: item.mirrors, content: .mesh)
-            if let old = scene[id] { object.parent = old.parent; object.isVisible = old.isVisible; object.isLocked = old.isLocked; object.source = old.source; object.sourceChanged = old.sourceChanged }
+            if let old = scene[id] { object.parent = old.parent; object.isVisible = old.isVisible; object.isLocked = old.isLocked; object.source = old.source; object.sourceChanged = old.sourceChanged; object.stretch = old.stretch; object.skeleton = old.skeleton }
             scene[id] = object
             changes.append(.mesh(id, plan.built[item.id]!))
         }
