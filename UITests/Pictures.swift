@@ -25,17 +25,6 @@ extension XCTestCase {
         sleep(2)
     }
 
-    /// Waits for a finished picture to come up. The system shows it, over everything else.
-    @MainActor func seePicture(_ app: XCUIApplication, for seconds: TimeInterval) -> Bool {
-        let mode = app.buttons["mode-scene"]
-        let end = Date.now + seconds
-        while Date.now < end {
-            sleep(3)
-            if !mode.exists || !mode.isHittable { return true }
-        }
-        return false
-    }
-
     /// A menu item by its title. Its label can go on with a line of explanation.
     @MainActor func menuItem(_ title: String, _ app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch

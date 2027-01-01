@@ -131,8 +131,6 @@ public struct Quat: Equatable, Sendable, Codable {
         self = Quat(x: c.x, y: c.y, z: c.z, w: 1 + d).normalized
     }
 
-    public func dot(_ o: Quat) -> Float { x * o.x + y * o.y + z * o.z + w * o.w }
-
     public var inverse: Quat { Quat(x: -x, y: -y, z: -z, w: w) }
 
     public static func * (a: Quat, b: Quat) -> Quat {
