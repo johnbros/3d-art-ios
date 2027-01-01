@@ -1,0 +1,97 @@
+import ArtCore
+import SwiftUI
+
+/// A small drawing of what a brush does to a surface, seen from the side.
+struct BrushGlyph: Shape {
+    let kind: BrushKind
+    var reversed = false
+
+    func path(in rect: CGRect) -> Path {
+        // Drawn in a box 24 wide and 24 tall, with the surface near y = 15.
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x / 24 * rect.width, y: rect.minY + y / 24 * rect.height)
+        }
+        var path = Path()
+        switch kind {
+        case .build:
+            path.move(to: p(2, 15))
+            path.addLine(to: p(5, 15))
+            path.addCurve(to: p(12, reversed ? 22 : 6), control1: p(9, 15), control2: p(8, reversed ? 22 : 6))
+            path.addCurve(to: p(19, 15), control1: p(16, reversed ? 22 : 6), control2: p(15, 15))
+            path.addLine(to: p(22, 15))
+        case .smooth:
+            path.move(to: p(2, 9))
+            path.addQuadCurve(to: p(7, 9), control: p(4.5, 3))
+            path.addQuadCurve(to: p(12, 9), control: p(9.5, 15))
+            path.addQuadCurve(to: p(17, 9), control: p(14.5, 3))
+            path.addQuadCurve(to: p(22, 9), control: p(19.5, 15))
+            path.move(to: p(2, 18))
+            path.addQuadCurve(to: p(22, 18), control: p(12, 15.5))
+        case .grab:
+            path.move(to: p(2, 19))
+            path.addCurve(to: p(15, 5), control1: p(11, 19), control2: p(8, 7))
+            path.addCurve(to: p(17, 19), control1: p(21, 4), control2: p(13, 15))
+            path.addLine(to: p(22, 19))
+        case .crease:
+            let tip: CGFloat = reversed ? 5 : 21
+            path.move(to: p(2, 13))
+            path.addCurve(to: p(12, tip), control1: p(10, 13), control2: p(11, 14))
+            path.addCurve(to: p(22, 13), control1: p(13, 14), control2: p(14, 13))
+        case .flatten:
+            path.move(to: p(2, 17))
+            path.addQuadCurve(to: p(7, 11), control: p(5, 17))
+            path.addLine(to: p(17, 11))
+            path.addQuadCurve(to: p(22, 17), control: p(19, 17))
+            path.move(to: p(7, 6))
+            path.addLine(to: p(17, 6))
+        case .inflate:
+            let r: CGFloat = reversed ? 4 : 6.5
+            path.addEllipse(in: CGRect(origin: p(12 - r, 12 - r), size: CGSize(
+                width: r * 2 / 24 * rect.width, height: r * 2 / 24 * rect.height)))
+            for i in 0..<8 {
+                let a = CGFloat(i) * .pi / 4
+                path.move(to: p(12 + cos(a) * 8.8, 12 + sin(a) * 8.8))
+                path.addLine(to: p(12 + cos(a) * 11, 12 + sin(a) * 11))
+            }
+        }
+        return path
+    }
+}
+
+extension BrushKind {
+    var title: String {
+        switch self {
+        case .build: "Build"
+        case .smooth: "Smooth"
+        case .grab: "Grab"
+        case .crease: "Crease"
+        case .flatten: "Flatten"
+        case .inflate: "Inflate"
+        }
+    }
+
+    /// What the brush does when pushed the usual way and the other way.
+    var directions: (String, String) {
+        switch self {
+        case .build: ("Add", "Dig")
+        case .crease: ("Cut", "Ridge")
+        case .inflate: ("Swell", "Shrink")
+        case .smooth, .grab, .flatten: ("", "")
+        }
+    }
+}
+
+extension StartingShape {
+    var title: String { rawValue.capitalized }
+
+    var symbol: String {
+        switch self {
+        case .ball: "circle"
+        case .egg: "oval.portrait"
+        case .block: "cube"
+        case .tube: "cylinder"
+        case .cone: "cone"
+        case .ring: "circle.circle"
+        }
+    }
+}

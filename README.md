@@ -1,1 +1,47 @@
-# 3d-art-ios
+# 3D Art for iPhone
+
+A native app for making 3D art with your fingers: drawing, sculpting, painting, building
+scenes, and animating, with work that moves to and from Blender. It is designed for the
+iPhone 18 Pro.
+
+It is at its first stage. Today you can sculpt one form. [docs/DESIGN.md](docs/DESIGN.md)
+describes the whole app and the order it gets built in.
+
+## Run it on your phone
+
+You need Xcode 27 and an iPhone on iOS 27.
+
+1. Copy `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and put your Apple team
+   ID in it. Git ignores that file. (Picking a team in Xcode's Signing tab also works, but
+   writes the ID into the project file.)
+2. Open `Art3D.xcodeproj`, choose your iPhone, and press Run.
+
+Run builds the optimized version on purpose, because sculpting in an unoptimized build feels
+many times slower. To step through code, set Run to Debug in the scheme.
+
+If Xcode says the Metal toolchain is missing, let it download it, or run
+`xcodebuild -downloadComponent MetalToolchain`.
+
+## Controls
+
+| To do this | Do that |
+| --- | --- |
+| Sculpt | Drag on the model |
+| Turn the model | Drag beside it, or drag the globe dial |
+| Slide and zoom | Two fingers |
+| Move in on a spot | Double tap it |
+| See the whole model | Double tap beside it, or tap the globe dial |
+| Undo, redo | Two-finger tap, three-finger tap, or the buttons |
+| Brush size | Drag the brush dial up or down |
+| Brush strength | Drag the brush dial sideways |
+| Add or dig | Tap the brush dial |
+
+While you sculpt, a bubble above your finger shows what the finger covers.
+
+## What is where
+
+- `Packages/ArtCore`: the shared 3D core. No Apple frameworks, so its tests run anywhere:
+  `swift test --package-path Packages/ArtCore`. To time it:
+  `swift run -c release --package-path Packages/ArtCore ArtBench`.
+- `App`: the screen, the controls, and the Metal renderer.
+- `UITests`: uses the app like a finger would, in the simulator, and keeps pictures.

@@ -1,0 +1,7 @@
+// Settings for the app. Your own signing team goes in Config/Local.xcconfig, which git
+// ignores, so it never ends up in this repository.
+DEVELOPMENT_TEAM =
+#include? "Local.xcconfig"
+
+// The team is part of the ID so that it is free to register whoever builds the app.
+PRODUCT_BUNDLE_IDENTIFIER = app.art3d.dev$(DEVELOPMENT_TEAM)

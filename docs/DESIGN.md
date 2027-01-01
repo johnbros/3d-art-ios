@@ -1,0 +1,211 @@
+# Design
+
+A full 3D art tool for the iPhone, for people who may not be artists. It is designed for the
+iPhone 18 Pro: a 6.3-inch screen, fingers only, held in one or two hands.
+
+It has six parts, and all of them are the goal. The build order below decides what comes
+first, not what gets left out.
+
+| Part | What it does |
+| --- | --- |
+| Draw | Sketch in 2D, in 3D space, or on a surface |
+| Sculpt | Start from simple shapes, then work in down to faces and hands |
+| Paint | Put color and materials on the model, glass included |
+| Scenes | Arrange many objects, lights and cameras, and make finished pictures |
+| Animate | Move objects over time, then skeletons and posing |
+| Share | Work with Blender in both directions, and send models in Messages |
+
+Words used here: a **mesh** is a surface made of points joined into faces. A **chunk** is a
+few hundred neighboring faces. A **dab** is one press of a brush; a stroke is a row of them.
+
+## The shared core
+
+Everything above sits on one Swift package, `Packages/ArtCore`. It uses no Apple frameworks
+beyond Foundation and Dispatch, so its tests run on Linux in seconds, and the whole path from
+a finger moving to clay changing is tested without a phone.
+
+```
+fingers ──> TouchInterpreter ──> SculptSession ──> ArtDocument ──> ArtStore (disk)
+                                   │    │             │
+                              OrbitCamera  SculptStroke   Scene, SculptMesh, undo
+                                   │
+                              Renderer (Metal, in the app)
+```
+
+### Language: Swift
+
+One language from the button to the inner loop means one debugger and no glue. Swift's
+unsafe buffers give C-like loops where it matters, and the timings below bear that out. C++ would
+mainly help if an existing C++ library became central, and Swift can call C++ then. Rust
+would help if the core had to run inside a Rust program, but other programs meet this app
+through files. This would be reopened if a loop that matters stays too slow on the phone after
+it has been spread over several cores.
+
+### Mesh: two forms of the same thing
+
+`Mesh` is the saved form: faces with any number of sides, and on every point its color,
+roughness, metal, clearness and mask. Point order never changes unless the topology does, so
+a file that goes out and comes back can be matched point by point.
+
+`SculptMesh` is the live form. Faces are grouped into chunks by position, and points are
+renumbered so that each chunk owns one unbroken run. That one decision pays three times:
+
+- **Finding** the points under a brush skips every chunk the brush doesn't reach.
+- **Undo** copies only the chunks a stroke touched.
+- **Drawing** sends only changed chunks to the graphics chip.
+
+It can always give back the saved form exactly. A test checks that.
+
+Bone weights are not in memory yet. They will be one more per-point list, and one more named
+block in the file, so nothing already saved has to change.
+
+### Scene
+
+`Scene` is a flat list of objects. Each has an ID it keeps for life, a name, a parent, a
+transform, and its content: a mesh, a drawing, a light, a camera, or a group. Lights,
+cameras, drawings and motion have their data types, saving and tests now, but no screens.
+They are here early so the file format meets every kind of object before real work depends on
+it.
+
+### Undo
+
+Every change goes through `ArtDocument`. Making a change returns the change that takes it
+back, so undo and redo are the same code. Strokes keep chunks, small edits keep a copy of the
+scene list, and a remade mesh keeps the old one. Undo holds up to 384 MB, then forgets the
+oldest change.
+
+### File format
+
+A folder: `index.json` with a version number, and one file per mesh made of named, checksummed
+blocks. A save writes new mesh files, swaps the index in one step, then removes files the index no longer
+mentions, so being interrupted leaves the old version or the new one. Damaged files are
+reported and set aside, never overwritten. A file from a later version of the app is refused
+rather than half read.
+
+### Touch
+
+One interpreter for every mode, so gestures mean the same thing everywhere: one finger on the
+model works on it, one finger beside it turns it, two fingers move the view. A touch is not
+treated as a stroke until it moves a few points or rests for a moment, which keeps the first
+finger of a pinch from leaving a mark.
+
+### Renderer: Metal
+
+RealityKit would be quicker to begin with. Metal is the choice because sculpting needs to
+update a few chunks of a large mesh in place many times a second, because the bubble needs the same
+scene drawn twice with different views, and because glass will need its own drawing order.
+Three copies of the points rotate so the phone never changes points that are being drawn. The
+picture stops being drawn when nothing moves, to save heat and battery.
+
+It uses the established Metal API, not Metal 4, so the same code runs in the simulator, where
+Apple offers only an older feature set.
+
+## Controls for a phone
+
+- **Under the thumbs:** brushes, undo, and two dials along the bottom. Things used now and
+  then are at the top.
+- **The brush dial:** drag up or down for size and sideways for strength, with the brush
+  shown at its real size. One control replaces two sliders.
+- **The globe dial:** turns the model even when it fills the screen, and while the other
+  thumb is holding a brush down.
+- **Seeing past the finger:** a bubble above the finger shows the covered area, closer. The
+  other option lifts the brush above the finger.
+- **Zoom sets the detail:** a brush keeps its size on screen, so moving in makes it finer.
+- **Help for shaky hands:** strokes are steadied and gentle, and repeating one deepens it.
+- **Mirror starts on,** because faces, creatures and most props are the same on both sides.
+
+Later modes swap the brush row and keep everything else where it is.
+
+## How each part sits on the core
+
+| Part | Already in the core | Still to come |
+| --- | --- | --- |
+| Draw | Line data, stroke smoothing and spacing, hit testing | Placing lines in space, a 2D sheet, turning lines into solids |
+| Sculpt | Six brushes, mirror, masks, whole-model detail | Local detail, remeshing, levels, hiding parts, joining shapes |
+| Paint | Color and surface on every point, saved and drawn | Paint brushes, palettes, glass drawing, then textures |
+| Scenes | Objects, parents, lights, cameras as data | Drawing many objects, selecting and moving them, shadows, picture export |
+| Animate | Keys per object with easing | A timeline, playback, skeletons, weights, posing |
+| Share | Lasting IDs, stable point order | USD files, the Blender add-on, sending, stickers, video |
+
+**USD files** will use Apple's USDKit, which iOS 27 includes and which can author scenes and package them as USDZ.
+USDZ is the kind Messages can open.
+
+**Blender** needs a small add-on as well as a file, because importing a file makes new objects
+next to the old ones. The add-on finds each object by its ID and replaces its mesh in place,
+so modifiers and rigs set up there stay. If both sides changed, both copies are kept and the
+person chooses.
+
+## Build order
+
+Each stage is something to use, and keeps the code of the one before.
+
+1. **One form under a finger.** *(this stage)* The core, the camera, undo, saving, six
+   brushes.
+2. **Shapes and sending.** Several objects, moving, turning and joining them, and sending a
+   model in Messages.
+3. **Blender and back.** Early, because IDs and files have to be right before there is real
+   work to lose.
+4. **Draw.** Sketches, lines in space, lines on surfaces.
+5. **Sculpt in full.** Detail only where it is needed, remeshing, masks, hiding parts.
+6. **Paint.** Points first, then textures, which need the model unwrapped flat.
+7. **Scenes.** Lights, shadows, cameras, finished pictures, glass.
+8. **Animate.** Objects first, then skeletons and posing.
+
+Basic sculpting is first, ahead of arranging shapes, because its speed and feel are the
+biggest risks. If a finger on a phone can't shape a form well, much of this design changes,
+and that is best learned now.
+
+## The hardest parts, and how each is tested early
+
+### 1. Staying fast while sculpting
+
+The work for a dab should depend on the points under the brush, not on the size of the model.
+`ArtBench` measures it. On a 4-core x86 Linux machine, optimized build, mirror on:
+
+| Triangles | Points under the brush | Four dabs and one shading update |
+| --- | --- | --- |
+| 196,608 | 566 | 0.9 ms |
+| 786,432 | 2,264 | 2.6 ms |
+| 786,432 | 20,124 | 13.9 ms |
+| 3,145,728 | 9,054 | 8.4 ms |
+
+At 120 frames a second a frame lasts 8.3 ms. Wide brushes on dense models go over that, so
+each frame has a budget for dabs, and the rest wait for the next frame. The picture keeps moving and
+the stroke catches up. The next step, if the phone needs it, is to spread each dab over
+several cores, as the shading update already is.
+
+**On the phone:** turn on Show speed, which gives frame rate, work per frame, drawing time
+and how warm the phone is. Nothing here has been measured on a phone yet, so the two-million
+triangle limit is a cautious guess.
+
+### 2. Precision with a fingertip
+
+**Test:** carve an eye on the ball, with the bubble and then with the raised brush, and see
+which one gives control. Only a person holding a phone can answer this.
+
+### 3. Adding detail without losing what is attached
+
+New points have to inherit color, masks and later bone weights. Splitting every face already
+carries color, surface and mask, with tests. Detail in one spot and remeshing come in stage
+5, with a written rule for each kind of data: carried, blended from the nearest old points,
+or cleared with a warning.
+
+### 4. Blender and back without losing edits
+
+**Test, in stage 3, before anything else there:** a script that runs Blender without its
+window, sends a model through, edits it, brings it back, and compares IDs, points, modifiers
+and weights.
+
+### 5. Skeletons on sculpted models
+
+Dense sculpts bend badly. This needs an automatic clean mesh first. **Test, before building
+any posing screens:** make one from three rough sculpts and bend each with simple weights.
+
+## Open questions
+
+- **Does a drawn line stay a line, or become solid?** The suggestion is both: always keep the
+  line and its thickness, show it as a solid tube, and turn it into a mesh only when asked. The
+  data is stored that way now, and either answer still fits.
+- **Who is it for first:** its maker, or other people from the start? That decides how soon
+  teaching, accessibility and a gallery of pieces matter.
+- **License:** none chosen yet.
