@@ -115,6 +115,11 @@ struct StudioScreen: View {
                             Button("Side", systemImage: "person.fill.turn.right") { studio.look(from: .side) }
                             Button("Top", systemImage: "arrow.down.to.line") { studio.look(from: .top) }
                         }
+                        if studio.mode == .shapes {
+                            Toggle("Keep this shape still", systemImage: "pin", isOn: Binding(
+                                get: { studio.isKeptStill }, set: { studio.keepStill($0) }))
+                                .disabled(!studio.isPicked)
+                        }
                         Toggle("Show what my finger covers", systemImage: "magnifyingglass", isOn: $studio.showsBubble)
                             .disabled(studio.raisesBrush)
                         Toggle("Brush above my finger", systemImage: "arrow.up.to.line", isOn: $studio.raisesBrush)
@@ -181,8 +186,12 @@ struct StudioScreen: View {
                 .transition(.blurReplace)
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("notice")
+        } else if studio.isKeptStill {
+            card("\(studio.activeName) stays put, so it won't move by accident", button: "Let it move") {
+                studio.keepStill(false)
+            }
         } else if let piece = studio.newerOriginal {
-            updateCard(piece)
+            card("\(piece.title) has changed since you placed it", button: "Update", studio.updateFromOriginal)
         } else if let lesson = studio.lesson {
             LessonCard(studio: studio, lesson: lesson)
                 .padding(.horizontal, 16)
@@ -190,15 +199,15 @@ struct StudioScreen: View {
         }
     }
 
-    /// Offered when the picked shape's original has moved on since it was copied.
-    private func updateCard(_ piece: PieceShelf.Piece) -> some View {
+    /// Something worth knowing about the picked shape, and the one thing to do about it.
+    private func card(_ text: String, button: String, _ act: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
-            Text("\(piece.title) has changed since you placed it")
+            Text(text)
                 .font(.subheadline.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button(action: studio.updateFromOriginal) {
-                Text("Update")
+            Button(action: act) {
+                Text(button)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 16)
@@ -206,7 +215,7 @@ struct StudioScreen: View {
                     .background(.orange, in: .capsule)
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("update")
+            .accessibilityIdentifier(button.lowercased())
         }
         .padding(.leading, 18)
         .padding(.trailing, 9)
@@ -245,7 +254,7 @@ struct StudioScreen: View {
                 }
                 .frame(height: 58)
                 HStack(alignment: .top) {
-                    Captioned("Turn", isPointedOut: studio.lesson == .turn) { TurnDial(studio: studio) }
+                    Captioned("View", isPointedOut: studio.lesson == .turn) { TurnDial(studio: studio) }
                     Spacer()
                     HStack(spacing: 2) {
                         Button(action: studio.undo) {
@@ -315,6 +324,9 @@ struct StudioScreen: View {
     private var addButton: some View {
         Menu {
             Button("One of mine", systemImage: "square.grid.2x2") { studio.isChoosingPiece = true }
+            if studio.isScene {
+                Button("Room", systemImage: "house", action: studio.addRoom)
+            }
             Divider()
             ForEach(StartingShape.allCases, id: \.self) { shape in
                 Button(shape.title, systemImage: shape.symbol) { studio.add(shape) }

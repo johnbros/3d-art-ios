@@ -79,7 +79,7 @@ private struct ShelfPage: View {
                 if choose == nil { newPiece }
                 ForEach(folders) { folder in
                     NavigationLink(value: Gallery.Place.folder(folder.id)) {
-                        let inside = shelf.allPieces(in: folder.id)
+                        let inside = shelf.allPieces(in: folder.id).filter { choose == nil || $0.id != studio.pieceID }
                         Tile(title: folder.name, detail: inside.count == 1 ? "1 piece" : "\(inside.count) pieces") {
                             FolderArt(pictures: inside.prefix(4).map { shelf.picture(of: $0.id) }, revision: library.revision)
                         }

@@ -123,6 +123,53 @@ import Testing
         }
     }
 
+    /// A room with a block in the middle of it.
+    private func furnished() -> SculptSession {
+        let s = session()
+        s.camera = OrbitCamera(distance: 12, yaw: 0.6, pitch: 0.42)
+        s.addRoom(floor: mesh(.slab), back: mesh(.wall), side: mesh(.wall))
+        s.tick(time: 0)
+        s.tick(time: 10)
+        s.add(.block, mesh: mesh(.block))
+        return s
+    }
+
+    @Test func aRoomStandsStillWhileFurnitureMoves() {
+        let s = furnished(), room = Array(s.document.scene.objects.prefix(3))
+        #expect(room.map(\.name) == ["Floor", "Back wall", "Side wall"] && room.allSatisfy(\.isLocked))
+        #expect(abs(box(s).min.y - 0.1) < 1e-3, "On the floor slab, not through it")
+        #expect(!s.isKeptStill && !s.handles.isEmpty)
+        // A finger on the back wall turns the view.
+        let yaw = s.camera.yaw, onWall = screen(s, Vec3(1.5, 2.6, -3.3))
+        drag(s, from: onWall, to: onWall + Vec2(50, 0))
+        #expect(s.camera.yaw != yaw)
+        #expect(Array(s.document.scene.objects.prefix(3)) == room)
+        // A tap picks it, and letting it go makes it a shape like any other.
+        s.pick(at: screen(s, Vec3(1.5, 2.6, -3.3)))
+        #expect(s.activeObject?.name == "Back wall" && s.isKeptStill && s.handles.isEmpty)
+        s.isKeptStill = false
+        #expect(!s.handles.isEmpty)
+        s.undo()
+        #expect(s.isKeptStill)
+        s.undo()
+        s.undo()
+        #expect(s.document.scene.objects.isEmpty, "The whole room is one step to undo")
+    }
+
+    @Test func furnitureStopsAtTheWalls() {
+        let s = furnished()
+        let p = s.activeObject!.transform.position
+        // Its foot would be on the floor, but half of it through both walls.
+        drag(s, from: screen(s, p), to: screen(s, p) + screen(s, Vec3(-3, 0.1, -2.9)) - screen(s, Vec3(p.x, 0.1, p.z)))
+        let b = box(s)
+        #expect(abs(b.min.x + 3.3) < 0.02 && abs(b.min.z + 3.3) < 0.02, "\(b)")
+        #expect(abs(b.min.y - 0.1) < 1e-3, "\(b)")
+        // Sizing leaves it on the slab.
+        s.tool = .size
+        drag(s, from: screen(s, b.center), to: screen(s, b.center) + Vec2(0, 50))
+        #expect(s.activeObject!.transform.scale.x < 0.9 && abs(box(s).min.y - 0.1) < 1e-3)
+    }
+
     @Test func theFloorIsSavedAndOldFilesHaveNone() throws {
         let scene = Scene(floor: 0.5)
         let data = try JSONEncoder().encode(scene)

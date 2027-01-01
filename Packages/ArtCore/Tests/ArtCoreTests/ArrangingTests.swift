@@ -288,6 +288,16 @@ import Testing
         #expect(s.document.scene.objects.count == 3)
     }
 
+    @Test func joiningStartsWithTheWholeCharacter() {
+        let s = session()
+        s.add(.ball, mesh: mesh())
+        s.add(.cone, mesh: mesh(.cone))
+        #expect(!s.document.scene.objects.dropLast().isEmpty)
+        // The cone stands on the second ball, which stands on the first.
+        s.beginJoining()
+        #expect(s.joining?.count == 2)
+    }
+
     @Test func tappingWhileJoiningChoosesShapes() {
         let s = session()
         s.add(.ball, mesh: mesh())

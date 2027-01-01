@@ -200,7 +200,8 @@ public final class SculptSession {
     /// Whether one finger here works on something. Anywhere else it turns the view.
     private func canWork(at point: Vec2) -> Bool {
         if mode == .shapes, handle(at: point) != nil { return true }
-        return sceneHit(raised(point)) != nil
+        guard let hit = sceneHit(raised(point)) else { return false }
+        return document.scene[hit.object]?.isLocked != true
     }
 
     /// Where the active object is, on the side that was touched.
@@ -398,7 +399,8 @@ public final class SculptSession {
         if isPlace, box.isEmpty { box = Bounds(min: Vec3(-2.5, 0, -2.5), max: Vec3(2.5, 1.5, 2.5)) }
         guard !box.isEmpty else { return }
         hasFramed = true
-        let destination = camera.framing(box, viewport, isWide: isPlace)
+        let destination = camera.framing(
+            box, viewport, isWide: isPlace, headroom: mode == .shapes ? Self.handleRoom : 0)
         if animated { fly(to: destination) } else { camera = destination }
     }
 

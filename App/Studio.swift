@@ -31,6 +31,8 @@ final class Studio {
     private(set) var snapCount = 0
     private(set) var mirror = true
     private(set) var isScene = false
+    /// Whether the picked shape is one that fingers leave where it is.
+    private(set) var isKeptStill = false
     private(set) var activeSource: Source?
 
     struct Source: Equatable {
@@ -354,6 +356,7 @@ final class Studio {
         update(\.joinCount, session.joining?.count)
         update(\.activeName, session.activeObject?.name ?? "")
         update(\.mirror, session.mirror)
+        update(\.isKeptStill, session.isPicked && session.mode == .shapes && session.isKeptStill)
         update(\.isScene, session.document.scene.floor != nil)
         update(\.activeSource, session.activeObject.flatMap { object in
             object.source.map { Source(id: $0, changed: object.sourceChanged ?? .distantPast) }
@@ -458,6 +461,22 @@ final class Studio {
             self.session.add(shape, mesh: mesh)
             self.learn(.addShape)
         }
+    }
+
+    /// A floor and two walls, to put things in.
+    func addRoom() {
+        work {
+            let floor = await Self.make(.slab, detail: 36)
+            let back = await Self.make(.wall, detail: 36), side = await Self.make(.wall, detail: 36)
+            self.session.addRoom(floor: floor, back: back, side: side)
+            self.learn(.addShape)
+            self.tell("The room stays put. Tap Add again for furniture.", for: 4)
+        }
+    }
+
+    func keepStill(_ isOn: Bool) {
+        command { $0.isKeptStill = isOn }
+        tell(isOn ? "\(activeName) now stays put" : "\(activeName) can be moved again")
     }
 
     func copyActive() {

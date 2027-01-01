@@ -94,6 +94,11 @@ the same step with one shape.
 A piece is either a thing or a place. A place has a floor: shapes arrive standing on it, slide
 along it, rest on each other, and keep their feet down when turned or sized.
 
+Add has a **Room** in a place: a floor and two walls, as three ordinary shapes that are kept
+still. A finger that lands on something kept still turns the view, so furniture can be moved
+about without pulling a wall along, and a tap on a wall offers to let it move. Things slid up to
+a wall stop there. With Stick off they go anywhere, through walls too.
+
 Any piece can be put in any other, whichever project it is in. It arrives as a **copy that
 remembers its original**, not as a live link. When the original changes, picking the copy
 offers an Update button, which swaps in the new version where the copy stands. The reasons:
@@ -151,7 +156,7 @@ Apple offers only an older feature set.
   then are at the top.
 - **The Size dial:** drag up or down for size and sideways for strength, with the brush
   shown at its real size. One control replaces two sliders.
-- **The Turn dial:** turns the model even when it fills the screen, and while the other
+- **The View dial:** turns the model even when it fills the screen, and while the other
   thumb is holding a brush down.
 - **Seeing past the finger:** a bubble above the finger shows the covered area, closer. The
   other option lifts the brush above the finger.

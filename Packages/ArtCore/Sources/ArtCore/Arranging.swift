@@ -53,8 +53,8 @@ struct LiveMove {
     /// The way the shape is turned relative to standing straight up.
     var lean = Quat.identity
     var isStuck = false
-    /// Whether it stood on the floor to begin with, so turning and sizing leave it there.
-    var wasOnFloor = false
+    /// The height of what it stood on to begin with, so turning and sizing leave it there.
+    var footing: Float?
     var snaps: Set<String> = []
 }
 
@@ -77,7 +77,7 @@ extension SculptSession {
 
     /// Keeps left and right alike for the active object. Changing it can be undone.
     public var mirror: Bool {
-        get { activeObject?.mirrors ?? true }
+        get { activeObject?.mirrors ?? (document.scene.floor == nil) }
         set {
             finishStroke()
             guard var object = activeObject, object.mirrors != newValue else { return }
@@ -109,6 +109,20 @@ extension SculptSession {
         ]))
     }
 
+    /// Keeps the active object from being moved or sculpted by accident, like a room's walls.
+    /// Fingers that land on it turn the view instead. Changing it can be undone.
+    public var isKeptStill: Bool {
+        get { activeObject?.isLocked ?? false }
+        set {
+            finishStroke()
+            cancelMove()
+            guard activeObject != nil, isKeptStill != newValue else { return }
+            var scene = document.scene
+            scene[activeID]?.isLocked = newValue
+            document.perform(.scene(scene))
+        }
+    }
+
     // MARK: Picking
 
     func pick(at point: Vec2) {
@@ -137,7 +151,7 @@ extension SculptSession {
 
     /// The handles to draw, and to catch fingers with.
     public var handles: [Handle] {
-        guard mode == .shapes, isPicked, joining == nil, let mesh, viewport.size != .zero,
+        guard mode == .shapes, isPicked, !isKeptStill, joining == nil, let mesh, viewport.size != .zero,
             camera.project(pivot, viewport) != nil
         else { return [] }
         let matrix = activeMatrix, middle = pivot
@@ -245,8 +259,9 @@ extension SculptSession {
         var new = LiveMove(
             object: activeID, isTwin: isTwin, tool: tool, handle: held.map { ($0.kind, $0.axis) },
             before: document.scene, start: object.transform, finger: finger, pivot: pivot)
-        if let floor = document.scene.floor {
-            new.wasOnFloor = abs(bottom(activeID, object.transform) - floor) < 0.01
+        if document.scene.floor != nil, !isTwin {
+            let low = bottom(activeID, object.transform), ground = ground(under: activeID, pivot)
+            if abs(low - ground) < 0.03 { new.footing = ground }
         }
         if let held, held.kind != .ring {
             let column = [activeMatrix.c0, activeMatrix.c1, activeMatrix.c2][held.axis]
@@ -290,7 +305,9 @@ extension SculptSession {
             let q = Quat(angle: drag.x * 0.01, axis: camera.up) * Quat(angle: drag.y * 0.01, axis: camera.right)
             next = spun(m.start, by: q, m)
         case (.size, .stretch?):
-            let half = (mesh?.bounds.size[m.handle!.axis] ?? 1) / 2 * m.start.scale[m.handle!.axis]
+            var half = (mesh?.bounds.size[m.handle!.axis] ?? 1) / 2 * m.start.scale[m.handle!.axis]
+            // With its foot on the ground only the top moves, so the top keeps up with the finger.
+            if m.footing != nil, m.direction.y > 0.7 { half *= 2 }
             let along = drag.dot(m.screenDirection) / max(m.screenDirection.dot(m.screenDirection), 1e-12)
             let share = settle(max(0.05, 1 + along / max(half, 1e-6)), to: 1, within: 0.03, &m)
             var scale = Vec3.one
@@ -306,8 +323,8 @@ extension SculptSession {
             next = scaled(m.start, by: Vec3(repeating: share), m)
             measure = .size(share)
         }
-        if m.wasOnFloor, m.tool != .move, let floor = m.before.floor {
-            next.position.y += floor - bottom(m.object, next)
+        if m.tool != .move, let footing = m.footing {
+            next.position.y += footing - bottom(m.object, next)
         }
         m.finger = finger
         move = m
@@ -486,9 +503,16 @@ extension SculptSession {
                 // Clay parts sink in a little, to be joined. Furniture doesn't.
                 let isPlace = m.before.floor != nil
                 t.position = position + normal * (extent * (isPlace ? 1 : 0.6)) - offset(q)
-                // Against a wall, it still stands on the floor if the finger points low.
-                if isPlace, let floor = m.before.floor, abs(normal.y) < 0.5 {
-                    t.position.y = max(t.position.y, t.position.y + floor - bottom(m.object, t))
+                if isPlace, abs(normal.y) < 0.5 {
+                    // Against a wall, it still stands on the floor if the finger points low.
+                    let low = ground(under: m.object, t.position + offset(q))
+                    t.position.y = max(t.position.y, t.position.y + low - bottom(m.object, t))
+                } else if isPlace, !m.isTwin {
+                    let step = roomBeside(m.object, t, middle: t.position + offset(q))
+                    if step != .zero {
+                        t.position += step
+                        t.position.y += ground(under: m.object, t.position + offset(q)) - bottom(m.object, t)
+                    }
                 }
             }
             if position.x == 0, normal.x == 0 { t.position.x = 0 }
@@ -520,6 +544,27 @@ extension SculptSession {
         return SceneHit(
             object: Self.floorID, isTwin: false, local: .init(position: place, normal: up, distance: distance),
             position: place, normal: up, distance: distance)
+    }
+
+    /// The height of whatever is straight below a place: a slab, a table top or the floor.
+    private func ground(under id: ObjectID, _ middle: Vec3) -> Float {
+        let floor = document.scene.floor ?? -.infinity
+        let below = sceneHit(Ray(origin: middle, direction: Vec3(0, -1, 0)), skipping: id)
+        return max(floor, below?.position.y ?? floor)
+    }
+
+    /// How far to step aside so a shape on the floor stands against what is next to it, such as
+    /// a wall, and not through it.
+    private func roomBeside(_ id: ObjectID, _ t: Transform, middle: Vec3) -> Vec3 {
+        var step = Vec3.zero
+        for way in [Vec3(1, 0, 0), Vec3(-1, 0, 0), Vec3(0, 0, 1), Vec3(0, 0, -1)] {
+            let half = reach(id, t, along: way)
+            guard let hit = sceneHit(Ray(origin: middle, direction: way), skipping: id),
+                hit.distance < half, hit.normal.dot(way) < -0.7
+            else { continue }
+            step += way * (hit.distance - half)
+        }
+        return step
     }
 
     /// Stands for the floor where an object is expected. Never in a scene.
@@ -585,13 +630,22 @@ extension SculptSession {
         activeID = object.id
         isOnTwin = false
         isPicked = true
-        // A place is laid out from one view. Only move it if the new shape is out of sight.
-        if document.scene.floor != nil, let spot = camera.project(object.transform.position, viewport),
-            spot.x > 40, spot.x < viewport.size.x - 40, spot.y > viewport.topInset,
-            spot.y < viewport.size.y - viewport.bottomInset
-        { return }
-        frameAll(animated: true)
+        // Work goes on from one view. Only move it if the new shape or its handles don't fit.
+        if !isInView(object.id) { frameAll(animated: true) }
     }
+
+    /// Whether a shape is on screen with room around it for its handles.
+    private func isInView(_ id: ObjectID) -> Bool {
+        let box = bounds { $0 == id }
+        guard !box.isEmpty, let middle = camera.project(box.center, viewport) else { return false }
+        let half = box.size.y / 2 / camera.worldPerPoint(at: box.center, viewport)
+        return middle.x > 50 && middle.x < viewport.size.x - 50
+            && middle.y - half > viewport.topInset + Self.handleRoom
+            && middle.y < viewport.size.y - viewport.bottomInset
+    }
+
+    /// Space above a shape for the handle that lifts it, in points.
+    static let handleRoom: Float = 48
 
     /// Where a new shape can stand on the floor: in the middle of the view, or beside what is
     /// already there.
@@ -599,7 +653,9 @@ extension SculptSession {
         let ray = camera.ray(through: viewport.center, viewport)
         var middle = Vec3.zero
         if ray.direction.y < -0.05, ray.origin.y > floor {
-            let p = ray.at((floor - ray.origin.y) / ray.direction.y)
+            let far = (floor - ray.origin.y) / ray.direction.y
+            // In front of a wall, not behind it.
+            let p = ray.at(min(far, sceneHit(ray)?.distance ?? far))
             if p.length < 60 { middle = p }
         }
         let half = shape.size * 0.5
@@ -611,18 +667,56 @@ extension SculptSession {
                     && abs(p.z - b.center.z) < half.z + b.size.z / 2
             }
         }
+        func isSeen(_ p: Vec3) -> Bool {
+            let way = Vec3(p.x, floor + half.y, p.z) - camera.position
+            guard let hit = sceneHit(Ray(origin: camera.position, direction: way.normalized())) else { return true }
+            return hit.distance > way.length
+        }
         let rise = half.y - shape.center.y
         for ring in 0..<12 {
             for turn in 0..<(ring == 0 ? 1 : ring * 6) {
                 let a = Float(turn) / Float(max(ring * 6, 1)) * 2 * .pi, r = Float(ring) * 0.8
                 let p = Vec3(middle.x + cos(a) * r, 0, middle.z + sin(a) * r)
-                guard isFree(p) else { continue }
+                guard isFree(p), isSeen(p) else { continue }
                 // On top of a rug or a floor slab, if there is one.
                 let down = sceneHit(Ray(origin: Vec3(p.x, floor + 0.3, p.z), direction: Vec3(0, -1, 0)))
                 return Vec3(p.x, (down?.position.y ?? floor) + rise, p.z)
             }
         }
         return Vec3(middle.x, floor + rise, middle.z)
+    }
+
+    /// The corner of a room: a floor with two walls. They are three shapes like any others, but
+    /// kept still, so that furniture can be dragged around without the walls coming along.
+    public func addRoom(floor slab: SculptMesh, back: SculptMesh, side: SculptMesh) {
+        finishStroke()
+        cancelMove()
+        joining = nil
+        let ground = document.scene.floor ?? sceneBounds.min.y
+        // Half the width, half the height, and half of how thick the walls are.
+        let w: Float = 3.5, h: Float = 1.5, d: Float = 0.1
+        let upright = ground + d + h
+        let parts: [(String, SculptMesh, Transform)] = [
+            ("Floor", slab, Transform(position: Vec3(0, ground + d / 2, 0), scale: Vec3(w, 0.5, w))),
+            ("Back wall", back, Transform(position: Vec3(0, upright, d - w), scale: Vec3(w, h, 1))),
+            ("Side wall", side, Transform(
+                position: Vec3(d - w, upright, d), rotation: Quat(angle: .pi / 2, axis: Vec3(0, 1, 0)),
+                scale: Vec3(w - d, h, 1))),
+        ]
+        var scene = document.scene, changes: [ArtDocument.Change] = []
+        for (name, mesh, transform) in parts {
+            var object = SceneObject(name: scene.freeName(name), transform: transform, mirrors: false, content: .mesh)
+            object.isLocked = true
+            scene.objects.append(object)
+            changes.append(.mesh(object.id, mesh))
+        }
+        document.perform(.group(changes + [.scene(scene)]))
+        mode = .shapes
+        tool = .move
+        activeID = scene.objects.last!.id
+        isOnTwin = false
+        isPicked = false
+        frameAll(animated: true)
     }
 
     /// Adds a whole piece made elsewhere as one object, at the size it was made.
@@ -647,7 +741,7 @@ extension SculptSession {
         activeID = object.id
         isOnTwin = false
         isPicked = true
-        frameAll(animated: true)
+        if !isInView(object.id) { frameAll(animated: true) }
     }
 
     /// The piece the active object was copied from.
@@ -662,11 +756,11 @@ extension SculptSession {
         for object in scene.objects where object.source == piece {
             let new = mesh()
             var t = object.transform
-            // Keep its feet where they were, if it stood on the floor.
-            if let floor = scene.floor, abs(bottom(object.id, t) - floor) < 0.01 {
+            // In a place, its feet stay where they were.
+            if scene.floor != nil {
                 let low = t.matrix.transformPoint(new.bounds.center).y
                     - Self.reach(new, t, along: Vec3(0, -1, 0))
-                t.position.y += floor - low
+                t.position.y += bottom(object.id, t) - low
             }
             scene[object.id]?.transform = t
             scene[object.id]?.sourceChanged = changed
@@ -721,11 +815,21 @@ extension SculptSession {
         return document.scene.objects.filter { $0.isVisible && document.meshes[$0.id] != nil }.count > 1
     }
 
-    /// Starts choosing what to join the active shape with. Shapes it touches are chosen to
-    /// begin with, because those are nearly always the ones meant.
+    /// Starts choosing what to join the active shape with. To begin with that is every shape it
+    /// touches, and what those touch, which is nearly always the whole character. In a place
+    /// things touch just by standing there, so only its own neighbors are chosen.
     public func beginJoining() {
         guard canJoin else { return }
-        joining = Set(document.scene.objects.map(\.id).filter { $0 != activeID && touches($0, activeID) })
+        let isPlace = document.scene.floor != nil
+        var left = document.scene.objects.filter { $0.id != activeID && !(isPlace && $0.isLocked) }.map(\.id)
+        var chosen: Set<ObjectID> = [], edge = [activeID]
+        while let next = edge.popLast() {
+            let found = left.filter { touches($0, next) }
+            left.removeAll(where: found.contains)
+            chosen.formUnion(found)
+            if !isPlace { edge += found }
+        }
+        joining = chosen
     }
 
     public func cancelJoining() { joining = nil }

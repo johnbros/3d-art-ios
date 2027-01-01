@@ -28,17 +28,19 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | To do this | Do that |
 | --- | --- |
 | Sculpt | Drag on the model |
-| Turn the model | Drag beside it, or drag the Turn dial |
+| Turn the model | Drag beside it, or drag the View dial |
 | Slide and zoom | Two fingers |
 | Move in on a spot | Double tap it |
-| See the whole model | Double tap beside it, or tap the Turn dial |
+| See the whole model | Double tap beside it, or tap the View dial |
 | Undo, redo | Two-finger tap, three-finger tap, or the buttons |
 | Brush size | Drag the Size dial up or down |
 | Brush strength | Drag the Size dial sideways |
 | Add or dig | Tap the Size dial |
 | Make room for finer marks | Finer |
 | Add a shape, or something you made | Shapes, then Add |
+| Start a room, with a floor and two walls | My art, New, Empty scene, then Add, Room |
 | Move, turn or size a shape | Pick the tool, then drag the shape or a handle |
+| Stop a shape from being moved by accident | More, Keep this shape still |
 | Make touching shapes one piece of clay | Join |
 | Start a new piece or scene, or a project | My art |
 | Put a piece in a project or folder | My art, touch and hold it, Move to |

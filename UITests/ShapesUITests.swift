@@ -24,29 +24,44 @@ final class ShapesUITests: XCTestCase {
             app.buttons[name].tap()
             sleep(2)
         }
+        func use(_ tool: String) { app.buttons["tool-\(tool)"].tap() }
+
         app.buttons["add"].tap()
         sleep(1)
         keepPicture("2 add menu")
-        app.buttons["Cone"].tap()
+        app.buttons["Ball"].tap()
         sleep(2)
-        keepPicture("3 cone added")
-
-        // Off the top and down to one side, where a horn would go.
-        finger.drag(0.5, 0.28, to: 0.66, 0.40, hold: 0.2)
+        keepPicture("3 head added")
+        use("size")
+        finger.drag(0.5, 0.36, to: 0.5, 0.29, hold: 0.2)
         sleep(1)
-        keepPicture("4 horns")
+        keepPicture("4 head sized")
+        use("move")
 
-        app.buttons["tool-turn"].tap()
+        // Ears: off the top and a little to one side. The other side follows.
+        addShape("Cone")
+        finger.drag(0.5, 0.385, to: 0.56, 0.405, hold: 0.2)
         sleep(1)
-        keepPicture("5 turn")
-        app.buttons["tool-size"].tap()
+        keepPicture("5 ears")
+        use("turn")
         sleep(1)
-        keepPicture("6 size")
-        app.buttons["tool-move"].tap()
+        keepPicture("6 turn")
+        use("move")
 
+        // Feet.
         addShape("Ball")
+        use("size")
+        finger.drag(0.5, 0.36, to: 0.5, 0.40, hold: 0.2)
+        use("move")
         askForPicture("held-move")
-        finger.drag(0.5, 0.27, to: 0.5, 0.52, hold: 0.2, stay: 9)
+        finger.drag(0.5, 0.36, to: 0.57, 0.66, hold: 0.2, stay: 9)
+
+        // A nose, on the middle of the face.
+        addShape("Ball")
+        use("size")
+        finger.drag(0.5, 0.36, to: 0.5, 0.49, hold: 0.2)
+        use("move")
+        finger.drag(0.5, 0.36, to: 0.44, 0.47, hold: 0.2)
         sleep(1)
         keepPicture("7 nose")
 
@@ -59,8 +74,10 @@ final class ShapesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["undo"].isEnabled)
 
         app.buttons["mode-sculpt"].tap()
-        finger.drag(0.35, 0.5, to: 0.45, 0.62, hold: 0.3)
-        sleep(1)
+        // Smooth over the seam around the neck.
+        app.buttons["brush-smooth"].tap()
+        for _ in 0..<2 { finger.drag(0.36, 0.525, to: 0.62, 0.525, hold: 0.1) }
+        sleep(4)
         keepPicture("10 sculpted")
 
         app.buttons["send"].tap()
@@ -92,9 +109,22 @@ final class ShapesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["pieces"].waitForExistence(timeout: 10))
         sleep(2)
         let finger = Finger(canvas: canvas)
-        // Something to bring in later: the ball, pulled taller.
-        app.buttons["brush-grab"].tap()
-        finger.drag(0.5, 0.33, to: 0.5, 0.25, hold: 0.3)
+        func addShape(_ name: String) {
+            app.buttons["add"].tap()
+            XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
+            app.buttons[name].tap()
+            sleep(2)
+        }
+        func use(_ tool: String) { app.buttons["tool-\(tool)"].tap() }
+
+        // Someone to bring in later: a body, a head and two ears.
+        app.buttons["mode-shapes"].tap()
+        addShape("Ball")
+        use("size")
+        finger.drag(0.5, 0.36, to: 0.5, 0.29, hold: 0.2)
+        use("move")
+        addShape("Cone")
+        finger.drag(0.5, 0.385, to: 0.56, 0.405, hold: 0.2)
         sleep(3)
 
         app.buttons["pieces"].tap()
@@ -116,19 +146,26 @@ final class ShapesUITests: XCTestCase {
         sleep(3)
         keepPicture("r3 empty scene")
 
-        func addShape(_ name: String) {
-            app.buttons["add"].tap()
-            XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
-            app.buttons[name].tap()
-            sleep(2)
-        }
-        addShape("Wall")
-        finger.drag(0.5, 0.44, to: 0.35, 0.36, hold: 0.2)
+        addShape("Room")
         sleep(1)
-        keepPicture("r4 wall")
+        keepPicture("r4 room")
+        // A bed along the wall.
         addShape("Block")
-        finger.drag(0.5, 0.46, to: 0.68, 0.52, hold: 0.2)
+        use("size")
+        sleep(1)
+        finger.drag(0.49, 0.397, to: 0.49, 0.435, hold: 0.2)
+        finger.drag(0.385, 0.52, to: 0.30, 0.545, hold: 0.2)
+        keepPicture("r5 bed")
+        use("move")
+        finger.drag(0.47, 0.49, to: 0.36, 0.475, hold: 0.2)
+        // A table: a short tube with a slab on top.
         addShape("Tube")
+        use("size")
+        finger.drag(0.563, 0.49, to: 0.563, 0.60, hold: 0.2)
+        use("move")
+        finger.drag(0.563, 0.49, to: 0.76, 0.53, hold: 0.2)
+        addShape("Slab")
+        finger.drag(0.629, 0.576, to: 0.765, 0.52, hold: 0.2)
         sleep(1)
         keepPicture("r5 furniture")
 
@@ -142,9 +179,14 @@ final class ShapesUITests: XCTestCase {
         app.buttons["piece"].firstMatch.tap()
         sleep(4)
         keepPicture("r8 piece placed")
-        app.buttons["turn"].tap()
+        finger.drag(0.545, 0.49, to: 0.51, 0.54, hold: 0.2)
+        sleep(1)
+        finger.place(0.5, 0.25).tap()
         sleep(1)
         keepPicture("r9 whole room")
+        finger.place(0.82, 0.46).tap()
+        sleep(1)
+        keepPicture("r9 wall picked")
 
         // Back to the original, change it, and return to the room.
         app.buttons["pieces"].tap()
@@ -164,7 +206,7 @@ final class ShapesUITests: XCTestCase {
         sleep(1)
         app.buttons["piece"].firstMatch.tap()
         sleep(4)
-        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.51)).tap()
         sleep(1)
         keepPicture("r11 back in the room")
     }

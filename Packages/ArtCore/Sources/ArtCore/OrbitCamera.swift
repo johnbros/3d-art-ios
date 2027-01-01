@@ -138,15 +138,28 @@ public struct OrbitCamera: Equatable, Codable, Sendable {
     ///
     /// - Parameter isWide: leave room for the corners, which a room reaches and a single form
     ///   rarely does.
-    public func framing(_ bounds: Bounds, _ viewport: Viewport, isWide: Bool = false) -> OrbitCamera {
+    /// - Parameter headroom: points to leave free above it.
+    public func framing(_ bounds: Bounds, _ viewport: Viewport, isWide: Bool = false, headroom: Float = 0) -> OrbitCamera {
         var c = self
         c.target = bounds.center
-        let free = min(viewport.size.x, viewport.size.y - viewport.topInset - viewport.bottomInset)
-        let half = atan(max(free, 1) / 2 / Self.focal(viewport))
-        c.distance = clamp(
-            // Between the radius of a ball and of a cube that just fit in the bounds.
-            max(bounds.radius * (isWide ? 0.98 : 0.72), 0.01) / sin(half),
-            Self.distanceRange.lowerBound, Self.distanceRange.upperBound)
+        let half = bounds.size * 0.5
+        let free = viewport.size.y - viewport.topInset - viewport.bottomInset - headroom
+        let f = Self.focal(viewport), wide = f / (max(viewport.size.x, 1) / 2), tall = f / (max(free, 1) / 2)
+        var distance: Float = 0.01
+        if isWide {
+            // Far enough that every corner is inside the edges.
+            for i in 0..<8 {
+                let p = half * Vec3(i & 1 == 0 ? -1 : 1, i & 2 == 0 ? -1 : 1, i & 4 == 0 ? -1 : 1)
+                distance = max(distance, p.dot(back) + max(abs(p.dot(right)) * wide, abs(p.dot(up)) * tall))
+            }
+        } else {
+            /// How far the ball-like form that just fits in the bounds reaches along a direction.
+            func reach(_ way: Vec3) -> Float { (way * half).length }
+            distance = max(reach(right) * wide, reach(up) * tall) * 1.1 + reach(back) * 0.3
+        }
+        c.distance = clamp(distance, Self.distanceRange.lowerBound, Self.distanceRange.upperBound)
+        // Aiming a little high puts everything a little low.
+        c.target += c.up * (headroom / 2 * c.distance / Self.focal(viewport))
         return c
     }
 

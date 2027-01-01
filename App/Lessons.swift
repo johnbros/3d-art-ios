@@ -28,7 +28,7 @@ enum Lesson: String, CaseIterable {
     var text: String {
         switch self {
         case .sculpt: "Drag on the clay to shape it"
-        case .turn: "Drag beside the clay to turn it, or use the Turn dial"
+        case .turn: "Drag beside the clay to turn it, or use the View dial"
         case .moveView: "Pinch to get closer. Drag with two fingers to slide."
         case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"
@@ -82,7 +82,7 @@ struct LessonCard: View {
                 .foregroundStyle(.orange)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 5) {
-                Text(lesson.text)
+                Text(lesson == .addShape && studio.isScene ? "Tap Add to bring in a room, a shape, or something you made" : lesson.text)
                     .font(.subheadline.weight(.medium))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("lesson")
