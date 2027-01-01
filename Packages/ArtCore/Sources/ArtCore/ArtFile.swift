@@ -14,12 +14,15 @@ public actor ArtStore {
         /// Made by a later version of the app.
         case tooNew(Int)
         case damaged(String)
+        /// More than a phone can hold.
+        case tooBig
     }
 
     /// A moment of the document, safe to hand to another thread.
     public struct Snapshot: Sendable {
         var scene: Scene
         var camera: OrbitCamera
+        var ledger: Exchange.Ledger
         var meshes: [ObjectID: (instance: UUID, revision: UInt64, content: SculptMesh.Snapshot)]
     }
 
@@ -27,6 +30,13 @@ public actor ArtStore {
         public var scene: Scene
         public var camera: OrbitCamera
         public var meshes: [ObjectID: SculptMesh]
+        public var ledger: Exchange.Ledger
+
+        public func makeDocument() -> ArtDocument {
+            let document = ArtDocument(scene: scene, meshes: meshes)
+            document.ledger = ledger
+            return document
+        }
     }
 
     private struct Index: Codable {
@@ -36,6 +46,8 @@ public actor ArtStore {
         var camera: OrbitCamera
         /// File name for each object that has a mesh.
         var meshFiles: [String: String]
+        /// What has gone to Blender and come back.
+        var exchanged: Exchange.Ledger?
     }
 
     private let folder: URL
@@ -52,7 +64,7 @@ public actor ArtStore {
         // better to lose the empty name than the piece.
         scene.objects.removeAll { $0.content == .mesh && document.meshes[$0.id] == nil }
         return Snapshot(
-            scene: scene, camera: camera,
+            scene: scene, camera: camera, ledger: document.ledger,
             meshes: document.meshes.mapValues { ($0.instance, $0.revision, $0.snapshot()) })
     }
 
@@ -77,7 +89,8 @@ public actor ArtStore {
         let index = Index(
             format: Self.formatName, version: Self.formatVersion, scene: snapshot.scene,
             camera: snapshot.camera,
-            meshFiles: Dictionary(uniqueKeysWithValues: current.map { ($0.key.uuidString, $0.value.file) }))
+            meshFiles: Dictionary(uniqueKeysWithValues: current.map { ($0.key.uuidString, $0.value.file) }),
+            exchanged: snapshot.ledger.shapes.isEmpty ? nil : snapshot.ledger)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(index).write(to: indexFile, options: .atomic)
@@ -116,7 +129,8 @@ public actor ArtStore {
             meshes[object.id] = mesh
             onDisk[object.id] = (mesh.instance, mesh.revision, name)
         }
-        return Loaded(scene: index.scene, camera: index.camera, meshes: meshes)
+        return Loaded(
+            scene: index.scene, camera: index.camera, meshes: meshes, ledger: index.exchanged ?? Exchange.Ledger())
     }
 }
 

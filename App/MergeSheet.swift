@@ -23,10 +23,10 @@ struct MergeSheet: View {
                             Text(conflict.name).font(.headline)
                             Text(explain(conflict)).font(.subheadline).foregroundStyle(.secondary)
                             Picker("Keep", selection: $conflict.keep) {
-                                Text(conflict.isGoneOnPhone ? "Leave out" : "Phone's").tag(MergePlan.Keep.phone)
-                                Text(conflict.isGoneInBlender ? "Delete" : "Blender's").tag(MergePlan.Keep.blender)
+                                Text(conflict.isGoneOnPhone ? "Leave it out" : conflict.isGoneInBlender ? "Keep it" : "Only this one").tag(MergePlan.Keep.phone)
+                                Text(conflict.isGoneInBlender ? "Delete it" : conflict.isGoneOnPhone ? "Bring it back" : "Only Blender's").tag(MergePlan.Keep.blender)
                                 if !conflict.isGoneOnPhone, !conflict.isGoneInBlender {
-                                    Text("Both").tag(MergePlan.Keep.both)
+                                    Text("Keep both").tag(MergePlan.Keep.both)
                                 }
                             }
                             .pickerStyle(.segmented)
@@ -36,7 +36,7 @@ struct MergeSheet: View {
                 } header: {
                     Text("Changed in both places")
                 } footer: {
-                    Text("Everything else fits together by itself. Undo takes all of it back in one step.")
+                    Text("If you keep only one, the other is replaced. Undo takes all of it back in one step.")
                 }
             }
             .navigationTitle(title)

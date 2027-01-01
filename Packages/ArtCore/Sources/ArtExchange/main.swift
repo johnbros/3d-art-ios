@@ -6,6 +6,14 @@ import Foundation
 //   ArtExchange make FILE           writes a sample piece, always the same one
 //   ArtExchange merge FILE          opens FILE as the phone would, over the sample, and says
 //                                   what came of it, as JSON
+//
+// For more than one trip, a folder holds the phone's side between them:
+//
+//   ArtExchange FOLDER make FILE    sends the piece as it is now, starting with the sample
+//   ArtExchange FOLDER merge FILE   brings FILE in and says what came of it
+//   ArtExchange FOLDER push ID      sculpts a shape a little
+//   ArtExchange FOLDER move ID      moves one
+//   ArtExchange FOLDER drop ID      deletes one
 
 func sample() -> (ArtDocument, piece: UUID) {
     func id(_ n: Int) -> UUID { UUID(uuidString: "00000000-0000-4000-8000-00000000000\(n)")! }
@@ -38,20 +46,16 @@ func sample() -> (ArtDocument, piece: UUID) {
         id(9))
 }
 
-let arguments = CommandLine.arguments
-guard arguments.count == 3 else {
-    print("Use: ArtExchange make FILE, or ArtExchange merge FILE")
-    exit(2)
+func files(_ document: ArtDocument) -> [(object: SceneObject, mesh: SculptMesh.Snapshot)] {
+    document.scene.objects.map { ($0, document.meshes[$0.id]!.snapshot()) }
 }
-let url = URL(fileURLWithPath: arguments[2])
-let (document, piece) = sample()
-if arguments[1] == "make" {
-    try Exchange.file(
-        piece: piece, title: "Sample",
-        objects: document.scene.objects.map { ($0, document.meshes[$0.id]!.snapshot()) }
-    ).write(to: url)
-} else {
-    let exchange = try Exchange(reading: Data(contentsOf: url))
+
+func make(_ document: ArtDocument, _ piece: UUID) throws -> Data {
+    try Exchange.file(piece: piece, title: "Sample", objects: files(document), ledger: &document.ledger)
+}
+
+func report(_ data: Data, into document: ArtDocument, _ piece: UUID) throws {
+    let exchange = try Exchange(reading: data)
     let plan = document.planMerge(exchange)
     document.merge(plan)
     let objects = document.scene.objects.map { object -> [String: Any] in
@@ -67,4 +71,43 @@ if arguments[1] == "make" {
         "removed": plan.removed.count, "conflicts": plan.conflicts.count, "objects": objects,
     ]
     print(String(decoding: try JSONSerialization.data(withJSONObject: report, options: .sortedKeys), as: UTF8.self))
+}
+
+func fail() -> Never {
+    print("See the top of Sources/ArtExchange/main.swift for how to use this.")
+    exit(2)
+}
+
+var arguments = Array(CommandLine.arguments.dropFirst())
+var (document, piece) = sample()
+switch arguments.count {
+case 2:
+    let url = URL(fileURLWithPath: arguments[1])
+    let sent = try make(document, piece)
+    if arguments[0] == "make" { try sent.write(to: url) } else {
+        try report(try Data(contentsOf: url), into: document, piece)
+    }
+case 3:
+    let store = ArtStore(folder: URL(fileURLWithPath: arguments[0], isDirectory: true))
+    if let loaded = try await store.load() { document = loaded.makeDocument() }
+    let what = arguments[2], id = UUID(uuidString: what)
+    switch arguments[1] {
+    case "make": try make(document, piece).write(to: URL(fileURLWithPath: what))
+    case "merge": try report(try Data(contentsOf: URL(fileURLWithPath: what)), into: document, piece)
+    case "push":
+        var mesh = document.meshes[id!]!.makeMesh()
+        mesh.positions[0].y += 0.3
+        document.perform(.mesh(id!, SculptMesh(mesh)))
+    case "move":
+        var scene = document.scene
+        scene[id!]!.transform.position.y += 1
+        document.perform(.scene(scene))
+    case "drop":
+        var scene = document.scene
+        scene[id!] = nil
+        document.perform(.group([.mesh(id!, nil), .scene(scene)]))
+    default: fail()
+    }
+    try await store.save(ArtStore.snapshot(of: document, camera: OrbitCamera()))
+default: fail()
 }

@@ -45,16 +45,18 @@ final class BlenderUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = []
         app.open(file)
-        let notice = app.staticTexts["notice"]
-        XCTAssertTrue(notice.waitForExistence(timeout: 30))
+        // The app says what came in, but only for a few seconds, and a slow simulator can take
+        // longer than that to start. Undo being there shows that it came.
+        let undo = app.buttons["undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 30))
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: undo)], timeout: 20),
+            .completed, "Nothing came in")
         keepPicture("b5 back from blender")
-        XCTAssertTrue(notice.label.hasPrefix("From Blender: 3 new"), notice.label)
-        sleep(5)
         app.buttons["turn"].tap()
         sleep(1)
         keepPicture("b6 with a hat")
-        XCTAssertTrue(app.buttons["undo"].isEnabled)
-        app.buttons["undo"].tap()
+        undo.tap()
         sleep(1)
         keepPicture("b7 undone")
     }

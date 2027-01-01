@@ -11,6 +11,9 @@ public final class ArtDocument {
     /// Goes up with every change, undo and redo included.
     public private(set) var revision = 0
 
+    /// What has gone to Blender and come back. Not part of undo.
+    public var ledger = Exchange.Ledger() { didSet { if ledger != oldValue { revision += 1 } } }
+
     private var past: [Entry] = []
     private var future: [Entry] = []
     /// Oldest changes are forgotten past this much memory.

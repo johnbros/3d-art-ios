@@ -56,6 +56,8 @@ public enum Archive {
         guard end >= 0 else { throw ArtStore.Failure.notThisFormat }
         var files: [String: Data] = [:]
         var at = try number(end + 16, 4)
+        // Files that share bytes could unpack to far more than was there.
+        var total = 0
         for _ in 0..<(try number(end + 10, 2)) {
             guard try number(at, 4) == 0x0201_4b50 else { throw ArtStore.Failure.damaged("archive") }
             let method = try number(at + 10, 2), sum = try number(at + 16, 4), size = try number(at + 24, 4)
@@ -66,6 +68,8 @@ public enum Archive {
             guard method == 0 else { throw ArtStore.Failure.damaged("\(name) is squeezed") }
             let body = start + 30 + (try number(start + 26, 2)) + (try number(start + 28, 2))
             guard body + size <= bytes.count else { throw ArtStore.Failure.damaged(name) }
+            total += size
+            guard total <= bytes.count else { throw ArtStore.Failure.damaged("archive") }
             let file = Data(bytes[body..<body + size])
             guard Int(Checksum.crc32(file)) == sum else { throw ArtStore.Failure.damaged(name) }
             files[name] = file

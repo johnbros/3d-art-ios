@@ -182,7 +182,7 @@ final class Studio {
         do {
             guard let loaded = try await store.load() else { throw CocoaError(.fileNoSuchFile) }
             use(SculptSession(
-                document: ArtDocument(scene: loaded.scene, meshes: loaded.meshes), camera: loaded.camera),
+                document: loaded.makeDocument(), camera: loaded.camera),
                 as: id, savedIn: store)
             // A scene is for arranging. Clay opens in whatever was being done last.
             if loaded.scene.floor != nil { mode = .shapes }
@@ -637,8 +637,12 @@ final class Studio {
             document.meshes[object.id].map { (object: object, mesh: $0.snapshot()) }
         }
         do {
-            return try await Sending.exchange(
-                piece: pieceID, title: library.title(of: pieceID), floor: document.scene.floor, objects: objects)
+            let made = try await Sending.exchange(
+                piece: pieceID, title: library.title(of: pieceID), floor: document.scene.floor, objects: objects,
+                ledger: document.ledger)
+            document.ledger = made.ledger
+            scheduleSave()
+            return made.url
         } catch {
             message = "The file couldn't be made: \(error.localizedDescription)"
             return nil
@@ -650,12 +654,17 @@ final class Studio {
         // Opening the app with a file can come before the first piece is on screen.
         while !isOpen { try? await Task.sleep(for: .milliseconds(50)) }
         await working?.value
+        if let merging {
+            message = "Choose what to keep in \(merging.title) first, then open the other file."
+            return
+        }
         let mayRead = url.startAccessingSecurityScopedResource()
         defer { if mayRead { url.stopAccessingSecurityScopedResource() } }
         let arrived: Exchange
         do { arrived = try await Self.read(url) } catch {
             message = switch error as? ArtStore.Failure {
             case .tooNew: "That file comes from a newer version of the app. Update this one to open it."
+            case .tooBig: "That file is too big for this phone."
             default: "That file couldn't be opened. It may be damaged, or not a 3D Art piece."
             }
             return
@@ -671,25 +680,57 @@ final class Studio {
         if pieceID != arrived.piece { await open(arrived.piece) }
         // It stays closed if the piece on screen couldn't be saved first.
         guard isOpen, pieceID == arrived.piece else { return }
-        let plan = session.document.planMerge(arrived)
-        if plan.isEmpty { return tell("\(arrived.title) is already up to date.", for: 4) }
-        if plan.conflicts.isEmpty { finishMerge(plan) } else { merging = Merging(plan: plan, title: arrived.title) }
+        session.finishTouch()
+        let document = session.document, revision = document.revision
+        work {
+            let plan = await Self.plan(
+                arrived, document.scene, document.meshes.mapValues { $0.snapshot() }, document.ledger)
+            guard self.pieceID == arrived.piece, self.session.document === document, document.revision == revision else {
+                self.message = "\(arrived.title) changed while the file was being read. Open the file once more."
+                return
+            }
+            if plan.conflicts.isEmpty {
+                self.carryOut(plan)
+                if plan.isEmpty { self.tell("\(arrived.title) is already up to date.", for: 4) }
+            } else {
+                self.merging = Merging(piece: arrived.piece, plan: plan, title: arrived.title)
+            }
+        }
+        await working?.value
+    }
+
+    @concurrent nonisolated private static func plan(
+        _ arrived: Exchange, _ scene: ArtCore.Scene, _ meshes: [ObjectID: SculptMesh.Snapshot], _ ledger: Exchange.Ledger
+    ) async -> MergePlan {
+        .make(arrived, scene: scene, meshes: meshes, ledger: ledger)
     }
 
     /// Blender's changes and this phone's, with questions about shapes changed in both.
     struct Merging: Identifiable {
         let id = UUID()
+        var piece: UUID
         var plan: MergePlan
         var title: String
     }
 
+    /// Carries out what was chosen in the merge sheet.
     func finishMerge(_ plan: MergePlan) {
-        merging = nil
-        guard command({ session in
-            session.finishTouch()
-            session.document.merge(plan)
-            session.refreshAfterMerge()
-        }) else { return }
+        guard !isWorking, let merging else { return }
+        self.merging = nil
+        guard merging.piece == pieceID else {
+            message = "That file was for \(merging.title), which isn't open any more. Open the file once more."
+            return
+        }
+        carryOut(plan)
+    }
+
+    private func carryOut(_ plan: MergePlan) {
+        session.finishTouch()
+        session.document.merge(plan)
+        session.refreshAfterMerge()
+        refresh()
+        wake()
+        guard !plan.isEmpty else { return }
         let changed = plan.changedCount + plan.conflicts.count { $0.keep != .phone }
         let parts = [
             changed > 0 ? "\(changed) updated" : nil, plan.added.isEmpty ? nil : "\(plan.added.count) new",
@@ -700,14 +741,16 @@ final class Studio {
 
     private func load(_ arrived: Exchange) async {
         library.change { $0.addPiece(arrived.piece, title: arrived.title) }
-        let document = ArtDocument(scene: ArtCore.Scene(floor: arrived.floor))
-        document.merge(document.planMerge(arrived.asNew))
-        use(SculptSession(document: document), as: arrived.piece,
+        use(SculptSession(document: await Self.build(arrived)), as: arrived.piece,
             savedIn: ArtStore(folder: library.shelf.place(of: arrived.piece)))
         mode = .shapes
         savedRevision = -1
         save()
         tell("\(arrived.title) is in My art", for: 4)
+    }
+
+    @concurrent nonisolated private static func build(_ arrived: Exchange) async -> sending ArtDocument {
+        arrived.makeDocument()
     }
 
     @concurrent nonisolated private static func read(_ url: URL) async throws -> Exchange {

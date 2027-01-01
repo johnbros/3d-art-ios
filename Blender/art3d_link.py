@@ -35,7 +35,6 @@ VERSION = 1
 
 # Names of the custom properties kept on objects and collections.
 ID = "art3d_id"
-SENT = "art3d_sent"
 PLACED = "art3d_placed"
 PIECE = "art3d_piece"
 TITLE = "art3d_title"
@@ -95,6 +94,14 @@ def decode_mesh(data):
     missing = [name for name in BLOCKS if name not in arrays]
     if missing:
         raise ValueError("The file is missing " + ", ".join(missing) + ".")
+    # Blender takes what it is given, and wrong numbers here would crash it.
+    points, starts, corners = len(arrays["position"]), arrays["faceOffset"].astype(np.int64), arrays["corner"]
+    good = (
+        len(starts) > 0 and starts[0] == 0 and starts[-1] == len(corners) and np.all(np.diff(starts) >= 3)
+        and (len(corners) == 0 or corners.max() < points) and np.all(np.abs(arrays["position"]) <= 1e5)
+        and len(arrays["color"]) == points and len(arrays["surface"]) == points)
+    if not good:
+        raise ValueError("The file is damaged. Send it from the phone again.")
     return arrays
 
 
@@ -248,11 +255,51 @@ def has_moved(obj):
     return max(abs(a - b) for a, b in zip(before, now)) > 1e-6
 
 
-def read_place(obj):
-    place, turn, scale = (TURN.inverted() @ obj.matrix_world @ TURN).decompose()
-    return {
-        "position": list(place), "rotation": [turn.x, turn.y, turn.z, turn.w], "scale": list(scale),
-    }
+def same_place(a, b):
+    return a["mirrors"] == b["mirrors"] and all(
+        len(a[k]) == len(b[k]) and max(abs(x - y) for x, y in zip(a[k], b[k])) < 1e-6
+        for k in ("position", "rotation", "scale"))
+
+
+def read_place(obj, seen):
+    """Where an object is, in the phone's terms. One nobody moved is exactly where it was."""
+    last = seen["places"][-1] if seen else None
+    if last and not has_moved(obj):
+        where = {k: last[k] for k in ("position", "rotation", "scale")}
+    else:
+        place, turn, scale = (TURN.inverted() @ obj.matrix_world @ TURN).decompose()
+        where = {"position": list(place), "rotation": [turn.x, turn.y, turn.z, turn.w], "scale": list(scale)}
+    # To one side, the twin is a modifier, and it is gone if that was applied or taken off. In
+    # the middle there is nothing to see it by, so it is as the phone said.
+    aside = abs(where["position"][0]) > 1e-4
+    where["mirrors"] = MIRROR in obj.modifiers if aside or not last else last["mirrors"]
+    return where
+
+
+# ---- What has gone across.
+#
+# For each shape, the versions that went to the phone or came from it, latest last. Anything
+# in here is known to both, so it can be replaced. Anything else is work only Blender has.
+
+def note(known, key, check, where):
+    seen = known.setdefault(key, {"meshes": [], "places": []})
+    seen["meshes"] = ([m for m in seen["meshes"] if m != check] + [check])[-24:]
+    seen["places"] = ([p for p in seen["places"] if p != where] + [where])[-24:]
+
+
+def compare(mine, theirs, known, told, same):
+    """The same rules as MergePlan.compare on the phone: "same", "take" or "ask"."""
+    def has(versions, one):
+        return any(same(v, one) for v in versions)
+    if same(mine, theirs):
+        return "same"
+    if told and same(theirs, told[-1]) and has(known, theirs):
+        return "same"
+    if has(known, mine) or has(told, mine):
+        return "take"
+    if known and same(theirs, known[-1]):
+        return "same"
+    return "ask"
 
 
 def set_mirror(obj, entry, collection):
@@ -334,63 +381,104 @@ def open_piece(context, path):
     collection[TITLE] = index["title"]
     if index.get("floor") is not None:
         collection[FLOOR] = index["floor"]
-    here = {o[ID]: o for o in collection.all_objects if o.type == "MESH" and ID in o}
+    here = {}
+    for o in collection.all_objects:
+        # A copy made here carries its original's ID along. The original comes first.
+        if o.type == "MESH" and ID in o:
+            here.setdefault(o[ID], o)
     known = json.loads(collection.get(KNOWN, "{}"))
 
-    new, updated, kept = 0, 0, []
+    new, updated, gone, kept, reshaped = 0, 0, 0, [], []
     for entry in index["objects"]:
-        arrays, check = meshes[entry["id"]]
-        origin = entry.get("sent") or {
-            "mesh": check, **{k: entry[k] for k in ("position", "rotation", "scale")}}
-        obj = here.get(entry["id"])
+        key = entry["id"]
+        arrays, check = meshes[key]
+        where = {k: entry[k] for k in ("position", "rotation", "scale", "mirrors")}
+        seen, told = known.get(key), entry.get("seen") or {"meshes": [], "places": []}
+        obj = here.get(key)
         if obj is None:
+            if seen and check in seen["meshes"] and any(same_place(p, where) for p in seen["places"]):
+                # Deleted here, and the phone did nothing to it since.
+                gone += 1
+                continue
             obj = bpy.data.objects.new(entry["name"], bpy.data.meshes.new(entry["name"]))
-            obj[ID] = entry["id"]
+            obj[ID] = key
             obj.data.materials.append(clay_material())
             collection.objects.link(obj)
             fill_mesh(obj.data, arrays)
             place(obj, entry)
+            set_mirror(obj, entry, collection)
             new += 1
         else:
-            before = known.get(entry["id"])
-            changed_here = before is not None and fingerprint(obj) != before["mesh"]
-            changed_there = before is None or check != before["mesh"]
-            if changed_there:
-                if changed_here:
-                    # Both sides worked on it. Put Blender's version aside under its own name.
-                    aside = obj.copy()
-                    aside.data = obj.data.copy()
-                    aside.name = entry["name"] + " (Blender version)"
-                    del aside[ID]
-                    collection.objects.link(aside)
-                    aside.hide_set(True)
-                    kept.append(aside.name)
+            seen = seen or {"meshes": [], "places": []}
+            shape = compare(fingerprint(obj), check, seen["meshes"], told["meshes"], lambda a, b: a == b)
+            spot = compare(read_place(obj, known.get(key)), where, seen["places"], told["places"], same_place)
+            if "ask" in (shape, spot):
+                # Both sides worked on it. Put Blender's version aside under its own name.
+                kept.append(put_aside(obj, collection, entry["name"] + " (Blender version)"))
+            if shape != "same":
+                changed_faces = not same_faces(obj.data, arrays)
+                extras = obj.data.shape_keys or len(obj.data.uv_layers) or len(obj.data.materials) > 1
+                if changed_faces and extras and shape != "ask":
+                    # These belong to the old faces and can't follow onto new ones.
+                    reshaped.append(put_aside(obj, collection, entry["name"] + " (before new faces)"))
                 groups = None
-                if len(obj.vertex_groups) and not same_faces(obj.data, arrays):
+                if changed_faces and len(obj.vertex_groups):
                     groups = read_weights(obj)
                     old_points = [v.co.copy() for v in obj.data.vertices]
+                if changed_faces and obj.data.shape_keys:
+                    obj.shape_key_clear()
                 fill_mesh(obj.data, arrays)
                 if groups:
                     carry_weights(obj, groups, old_points)
-                updated += 1
-            there_moved = before is None or any(
-                entry[k] != before[k] for k in ("position", "rotation", "scale"))
-            if there_moved:
+            if spot != "same":
                 place(obj, entry)
-                updated += 0 if changed_there else 1
-        obj[SENT] = json.dumps(origin)
-        set_mirror(obj, entry, collection)
-        known[entry["id"]] = {**origin, "mirrors": entry["mirrors"]}
+                set_mirror(obj, entry, collection)
+            if shape != "same" or spot != "same":
+                updated += 1
+        note(known, key, check, where)
     collection[KNOWN] = json.dumps(known)
+
+    # So that what is added next belongs to the piece, and goes back with it.
+    layer = find_layer(context.view_layer.layer_collection, collection)
+    if layer:
+        context.view_layer.active_layer_collection = layer
+    for obj in context.selected_objects:
+        obj.select_set(False)
 
     parts = []
     if new:
         parts.append(f"{new} new")
     if updated:
         parts.append(f"{updated} updated")
+    if gone:
+        parts.append(f"{gone} you deleted here left out")
     if kept:
-        parts.append("changed on both sides, so Blender's version is kept as " + ", ".join(kept))
+        parts.append("changed on both sides, so Blender's version is kept, hidden, as " + ", ".join(kept))
+    if reshaped:
+        parts.append("the phone gave it new faces, so the old one is kept, hidden, as " + ", ".join(reshaped))
     return f"{index['title']}: " + (", ".join(parts) or "nothing had changed")
+
+
+def put_aside(obj, collection, name):
+    """Keeps a hidden copy of an object that is about to be replaced."""
+    aside = obj.copy()
+    aside.data = obj.data.copy()
+    aside.name = name
+    del aside[ID]
+    aside.pop(PLACED, None)
+    collection.objects.link(aside)
+    aside.hide_set(True)
+    return aside.name
+
+
+def find_layer(layer, collection):
+    if layer.collection == collection:
+        return layer
+    for child in layer.children:
+        found = find_layer(child, collection)
+        if found:
+            return found
+    return None
 
 
 def send_piece(context, collection, path):
@@ -399,10 +487,17 @@ def send_piece(context, collection, path):
         # Edits made in edit mode reach the mesh only on the way out of it.
         bpy.ops.object.mode_set(mode="OBJECT")
     context.view_layer.update()
+    # Something selected that is in no piece was most likely made for this one.
+    homes = [c for c in bpy.data.collections if PIECE in c]
+    for obj in context.selected_objects:
+        if obj.type == "MESH" and not any(obj.name in c.all_objects for c in homes):
+            collection.objects.link(obj)
     known = json.loads(collection.get(KNOWN, "{}"))
-    objects, files, seen = [], [], set()
+    objects, files, seen, skipped = [], [], set(), []
     for obj in collection.all_objects:
         if obj.type != "MESH":
+            if obj.type != "EMPTY" and not obj.hide_get():
+                skipped.append(obj.name)
             continue
         if obj.hide_get() or not len(obj.data.polygons):
             # Put out of sight here, which doesn't mean it should go from the phone.
@@ -410,33 +505,27 @@ def send_piece(context, collection, path):
                 seen.add(obj[ID])
             continue
         key = obj.get(ID)
-        # A copy made in Blender carries its original's ID along. It needs its own.
-        if key is None or key in seen:
+        # A copy made in Blender, or something from another piece, carries an ID that isn't
+        # its own here.
+        if key is None or key in seen or key not in known:
             key = str(uuid.uuid4()).upper()
             obj[ID] = key
-            obj.pop(SENT, None)
             obj.pop(PLACED, None)
         seen.add(key)
-        sent = json.loads(obj[SENT]) if SENT in obj else None
         data = encode_mesh(read_mesh(obj.data))
-        where = {k: sent[k] for k in ("position", "rotation", "scale")} if sent and not has_moved(obj) \
-            else read_place(obj)
+        where = read_place(obj, known.get(key))
         name = f"meshes/{key}.mesh"
         files.append((name, data))
         objects.append({
-            "id": key, "name": obj.name, **where, "mesh": name,
-            "mirrors": known[key]["mirrors"] if key in known else MIRROR in obj.modifiers,
-            **({"sent": sent} if sent else {}),
+            "id": key, "name": obj.name, **where, "mesh": name, **({"seen": known[key]} if key in known else {}),
         })
+        obj[PLACED] = [value for row in obj.matrix_world for value in row]
     if not objects:
         raise ValueError("There is nothing in this piece to send.")
-    removed = {
-        key: {k: before[k] for k in ("mesh", "position", "rotation", "scale")}
-        for key, before in known.items() if key not in seen
-    }
     index = {
         "format": FORMAT, "version": VERSION, "piece": collection[PIECE], "title": collection[TITLE],
-        "objects": objects, "removed": removed, "floor": collection.get(FLOOR),
+        "objects": objects, "removed": {key: was for key, was in known.items() if key not in seen},
+        "floor": collection.get(FLOOR),
     }
     partial = path + ".partial"
     with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED) as archive:
@@ -444,7 +533,13 @@ def send_piece(context, collection, path):
         for name, data in files:
             archive.writestr(name, data)
     os.replace(partial, path)
-    return f"Sent {len(objects)} shapes. Now open {os.path.basename(path)} on the phone."
+    # Only now has it gone.
+    for entry, (_, data) in zip(objects, files):
+        note(known, entry["id"], zlib.crc32(data), {k: entry[k] for k in ("position", "rotation", "scale", "mirrors")})
+    collection[KNOWN] = json.dumps(known)
+    count = "1 shape" if len(objects) == 1 else f"{len(objects)} shapes"
+    left_out = f" Left out, because only meshes can go: {', '.join(skipped)}." if skipped else ""
+    return f"Saved {count}.{left_out} Now send {os.path.basename(path)} to the phone and open it there."
 
 
 def start_piece(context):
@@ -493,7 +588,7 @@ class ART3D_OT_open(bpy.types.Operator, ImportHelper):
 class ART3D_OT_send(bpy.types.Operator, ExportHelper):
     """Save this piece as a file to open on the phone"""
     bl_idname = "art3d.send"
-    bl_label = "Send back to phone"
+    bl_label = "Save for phone"
     bl_options = {"UNDO"}
     filename_ext = ".art3d"
     filter_glob: StringProperty(default="*.art3d", options={"HIDDEN"})

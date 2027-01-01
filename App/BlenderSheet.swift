@@ -14,7 +14,7 @@ struct BlenderSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                step(1, "Get Blender ready", "Once for each computer. Send the add-on there. In Blender, open Edit, Preferences, Add-ons, then Install from Disk, and pick the file.") {
+                step(1, "Get Blender ready", "Once for each computer. Send the add-on there. In Blender, open Edit, Preferences, Add-ons. In the small arrow menu at the top right, choose Install from Disk and pick the file. Make sure the box beside 3D Art is ticked.") {
                     Button("Send the add-on", systemImage: "puzzlepiece.extension") {
                         do { outgoing = Outgoing(url: try Sending.addOn()) } catch { problem = error.localizedDescription }
                     }
@@ -29,7 +29,7 @@ struct BlenderSheet: View {
                     }
                     .disabled(!studio.hasArt || isMakingFile)
                 }
-                step(3, "Bring it back", "In Blender, open File, Export, 3D Art piece. Send that file to this phone and tap it, or find it here.") {
+                step(3, "Bring it back", "In Blender, open File, Export, 3D Art piece to save a file. Send that file to this phone and tap it, or find it here.") {
                     Button("Open a file", systemImage: "folder") { isOpening = true }
                 }
             }
@@ -41,7 +41,16 @@ struct BlenderSheet: View {
         .tint(.orange)
         .sheet(item: $outgoing) { ShareSheet(url: $0.url).presentationDetents([.medium, .large]).ignoresSafeArea() }
         .fileImporter(isPresented: $isOpening, allowedContentTypes: [.art3d]) { result in
-            if case .success(let url) = result { Task { await studio.receive(url) } }
+            switch result {
+            case .success(let url): Task { await studio.receive(url) }
+            case .failure(let error): problem = error.localizedDescription
+            }
+        }
+        // The screen behind can't show anything while this is up.
+        .onChange(of: studio.message) { _, new in
+            guard let new else { return }
+            problem = new
+            studio.message = nil
         }
         .alert("That didn't work", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK") {}

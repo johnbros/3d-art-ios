@@ -32,6 +32,9 @@ public struct Mesh: Equatable, Sendable {
     public var colors: [PointColor]
     public var surfaces: [PointSurface]
 
+    static let farthest: Float = 100_000
+    static let mostTriangles = 4_000_000
+
     public static let clayColor = PointColor(196, 176, 160, 255)
 
     public init(
@@ -103,6 +106,10 @@ public struct Mesh: Equatable, Sendable {
         }
         let count = UInt32(positions.count)
         for c in corners where c >= count { throw .cornerOutOfRange }
-        for p in positions where !p.isFinite { throw .notFinite }
+        guard triangleCount <= Self.mostTriangles else { throw .tooLarge }
+        // Much farther out, lengths and areas no longer fit in a number.
+        for p in positions where !(abs(p.x) <= Self.farthest && abs(p.y) <= Self.farthest && abs(p.z) <= Self.farthest) {
+            throw .notFinite
+        }
     }
 }

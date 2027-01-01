@@ -61,14 +61,14 @@ def rewrite(name, change):
     """The sample as the phone might send it later, after more work there."""
     index, meshes = link.read_piece(SAMPLE)
     arrays = {key: {k: v.copy() for k, v in value[0].items()} for key, value in meshes.items()}
+    for entry in index["objects"]:
+        entry["seen"] = {"meshes": [meshes[entry["id"]][1]], "places": [
+            {k: entry[k] for k in ("position", "rotation", "scale", "mirrors")}]}
     change(index, arrays)
     import zipfile
     with zipfile.ZipFile(path(name), "w", zipfile.ZIP_STORED) as archive:
         for entry in index["objects"]:
-            data = link.encode_mesh(arrays[entry["id"]])
-            archive.writestr(entry["mesh"], data)
-            entry["sent"] = {
-                "mesh": link.zlib.crc32(data), **{k: entry[k] for k in ("position", "rotation", "scale")}}
+            archive.writestr(entry["mesh"], link.encode_mesh(arrays[entry["id"]]))
         archive.writestr("exchange.json", json.dumps(index))
     return path(name)
 
@@ -216,6 +216,170 @@ def changes_survive_saving_the_blend_file():
     assert report["changed"] == 1 and report["conflicts"] == 0
 
 
+# More than one trip, with the phone's side kept in a folder in between.
+
+def trip():
+    """A phone of its own, and a fresh Blender that has opened what it sent."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    here = tempfile.mkdtemp()
+    calls = iter(range(99))
+
+    def act(*arguments):
+        return phone(here, *arguments)
+
+    def to_blender():
+        act("make", path("out.art3d"))
+        assert bpy.ops.art3d.open(filepath=path("out.art3d")) == {"FINISHED"}
+
+    def to_phone():
+        name = path(f"in{next(calls)}.art3d")
+        assert bpy.ops.art3d.send(filepath=name) == {"FINISHED"}
+        return act("merge", name)
+
+    to_blender()
+    return act, to_blender, to_phone
+
+
+def hidden():
+    return sorted(o.name for o in bpy.data.objects if o.type == "MESH" and o.hide_get())
+
+
+def only_blender_changes_again_and_again():
+    act, to_blender, to_phone = trip()
+    for n in range(3):
+        objects()[HEAD].data.vertices[n].co.z += 0.4
+        report = to_phone()
+        assert report["changed"] == 1 and report["conflicts"] == 0, report
+    to_blender()
+    assert hidden() == [], hidden()
+    report = to_phone()
+    assert report["changed"] == report["conflicts"] == 0
+
+
+def a_shape_made_in_blender_goes_back_and_forth():
+    act, to_blender, to_phone = trip()
+    bpy.ops.mesh.primitive_cube_add(size=0.4, location=(0, 0, 2))
+    hat = bpy.context.object
+    assert to_phone()["added"] == 1
+    act("push", hat[link.ID])
+    objects()[HEAD].data.vertices[3].co.x += 0.2
+    report = to_phone()
+    assert report["added"] == 0 and report["changed"] == 1 and report["conflicts"] == 0, report
+    # Blender goes on working on it, and so does the phone.
+    hat.data.vertices[0].co.x -= 0.1
+    to_blender()
+    assert hidden() == [f"{hat.name} (Blender version)"] or len(hidden()) == 1, hidden()
+
+
+def both_moved_it():
+    act, to_blender, to_phone = trip()
+    objects()[HAT].location.x += 1
+    act("move", HAT)
+    to_blender()
+    assert hidden() == ["Hat (Blender version)"]
+
+
+def deleted_in_blender_stays_deleted():
+    act, to_blender, to_phone = trip()
+    bpy.data.objects.remove(objects()[HAT])
+    to_blender()
+    assert HAT not in objects()
+    report = to_phone()
+    assert report["removed"] == 1 and len(report["objects"]) == 2
+
+
+def deleted_on_the_phone_stays_deleted():
+    act, to_blender, to_phone = trip()
+    bpy.ops.mesh.primitive_cube_add(size=0.4)
+    made = bpy.context.object
+    to_phone()
+    act("drop", made[link.ID])
+    report = to_phone()
+    assert report["added"] == report["conflicts"] == 0 and len(report["objects"]) == 3, report
+
+
+def what_is_added_the_usual_way_goes_along():
+    bpy.ops.wm.read_factory_settings()  # With the cube, light and camera everyone starts with.
+    assert bpy.ops.art3d.open(filepath=SAMPLE) == {"FINISHED"}
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.2)
+    report = send()
+    assert report["added"] == 1, report
+    # Put somewhere else, but selected when saving.
+    loose = bpy.data.objects.new("Loose", bpy.context.object.data.copy())
+    bpy.context.scene.collection.objects.link(loose)
+    loose.select_set(True)
+    assert send()["added"] == 2
+
+
+def a_copy_never_stands_in_for_its_original():
+    horn = objects()[HORN]
+    copy = horn.copy()
+    copy.data = horn.data.copy()
+    link.piece_collection("00000000-0000-4000-8000-000000000009").objects.link(copy)
+
+    def change(index, arrays):
+        arrays[HORN]["position"][:, 1] += 0.1
+
+    before = copy.data.vertices[0].co.copy()
+    bpy.ops.art3d.open(filepath=rewrite("later.art3d", change))
+    assert (copy.data.vertices[0].co - before).length == 0 and (horn.data.vertices[0].co - before).length > 0.05
+
+
+def a_shape_from_another_piece_is_new():
+    horn = objects()[HORN]
+    other = bpy.data.collections.new("Other")
+    other[link.PIECE], other[link.TITLE] = "00000000-0000-4000-8000-00000000000A", "Other"
+    bpy.context.scene.collection.children.link(other)
+    copy = horn.copy()
+    copy.data = horn.data.copy()
+    other.objects.link(copy)
+    bpy.context.view_layer.objects.active = copy
+    link.send_piece(bpy.context, other, path("other.art3d"))
+    index, _ = link.read_piece(path("other.art3d"))
+    assert len(index["objects"]) == 1 and index["objects"][0]["id"] != HORN and "seen" not in index["objects"][0]
+
+
+def new_faces_keep_the_old_shape_keys_aside():
+    head = objects()[HEAD]
+    head.shape_key_add(name="Basis")
+    head.shape_key_add(name="Smile")
+
+    def change(index, arrays):
+        arrays[HEAD] = {k: v.copy() for k, v in arrays[HORN].items()}
+
+    bpy.ops.art3d.open(filepath=rewrite("later.art3d", change))
+    assert head.data.shape_keys is None and len(head.data.vertices) == ORIGINAL[HORN]["points"]
+    aside = bpy.data.objects["Head (before new faces)"]
+    assert "Smile" in aside.data.shape_keys.key_blocks and aside.hide_get()
+
+    def again(index, arrays):
+        change(index, arrays)
+        arrays[HEAD]["position"][:, 1] += 0.1
+
+    assert bpy.ops.art3d.open(filepath=rewrite("later.art3d", again)) == {"FINISHED"}
+
+
+def applying_the_mirror_leaves_one_shape():
+    horn = objects()[HORN]
+    bpy.context.view_layer.objects.active = horn
+    bpy.ops.object.modifier_apply(modifier=link.MIRROR)
+    report = by_id(send())
+    assert report[HORN]["mirrors"] is False and report[HORN]["points"] == 2 * ORIGINAL[HORN]["points"]
+
+
+def broken_meshes_are_refused():
+    index, meshes = link.read_piece(SAMPLE)
+    good = meshes[HEAD][0]
+    for key, at, value in (("faceOffset", 1, 9_000_000), ("corner", 0, 9_000_000), ("position", 0, 1e20)):
+        bad = {k: v.copy() for k, v in good.items()}
+        bad[key][at] = value
+        try:
+            link.decode_mesh(link.encode_mesh(bad))
+            assert False, key
+        except ValueError:
+            pass
+
+
 def strange_files_are_refused_kindly():
     with open(path("bad.art3d"), "wb") as f:
         f.write(b"nothing useful")
@@ -233,6 +397,10 @@ for body in (
     weights_follow_when_the_phone_adds_detail, work_on_both_sides_keeps_both,
     the_twin_is_there_and_is_not_sent_twice, new_copied_and_deleted_shapes_follow,
     hiding_something_does_not_delete_it, changes_survive_saving_the_blend_file, strange_files_are_refused_kindly,
+    only_blender_changes_again_and_again, a_shape_made_in_blender_goes_back_and_forth, both_moved_it,
+    deleted_in_blender_stays_deleted, deleted_on_the_phone_stays_deleted, what_is_added_the_usual_way_goes_along,
+    a_copy_never_stands_in_for_its_original, a_shape_from_another_piece_is_new,
+    new_faces_keep_the_old_shape_keys_aside, applying_the_mirror_leaves_one_shape, broken_meshes_are_refused,
 ):
     test(body)
 print(f"{len(passed)} round trips passed in Blender {bpy.app.version_string}")

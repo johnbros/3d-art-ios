@@ -51,7 +51,7 @@ struct StudioScreen: View {
         .sheet(item: $studio.merging) { MergeSheet(studio: studio, merging: $0).interactiveDismissDisabled() }
         .alert(
             "Something went wrong",
-            isPresented: Binding(get: { studio.message != nil }, set: { if !$0 { studio.message = nil } })
+            isPresented: Binding(get: { studio.message != nil && !studio.showsBlender }, set: { if !$0 { studio.message = nil } })
         ) {
             Button("OK") {}
         } message: {
