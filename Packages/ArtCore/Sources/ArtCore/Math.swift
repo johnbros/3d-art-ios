@@ -60,6 +60,15 @@ public struct Mat4: Equatable, Sendable {
         return Vec3(r.x, r.y, r.z)
     }
 
+    /// Whether it turns things inside out, as a mirror does.
+    public var isReflection: Bool {
+        Vec3(c0.x, c0.y, c0.z).dot(Vec3(c1.x, c1.y, c1.z).cross(Vec3(c2.x, c2.y, c2.z))) < 0
+    }
+
+    /// Left becomes right, across the world's middle plane.
+    public static let mirrorX = Mat4(
+        Vec4(-1, 0, 0, 0), Vec4(0, 1, 0, 0), Vec4(0, 0, 1, 0), Vec4(0, 0, 0, 1))
+
     /// Inverse of a matrix whose last row is (0, 0, 0, 1), such as an object's transform.
     public var affineInverse: Mat4 {
         let a = Vec3(c0.x, c0.y, c0.z), b = Vec3(c1.x, c1.y, c1.z), c = Vec3(c2.x, c2.y, c2.z)
