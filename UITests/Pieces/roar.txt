@@ -1,0 +1,55 @@
+tap mode-animate
+tap animate-bones
+tap Put together
+wait 4
+look Side
+tap turn
+drag 0.6610 0.4578 0.4799 0.4480
+drag 0.4799 0.4480 0.2989 0.4480
+drag 0.2989 0.4480 0.0752 0.4676
+drag 0.6610 0.4578 0.8208 0.4627
+drag 0.8208 0.4627 0.9912 0.4676
+look Front
+tap turn
+drag 0.7490 0.4896 0.7677 0.5860
+drag 0.7677 0.5860 0.7720 0.6759
+look Side
+tap turn
+drag 0.6801 0.4832 0.6804 0.5347
+drag 0.6804 0.5347 0.6695 0.5761
+drag 0.0746 0.2403 0.3454 0.2689
+tap turn
+picture beast bones
+tap bones done
+wait 3
+look Side
+tap turn
+time 0.3000
+drag 0.0778 0.4676 0.1097 0.3990
+drag 0.9912 0.4676 0.9273 0.3794
+drag 0.0746 0.2403 0.2832 0.2546
+tap turn
+drag 0.2335 0.5377 0.1363 0.4802
+drag 0.0746 0.2403 0.0746 0.2431
+tap turn
+picture roar bones
+time 0.6000
+tap time options
+tap Hold still here
+tap time options
+tap End as it began
+drag 0.0746 0.2403 0.1368 0.2546
+tap turn
+time 0.4000
+tap animate-move
+picture roar
+time 0.1500
+picture roar halfway
+tap play
+picture roar playing
+tap play
+tap send
+item Video
+await MPEG-4
+keep beast roaring
+close

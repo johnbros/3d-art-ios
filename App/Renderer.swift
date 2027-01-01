@@ -733,19 +733,26 @@ final class Renderer {
             drawPicture(uniforms, light, session: nil, items: items, lineScale: 1, encoder, with: fine)
             encoder.endEncoding()
             guard cover(sum, from: one, addPipeline, share: 1 / Float(passes), isFirst: i == 0, commands) else { return nil }
-            commands.commit()
             // Lets the phone keep up, and the screen show how far it is.
             if i % 4 == 3 {
-                await commands.completed()
-                guard commands.status == .completed else { return nil }
+                guard await finish(commands) else { return nil }
                 progress(Double(i + 1) / Double(passes))
+            } else {
+                commands.commit()
             }
         }
         guard let commands = queue.makeCommandBuffer(), cover(result, from: sum, copyPipeline, share: 1, isFirst: true, commands)
         else { return nil }
-        commands.commit()
-        await commands.completed()
-        return commands.status == .completed ? Self.image(from: result) : nil
+        return await finish(commands) ? Self.image(from: result) : nil
+    }
+
+    /// Sends work off and waits for it to be done, without holding up the screen.
+    private func finish(_ commands: any MTLCommandBuffer) async -> Bool {
+        await withCheckedContinuation { done in
+            commands.addCompletedHandler { @Sendable _ in done.resume() }
+            commands.commit()
+        }
+        return commands.status == .completed
     }
 
     /// Draws one texture over all of another.

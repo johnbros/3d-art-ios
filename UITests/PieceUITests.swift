@@ -5,11 +5,14 @@ import XCTest
 final class PieceUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    @MainActor func testArmoredBeast() throws { try make("beast") }
+    /// An armored beast that roars, and then the ruined hall it lives in, lit for a picture.
+    @MainActor func testBeastInARuinedHall() throws { try make("beast", "roar", "hall") }
 
-    @MainActor private func make(_ name: String) throws {
-        let list = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "txt"))
-        let steps = try String(contentsOf: list, encoding: .utf8).split(separator: "\n")
+    @MainActor private func make(_ names: String...) throws {
+        let steps = try names.flatMap { name in
+            let list = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "txt"))
+            return try String(contentsOf: list, encoding: .utf8).split(separator: "\n").map(String.init)
+        }
         let app = XCUIApplication()
         app.launchArguments = ["-startFresh", "-noLessons"]
         app.launch()
@@ -51,6 +54,27 @@ final class PieceUITests: XCTestCase {
                 turn(dial, by: CGVector(dx: 0, dy: -110 * log(wanted.0 / size[kind]!)))
                 turn(dial, by: CGVector(dx: 220 * (wanted.1 - strength[kind]!), dy: 0))
                 (size[kind], strength[kind]) = wanted
+            case "keep":
+                // See check.yml.
+                FileManager.default.createFile(atPath: "/tmp/art3d-keep", contents: Data(rest.utf8))
+                sleep(4)
+            case "close":
+                app.swipeDown(velocity: .fast)
+                sleep(2)
+            case "finish":
+                app.buttons["color"].tap()
+                XCTAssertTrue(app.buttons["finish-\(rest)"].waitForExistence(timeout: 5))
+                app.buttons["finish-\(rest)"].tap()
+                finger.place(0.5, 0.23).tap()
+                sleep(1)
+            case "piece":
+                let tile = app.buttons.matching(identifier: "piece").matching(NSPredicate(format: "label CONTAINS %@", rest)).firstMatch
+                XCTAssertTrue(tile.waitForExistence(timeout: 10))
+                tile.tap()
+            case "gone":
+                XCTAssertTrue(app.staticTexts[rest].waitForExistence(timeout: 20))
+                XCTAssertTrue(app.staticTexts[rest].waitForNonExistence(timeout: 420))
+            case "touch": finger.place(numbers[0], numbers[1]).tap()
             case "wait": sleep(UInt32(numbers[0]))
             case "item": menuItem(rest, app).tap()
             case "await":
