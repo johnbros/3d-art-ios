@@ -78,14 +78,15 @@ jobs:
       # The model the app made to send, opened by the Mac's own preview and USD's checker.
       - name: Check the model file
         if: matrix.tests == 'ShapesUITests'
+        timeout-minutes: 6
         run: |
           data=$(xcrun simctl get_app_container 'iPhone 18 Pro' app.art3d.dev data)
           file=$(find "$data/tmp" -name '*.usdz' | head -1)
           mkdir -p build/pictures && cp "$file" build/model.usdz && ls -l build/model.usdz
           unzip -l build/model.usdz
-          usdchecker build/model.usdz || xcrun usdchecker build/model.usdz || echo "usdchecker had something to say"
-          qlmanage -t -s 800 -o build/pictures build/model.usdz || true
-          mv build/pictures/model.usdz.png build/pictures/mac-preview.png || true
+          perl -e 'alarm 60; exec @ARGV' xcrun usdchecker build/model.usdz || echo "usdchecker did not pass or is missing"
+          # Draws it with SceneKit, which needs no screen, to see that the file really opens.
+          perl -e 'alarm 180; exec @ARGV' swift .github/preview.swift build/model.usdz build/pictures/mac-preview.png
       - name: Collect the pictures
         if: always()
         run: |
