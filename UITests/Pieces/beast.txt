@@ -118,6 +118,7 @@ look Front
 drag 0.9204 0.2403 0.7027 0.2689
 picture beast parts
 tap join
+wait 1
 tap join-now
 wait 3
 color Dark green
