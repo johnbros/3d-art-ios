@@ -44,6 +44,8 @@ public final class SculptStroke {
     private var points: [UInt32] = []
     private var weights: [Vec2] = []
     private var targets: [Vec3] = []
+    private var slotPoints: [UInt32] = []
+    private var slotWeights: [Vec2] = []
 
     private var grab: Grab?
     private struct Grab {
@@ -85,33 +87,69 @@ public final class SculptStroke {
         noteMoved(points)
     }
 
+    /// Finds the points under the brushes and how strongly each acts there.
     private func gather(_ dabs: [Dab], facingOnly: Bool) {
         points.removeAll(keepingCapacity: true)
         weights.removeAll(keepingCapacity: true)
-        for (d, dab) in dabs.enumerated() {
-            let other = dabs.count == 2 ? dabs[1 - d] : nil
-            mesh.forEachPoint(near: dab.center, radius: dab.radius) { v, d2 in
-                let p = mesh.positions[v]
-                var w = Vec2(falloff(distanceSquared: d2, radius: dab.radius), 0)
-                if let other {
-                    let e2 = (p - other.center).lengthSquared
-                    if e2 < other.radius * other.radius {
-                        // Under both brushes: handled once, with the first.
-                        if d == 1 { return }
-                        w.y = falloff(distanceSquared: e2, radius: other.radius)
+        let one = dabs[0], two = dabs.count == 2 ? dabs[1] : dabs[0]
+        let hasTwo = dabs.count == 2
+        let r2 = one.radius * one.radius
+        var near = mesh.chunks(near: one.center, radius: one.radius)
+        if hasTwo {
+            let seen = Set(near)
+            near += mesh.chunks(near: two.center, radius: two.radius).filter { !seen.contains($0) }
+        }
+
+        // Each chunk fills its own slice of a shared list, several at once, and the slices
+        // are packed together afterward.
+        var starts = [0]
+        for c in near { starts.append(starts.last! + mesh.chunks[c].points.count) }
+        if slotPoints.count < starts.last! {
+            slotPoints = Array(repeating: 0, count: starts.last!)
+            slotWeights = Array(repeating: .zero, count: starts.last!)
+        }
+        var found = [Int](repeating: 0, count: near.count)
+        mesh.positions.withUnsafeBufferPointer { p in
+            mesh.normals.withUnsafeBufferPointer { n in
+                mesh.surfaces.withUnsafeBufferPointer { s in
+                    slotPoints.withUnsafeMutableBufferPointer { outP in
+                        slotWeights.withUnsafeMutableBufferPointer { outW in
+                            found.withUnsafeMutableBufferPointer { found in
+                                let io = Shared((p, n, s, outP, outW, found))
+                                let ranges = near.map { mesh.chunks[$0].points }, first = starts
+                                parallelRanges(near.count, grain: 4) { work in
+                                    let (p, n, s, outP, outW, found) = io.value
+                                    for i in work {
+                                        var k = first[i]
+                                        for v in ranges[i] {
+                                            let a2 = (p[v] - one.center).lengthSquared
+                                            let b2 = hasTwo ? (p[v] - two.center).lengthSquared : .infinity
+                                            guard a2 < r2 || b2 < r2 else { continue }
+                                            var w = Vec2(
+                                                falloff(distanceSquared: a2, radius: one.radius),
+                                                hasTwo ? falloff(distanceSquared: b2, radius: two.radius) : 0)
+                                            if facingOnly {
+                                                w.x *= smoothstep(-0.2, 0.4, n[v].dot(one.normal))
+                                                w.y *= smoothstep(-0.2, 0.4, n[v].dot(two.normal))
+                                            }
+                                            w *= 1 - Float(s[v].mask) / 255
+                                            guard w.x + w.y > 0 else { continue }
+                                            outP[k] = UInt32(v)
+                                            outW[k] = w
+                                            k += 1
+                                        }
+                                        found[i] = k - first[i]
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                if d == 1 { w = Vec2(0, w.x) }
-                if facingOnly {
-                    let n = mesh.normals[v]
-                    w.x *= smoothstep(-0.2, 0.4, n.dot(dabs[0].normal))
-                    if dabs.count == 2 { w.y *= smoothstep(-0.2, 0.4, n.dot(dabs[1].normal)) }
-                }
-                w *= 1 - Float(mesh.surfaces[v].mask) / 255
-                guard w.x + w.y > 0 else { return }
-                points.append(UInt32(v))
-                weights.append(w)
             }
+        }
+        for i in near.indices where found[i] > 0 {
+            points.append(contentsOf: slotPoints[starts[i]..<starts[i] + found[i]])
+            weights.append(contentsOf: slotWeights[starts[i]..<starts[i] + found[i]])
         }
     }
 
@@ -139,9 +177,8 @@ public final class SculptStroke {
             ? [(normal, middle, dabs[0].center), (normal.mirroredX, middle.mirroredX, dabs[1].center)]
             : [(normal, middle, dabs[0].center)]
 
-        targets.removeAll(keepingCapacity: true)
-        for (i, v) in points.enumerated() {
-            let p = mesh.positions[Int(v)], w = weights[i]
+        makeTargets { i, v, p, normals in
+            let w = self.weights[i]
             var move = Vec3.zero
             for (k, side) in sides.enumerated() where w[k] > 0 {
                 let (n, m, c) = side
@@ -149,17 +186,30 @@ public final class SculptStroke {
                 case .build:
                     move += n * (sign * 0.07 * r * s * w[k])
                 case .inflate:
-                    move += mesh.normals[Int(v)] * (sign * 0.06 * r * s * w[k])
+                    move += normals[v] * (sign * 0.06 * r * s * w[k])
                 case .crease:
-                    let sideways = (c - p) - n * (c - p).dot(n)
+                    let sideways = (c - p[v]) - n * (c - p[v]).dot(n)
                     move += (n * (-sign * 0.065 * r) + sideways * 0.14) * (s * w[k] * w[k])
                 case .flatten:
-                    move -= n * ((p - m).dot(n) * min(1, 0.6 * s * w[k]))
+                    move -= n * ((p[v] - m).dot(n) * min(1, 0.6 * s * w[k]))
                 case .smooth, .grab:
                     break
                 }
             }
-            targets.append(p + move * Self.overlapScale(w))
+            return p[v] + move * Self.overlapScale(w)
+        }
+    }
+
+    /// Works out where every gathered point goes, without moving any yet.
+    private func makeTargets(
+        _ place: (Int, Int, UnsafeBufferPointer<Vec3>, UnsafeBufferPointer<Vec3>) -> Vec3
+    ) {
+        targets.removeAll(keepingCapacity: true)
+        targets.reserveCapacity(points.count)
+        mesh.positions.withUnsafeBufferPointer { p in
+            mesh.normals.withUnsafeBufferPointer { n in
+                for (i, v) in points.enumerated() { targets.append(place(i, Int(v), p, n)) }
+            }
         }
     }
 

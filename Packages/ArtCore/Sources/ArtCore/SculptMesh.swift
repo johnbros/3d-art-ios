@@ -136,7 +136,7 @@ public final class SculptMesh: @unchecked Sendable {
         linkPoints(mesh, liveIndex)
         linkTriangles()
         linkChunks()
-        for c in chunks.indices { refreshBounds(c) }
+        refreshBounds(movedIn: chunks.indices)
         let everyPoint = (0..<UInt32(pointCount)).map { $0 }
         refreshNormals(everyPoint)
     }
@@ -270,23 +270,37 @@ public final class SculptMesh: @unchecked Sendable {
 
     // MARK: Keeping derived data right
 
-    private func refreshBounds(_ c: Int) {
+    private static func measure(
+        _ chunk: Chunk, _ p: UnsafeBufferPointer<Vec3>, _ tri: UnsafeBufferPointer<UInt32>
+    ) -> Bounds {
         var b = Bounds.empty
-        positions.withUnsafeBufferPointer { p in
-            for v in chunks[c].points { b.add(p[v]) }
-            for i in chunks[c].triangles.lowerBound * 3..<chunks[c].triangles.upperBound * 3 {
-                b.add(p[Int(triangleIndices[i])])
-            }
-        }
-        chunks[c].bounds = b
+        for v in chunk.points { b.add(p[v]) }
+        for i in chunk.triangles.lowerBound * 3..<chunk.triangles.upperBound * 3 { b.add(p[Int(tri[i])]) }
+        return b
     }
 
     /// Call after moving points, so the next hit test sees them where they are now.
     /// Normals wait for `pointsMoved`, because several dabs can share one refresh.
     func refreshBounds(movedIn touched: some Sequence<Int>) {
-        var stale = Set<UInt32>()
-        for c in touched { stale.formUnion(dependents[c]) }
-        for c in stale { refreshBounds(Int(c)) }
+        var stale: [Int] = []
+        var seen = [Bool](repeating: false, count: chunks.count)
+        for c in touched {
+            for d in dependents[c] where !seen[Int(d)] {
+                seen[Int(d)] = true
+                stale.append(Int(d))
+            }
+        }
+        positions.withUnsafeBufferPointer { p in
+            triangleIndices.withUnsafeBufferPointer { tri in
+                chunks.withUnsafeMutableBufferPointer { c in
+                    let io = Shared((p, tri, c)), list = stale
+                    parallelRanges(list.count, grain: 6) { range in
+                        let (p, tri, c) = io.value
+                        for i in range { c[list[i]].bounds = Self.measure(c[list[i]], p, tri) }
+                    }
+                }
+            }
+        }
     }
 
     /// Call once a batch of moves is finished. Fixes the shading of the moved points and the
@@ -418,18 +432,9 @@ public final class SculptMesh: @unchecked Sendable {
         return Hit(position: ray.at(best), normal: bestNormal.normalized(), distance: best)
     }
 
-    /// Calls `body` with each point closer than `radius` and its squared distance.
-    @inline(__always)
-    func forEachPoint(near center: Vec3, radius: Float, _ body: (Int, Float) -> Void) {
-        let r2 = radius * radius
-        positions.withUnsafeBufferPointer { p in
-            for chunk in chunks where chunk.bounds.distanceSquared(to: center) < r2 {
-                for v in chunk.points {
-                    let d2 = (p[v] - center).lengthSquared
-                    if d2 < r2 { body(v, d2) }
-                }
-            }
-        }
+    /// The chunks a ball of this size might touch.
+    func chunks(near center: Vec3, radius: Float) -> [Int] {
+        chunks.indices.filter { chunks[$0].bounds.distanceSquared(to: center) < radius * radius }
     }
 
     // MARK: Changing it

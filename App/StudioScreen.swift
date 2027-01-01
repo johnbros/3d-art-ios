@@ -5,11 +5,10 @@ import SwiftUI
 /// what is used now and then is at the top.
 struct StudioScreen: View {
     @Bindable var studio: Studio
-    @AppStorage("hasSculpted") private var hasSculpted = false
     @Namespace private var brushChoice
 
-    private static let barHeight: CGFloat = 60
-    private static let dockHeight: CGFloat = 158
+    private static let barHeight: CGFloat = 64
+    private static let dockHeight: CGFloat = 174
 
     var body: some View {
         GeometryReader { screen in
@@ -38,7 +37,6 @@ struct StudioScreen: View {
         .tint(.orange)
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .bottom)
-        .onChange(of: studio.canUndo) { if studio.canUndo { hasSculpted = true } }
         .alert(
             "Something went wrong",
             isPresented: Binding(get: { studio.message != nil }, set: { if !$0 { studio.message = nil } })
@@ -72,7 +70,7 @@ struct StudioScreen: View {
                         }
                     }
                 } label: {
-                    RoundLabel(symbol: "plus")
+                    RoundLabel(symbol: "plus", title: "New")
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("New shape")
@@ -86,27 +84,29 @@ struct StudioScreen: View {
                     } label: {
                         RoundLabel(
                             symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right",
-                            tint: studio.mirror ? .orange : .white.opacity(0.7))
+                            title: "Mirror", tint: studio.mirror ? .orange : .white.opacity(0.7))
                     }
                     .accessibilityLabel("Mirror")
                     .accessibilityValue(studio.mirror ? "On" : "Off")
                     .accessibilityIdentifier("mirror")
 
                     Button(action: studio.addDetail) {
-                        RoundLabel(symbol: "circle.hexagongrid", isOn: studio.canAddDetail)
+                        RoundLabel(symbol: "circle.hexagongrid", title: "Finer", isOn: studio.canAddDetail)
                     }
                         .disabled(!studio.canAddDetail)
-                        .accessibilityLabel("More detail")
+                        .accessibilityLabel("Finer clay")
+                        .accessibilityHint("Gives brushes room for smaller marks")
                         .accessibilityIdentifier("detail")
 
                     Menu {
                         Toggle("Show what my finger covers", systemImage: "magnifyingglass", isOn: $studio.showsBubble)
                             .disabled(studio.raisesBrush)
                         Toggle("Brush above my finger", systemImage: "arrow.up.to.line", isOn: $studio.raisesBrush)
+                        Button("Show me how", systemImage: "questionmark.circle", action: studio.startLessons)
                         Divider()
                         Toggle("Show speed", systemImage: "speedometer", isOn: $studio.showsSpeed)
                     } label: {
-                        RoundLabel(symbol: "ellipsis")
+                        RoundLabel(symbol: "ellipsis", title: "More")
                     }
                     .accessibilityLabel("Options")
                     .accessibilityIdentifier("options")
@@ -131,12 +131,23 @@ struct StudioScreen: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white.opacity(0.7))
                 .accessibilityIdentifier("speed")
-        } else if studio.isOpen, !hasSculpted {
-            Text("Drag on the clay to shape it.\nDrag beside it to turn it.")
-                .font(.callout)
+        }
+        if let notice = studio.notice {
+            Text(notice)
+                .font(.subheadline.weight(.medium))
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.white.opacity(0.75))
-                .padding(.top, 8)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .glassEffect(.regular, in: .capsule)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .transition(.blurReplace)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("notice")
+        } else if let lesson = studio.lesson {
+            LessonCard(studio: studio, lesson: lesson)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
         }
     }
 
@@ -146,8 +157,8 @@ struct StudioScreen: View {
         GlassEffectContainer(spacing: 14) {
             VStack(spacing: 14) {
                 brushes
-                HStack {
-                    TurnDial(studio: studio)
+                HStack(alignment: .top) {
+                    Captioned("Turn", isPointedOut: false) { TurnDial(studio: studio) }
                     Spacer()
                     HStack(spacing: 2) {
                         Button(action: studio.undo) {
@@ -166,8 +177,12 @@ struct StudioScreen: View {
                     .buttonStyle(.plain)
                     .padding(.horizontal, 6)
                     .glassEffect(.regular.interactive(), in: .capsule)
+                    // Level with the dials, not with their names.
+                    .frame(height: 66)
                     Spacer()
-                    BrushDial(studio: studio)
+                    Captioned("Size", isPointedOut: studio.lesson == .size || studio.lesson == .dig) {
+                        BrushDial(studio: studio)
+                    }
                 }
             }
         }
@@ -212,19 +227,54 @@ struct StudioScreen: View {
     }
 }
 
+/// A dial with its name under it, and a slow glow while a lesson is about it.
+private struct Captioned<Dial: View>: View {
+    let title: String
+    let isPointedOut: Bool
+    let dial: Dial
+
+    init(_ title: String, isPointedOut: Bool, @ViewBuilder dial: () -> Dial) {
+        self.title = title; self.isPointedOut = isPointedOut; self.dial = dial()
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            dial.overlay {
+                if isPointedOut {
+                    Circle()
+                        .stroke(.orange, lineWidth: 2.5)
+                        .phaseAnimator([0.25, 1.0]) { ring, strength in
+                            ring.opacity(strength)
+                        } animation: { _ in .easeInOut(duration: 0.8) }
+                        .allowsHitTesting(false)
+                }
+            }
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.8))
+                .accessibilityHidden(true)
+        }
+    }
+}
+
 private struct RoundLabel: View {
     let symbol: String
+    var title: String?
     /// Dimmed when off. Passed in, because reading `isEnabled` here once left a disabled
     /// button looking live inside the glass.
     var isOn = true
     var tint = Color.white
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 18, weight: .medium))
-            .frame(width: 48, height: 48)
-            .foregroundStyle(tint.opacity(isOn ? 1 : 0.3))
-            .contentShape(.circle)
+        VStack(spacing: 1) {
+            Image(systemName: symbol)
+                .font(.system(size: title == nil ? 18 : 16, weight: .medium))
+                .frame(height: 20)
+            if let title { Text(title).font(.system(size: 10, weight: .medium)) }
+        }
+        .frame(width: 52, height: 52)
+        .foregroundStyle(tint.opacity(isOn ? 1 : 0.3))
+        .contentShape(.circle)
     }
 }
 
