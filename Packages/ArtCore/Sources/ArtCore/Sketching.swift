@@ -30,6 +30,8 @@ struct LiveLine {
     var places: [Drawing.Point] = []
     /// Started on a surface, and follows it.
     var followsSurface: Bool
+    /// Went over the edge of what it was on, and hasn't come back.
+    var isOffTheEdge = false
     var anchor: Vec3
     var radius: Float
     var needsMesh = true
@@ -105,12 +107,46 @@ extension SculptSession {
     /// The place in the world for a place on screen, for a line under way.
     private func place(_ point: Vec2, _ line: LiveLine) -> Vec3? {
         if let sheet { return onSheet(point, sheet) }
-        if line.followsSurface, let hit = paper(under: point) {
-            // Half sunk in, so it lies on the surface and doesn't float.
-            return hit.position + hit.normal * (line.radius * 0.35)
-        }
+        if line.followsSurface, let p = onSurface(point, line) { return p }
         // Off the edge, or never on anything: as far away as the line already is.
         return camera.unproject(point, facingPlaneThrough: line.places.last?.position ?? line.anchor, viewport)
+    }
+
+    private func onSurface(_ point: Vec2, _ line: LiveLine) -> Vec3? {
+        guard let hit = paper(under: point) else { return nil }
+        // Half sunk in, so it lies on the surface and doesn't float.
+        let p = hit.position + hit.normal * (line.radius * 0.35)
+        // What shows up far behind an edge is something else: a line doesn't dive down to it.
+        if let last = line.places.last?.position, let from = line.trail.last {
+            let step = max(1.5, (point - from).length) * camera.worldPerPoint(at: last, viewport)
+            guard (last - p).dot(camera.back) < step * 25 else { return nil }
+        }
+        return p
+    }
+
+    /// A line that goes over the edge of something has just followed it steeply away. Seen from
+    /// the side that is a kink, so the last stretch is eased to come off the surface gently.
+    private func easeOffTheEdge() {
+        guard let l = line, l.trail.count > 3 else { return }
+        let scale = camera.worldPerPoint(at: l.places.last!.position, viewport)
+        let depths = l.places.map { -$0.position.dot(camera.back) }
+        let steps = zip(l.trail, l.trail.dropFirst()).map { max(1e-4, ($1 - $0).length * scale) }
+        func slope(_ i: Int) -> Float { (depths[i] - depths[i - 1]) / steps[i - 1] }
+        var start = l.places.count - 1
+        while start > 1, slope(start) > 0.6 { start -= 1 }
+        let length = steps[start...].reduce(0, +)
+        guard length > 0 else { return }
+        let first = max(0, slope(start))
+        var along: Float = 0
+        for i in (start + 1)..<l.places.count {
+            along += steps[i - 1]
+            let eased = depths[start] + first * (along - along * along / (2 * length))
+            guard eased < depths[i] else { continue }
+            let level = l.places[i].position + camera.back * (depths[i] - eased)
+            line!.places[i].position = camera.unproject(l.trail[i], facingPlaneThrough: level, viewport)
+        }
+        line!.settled = []
+        line!.settledCount = 0
     }
 
     // MARK: Drawing
@@ -155,6 +191,11 @@ extension SculptSession {
 
     private func extend(to points: [Vec2]) {
         for point in points {
+            if line!.followsSurface, sheet == nil, !line!.places.isEmpty {
+                let isOff = onSurface(point, line!) == nil
+                if isOff, !line!.isOffTheEdge { easeOffTheEdge() }
+                line!.isOffTheEdge = isOff
+            }
             guard let p = place(point, line!) else { continue }
             line!.trail.append(point)
             line!.places.append(.init(position: p, radius: line!.radius))
@@ -169,6 +210,7 @@ extension SculptSession {
         let way = l.finger - l.start, count = max(2, Int(way.length / 4))
         line!.trail = []
         line!.places = []
+        line!.isOffTheEdge = false
         line!.settled = []
         line!.settledCount = 0
         extend(to: (0...count).map { l.start + way * (Float($0) / Float(count)) })

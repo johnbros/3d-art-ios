@@ -49,8 +49,8 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Draw a line in the air or on a shape | Draw, then drag |
 | Make a line straight | Rest at the end before lifting |
 | Turn an outline into a solid | Draw, Puff, then draw all the way around |
-| Keep lines on a flat sheet | Draw, Sheet |
-| Turn lines into clay | To clay |
+| Keep lines on a flat sheet | Draw, Paper |
+| Turn lines into clay | Make clay |
 | Paint | Paint, then drag. Tap for a dot |
 | Make it shiny, metal or glass | Color, then the finish at the bottom |
 | Blend two colors | Paint, Soften, then rub where they meet |

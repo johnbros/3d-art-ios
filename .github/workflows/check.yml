@@ -6,6 +6,10 @@ name: Check
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Simulator tests to run, as ["ShapesUITests"]. Empty for all.'
+        default: ''
 
 permissions:
   contents: read
@@ -41,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [SculptingUITests, ShapesUITests, BlenderUITests, DrawingUITests, DetailUITests, PaintingUITests, StagingUITests, AnimatingUITests, PieceUITests]
+        tests: ${{ fromJSON(inputs.only || '["SculptingUITests", "ShapesUITests", "BlenderUITests", "DrawingUITests", "DetailUITests", "PaintingUITests", "StagingUITests", "AnimatingUITests", "PieceUITests"]') }}
     timeout-minutes: ${{ matrix.tests == 'PieceUITests' && 60 || 30 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app

@@ -217,9 +217,9 @@ struct StudioScreen: View {
 
     private var sheet: some View {
         Button(action: studio.toggleSheet) {
-            RoundLabel(symbol: "square.on.square.dashed", title: "Sheet", tint: studio.hasSheet ? .orange : .white.opacity(0.7))
+            RoundLabel(symbol: "square.on.square.dashed", title: "Paper", tint: studio.hasSheet ? .orange : .white.opacity(0.7))
         }
-        .accessibilityLabel("Flat sheet to draw on")
+        .accessibilityLabel("Flat paper to draw on")
         .accessibilityValue(studio.hasSheet ? "On" : "Off")
         .accessibilityIdentifier("sheet")
     }
@@ -633,9 +633,9 @@ struct StudioScreen: View {
     }
 
     /// Shows the color in hand.
-    private func colorButton(_ color: PointColor) -> some View {
+    private func colorButton(_ color: PointColor, isOn: Bool = true) -> some View {
         Button { isColoring = true } label: {
-            ToolLabel(title: "Color", isChosen: false, isOn: true, choice: choice) {
+            ToolLabel(title: "Color", isChosen: false, isOn: isOn, choice: choice) {
                 Circle()
                     .fill(Color(color))
                     .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5) }
@@ -661,11 +661,11 @@ struct StudioScreen: View {
                 .accessibilityIdentifier("pen-\(pen.rawValue)")
             }
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
-            colorButton(studio.penColor)
+            colorButton(studio.penColor, isOn: studio.pen != .erase)
                 .popover(isPresented: $isColoring, arrowEdge: .bottom) {
                     SwatchGrid(chosen: studio.penColor) { studio.penColor = $0 }
                 }
-            action("To clay", "cube", isOn: studio.hasSketch, studio.makeClay)
+            action("Make clay", "cube", isOn: studio.hasSketch, studio.makeClay)
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 6)
@@ -806,7 +806,7 @@ extension Pen {
         switch self {
         case .line: "Line: draw in the air, or on a shape. Rest at the end to make it straight."
         case .puff: "Puff: draw an outline, and it fills up like a balloon"
-        case .erase: "Erase: rub over lines to take them away"
+        case .erase: "Erase: rub over part of a line to take it away. Size sets how wide."
         }
     }
 }

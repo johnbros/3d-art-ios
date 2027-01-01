@@ -599,12 +599,12 @@ final class Studio {
         Lesson.remember(learned)
         guard lessons.allSatisfy(learned.contains) else { return }
         switch mode {
-        case .sculpt: tell("That's all of it. Tap Shapes below to add arms, ears or a hat.", for: 7)
-        case .animate: tell("That's all of it. Send gives friends the moving model, or a video.", for: 6)
-        case .scene: tell("That's all of it. Tap Views to keep an angle you like.", for: 5)
-        case .paint: tell("That's all of it. Fill colors a whole shape with one tap.", for: 5)
-        case .draw: tell("That's all of it. Tap To clay to turn lines into something to sculpt.", for: 6)
-        case .shapes: tell("That's all of it. Tap Sculpt below to shape what you built.", for: 6)
+        case .sculpt: tell("Those are the basics. Tap Shapes below to add arms, ears or a hat.", for: 7)
+        case .animate: tell("Those are the basics. Send gives friends the moving model, or a video.", for: 6)
+        case .scene: tell("Those are the basics. Tap Views to keep an angle you like.", for: 5)
+        case .paint: tell("Those are the basics. Fill colors a whole shape with one tap.", for: 5)
+        case .draw: tell("Those are the basics. Tap Make clay when you want to sculpt what you drew.", for: 6)
+        case .shapes: tell("Those are the basics. Tap Sculpt below to shape what you built.", for: 6)
         }
     }
 
@@ -703,7 +703,7 @@ final class Studio {
     func toggleSheet() {
         let isOn = !hasSheet
         guard command({ $0.showSheet(isOn) }) else { return }
-        tell(isOn ? "A flat sheet, facing you. Lines stay on it." : "Sheet away: lines follow what they touch", for: 3)
+        tell(isOn ? "Flat paper: lines stay on it. Tap Paper again when you're done." : "Paper away: lines follow what they touch", for: 4)
     }
 
     /// Turns the lines in hand into one skin that can be sculpted.
@@ -714,7 +714,8 @@ final class Studio {
                 self.tell("Those lines are too thin for how big the drawing is. Draw them thicker first.", for: 5)
                 return
             }
-            self.tell("Your lines are clay now. Tap Sculpt to shape them.", for: 4)
+            self.mode = .sculpt
+            self.tell("Your lines are clay now. Push and pull them like any clay.", for: 4)
         }
     }
 

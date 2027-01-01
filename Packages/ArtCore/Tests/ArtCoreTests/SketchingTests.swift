@@ -62,6 +62,25 @@ import Testing
         #expect(points.last!.position.length > 1.2)
         // No jump where it comes off.
         for (a, b) in zip(points, points.dropFirst()) { #expect((a.position - b.position).length < 1.2) }
+        // And no kink: seen from above it never turns sharply.
+        let ways = zip(points, points.dropFirst()).map { ($1.position - $0.position).normalized() }
+        for (a, b) in zip(ways, ways.dropFirst()) { #expect(a.dot(b) > 0.75, "\(a) \(b)") }
+        // It stays in front of the ball.
+        for p in points { #expect(p.position.length > 0.98) }
+    }
+
+    @Test func aLineOverTheEdgeDoesNotDiveToTheFloorFarBehind() {
+        let s = SculptSession(
+            document: ArtDocument(scene: Scene(objects: [], floor: 0)), camera: OrbitCamera(distance: 9, yaw: 0, pitch: 0.35))
+        s.viewport = phone
+        s.mirror = false
+        s.add(.ball, mesh: SculptMesh(StartingShape.ball.makeMesh(detail: 24)))
+        s.mode = .draw
+        let middle = s.activeObject!.transform.position
+        let from = screen(s, middle + Vec3(0, 0.3, 0.9)), up = screen(s, middle + Vec3(0, 1.6, 0))
+        draw(s, line(from, Vec2(from.x + 10, up.y)))
+        let points = lines(s)[0].points
+        for p in points { #expect((p.position - middle).length < 2, "\(p.position)") }
     }
 
     @Test func inEmptySpaceALineFacesTheViewer() {

@@ -53,7 +53,7 @@ enum Lesson: String, CaseIterable {
         case .addShape: "Tap Add to bring in another shape"
         case .moveShape: "Drag a shape where you want it. It settles on what it touches."
         case .turnAndSize: "Tap Turn or Size. Drag the shape itself, or a handle for one direction."
-        case .drawLine: "Draw with one finger, in the air or right on a shape"
+        case .drawLine: "Draw with one finger, on a shape or on empty space"
         case .lookAround: "Drag the View dial to look from another side, then draw again"
         case .puff: "Tap Puff, then draw an outline. It fills up like a balloon."
         case .brushColor: "Brush color on with one finger. Tap for a dot."
@@ -132,9 +132,11 @@ struct LessonCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("lesson")
                 HStack(spacing: 5) {
-                    ForEach(studio.lessons, id: \.self) { each in
+                    // Fills from the left, whatever order they were learned in.
+                    let all = studio.lessons, done = all.count { studio.learned.contains($0) }
+                    ForEach(all.indices, id: \.self) { i in
                         Circle()
-                            .fill(studio.learned.contains(each) ? .orange : .white.opacity(each == lesson ? 0.9 : 0.25))
+                            .fill(i < done ? .orange : .white.opacity(i == done ? 0.9 : 0.25))
                             .frame(width: 5, height: 5)
                     }
                 }
@@ -143,7 +145,7 @@ struct LessonCard: View {
             Spacer(minLength: 0)
             Button("Skip", action: studio.skipLessons)
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.white.opacity(0.8))
                 .buttonStyle(.plain)
                 .frame(minWidth: 40, minHeight: 44)
                 .contentShape(.rect)

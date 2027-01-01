@@ -131,13 +131,13 @@ colors is sent as plain surfaces, which are smaller and sharper.
 
 Draw is its own mode, where one finger draws wherever it lands. A line that starts on a shape
 follows its surface. One that starts in the air stays as far away as the last line, facing the
-viewer. A flat sheet can be put out to keep every line in one plane, like tracing paper. The
+viewer. A flat sheet of paper can be put out to keep every line in one plane, like tracing paper. The
 View dial turns things while a pen is out, because the finger is busy.
 
 A line is saved as the points it was drawn through, with a thickness, and shown as a solid made
 from them. So it can be recolored or rubbed out line by line, and it goes to Blender and
 Messages like any other shape. Everything drawn in a row is one sketch. Sculpting a sketch turns
-it into clay, which is also what **To clay** does, rebuilding crossing lines as one skin the way
+it into clay, which is also what **Make clay** does, rebuilding crossing lines as one skin the way
 joining does.
 
 Hands shake, so lines are smoothed as they are drawn. Resting at the end makes the line

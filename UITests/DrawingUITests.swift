@@ -84,7 +84,7 @@ final class DrawingUITests: XCTestCase {
         keepPicture("d7 sheet")
         app.buttons["sheet"].tap()
         view.press(forDuration: 0.1, thenDragTo: view.withOffset(CGVector(dx: -60, dy: 30)))
-        app.buttons["to clay"].tap()
+        app.buttons["make clay"].tap()
         sleep(4)
         keepPicture("d8 clay")
     }

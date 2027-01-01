@@ -21,6 +21,11 @@ struct TurnDial: View {
             Circle().stroke(.white, lineWidth: 1.8).frame(width: 30, height: 30)
         }
         .frame(width: 66, height: 66)
+        // Says that it is dragged and not only tapped.
+        .overlay(alignment: .leading) { Image(systemName: "chevron.compact.left").padding(.leading, 5) }
+        .overlay(alignment: .trailing) { Image(systemName: "chevron.compact.right").padding(.trailing, 5) }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.8))
         .contentShape(.circle)
         .glassEffect(.regular.interactive(), in: .circle)
         .gesture(
