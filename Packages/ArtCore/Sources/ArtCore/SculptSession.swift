@@ -15,11 +15,32 @@ public final class SculptSession {
         /// Picks shapes up, and moves, turns and sizes them.
         case shapes
         case sculpt
+        /// Draws lines in space and on things.
+        case draw
+        /// Colors things.
+        case paint
+        /// Makes things move.
+        case animate
+        /// Lights, views and finished pictures.
+        case scene
     }
     public var mode = Mode.sculpt {
         // Finished while the old mode still says how, such as where a raised brush is.
         willSet { if newValue != mode { finishTouch(); joining = nil } }
-        didSet { if mode != oldValue { isPicked = mode == .shapes && mesh != nil } }
+        didSet {
+            guard mode != oldValue else { return }
+            if [.animate, .scene].contains(mode) || [.animate, .scene].contains(oldValue) { settleTime() }
+            // A lamp is nothing to sculpt or paint.
+            if mode != .shapes, mode != .scene, activeObject?.light != nil,
+                let other = document.scene.objects.last(where: { $0.light == nil && $0.isVisible && document.meshes[$0.id] != nil })
+            {
+                activeID = other.id
+                isOnTwin = false
+            }
+            isPicked = activeObject?.isVisible == true
+                && ((mode == .shapes || mode == .animate) && mesh != nil || mode == .scene && activeObject?.light != nil)
+            if mode != .draw { sheet = nil }
+        }
     }
 
     public var viewport: Viewport {
@@ -32,7 +53,16 @@ public final class SculptSession {
     private var hasFramed = false
 
     public var brushes: [BrushKind: Brush]
-    public var kind: BrushKind = .build
+    private var sculptKind: BrushKind = .build
+    /// The brush in hand, which depends on the mode.
+    public var kind: BrushKind {
+        get { mode == .paint ? (paintTool == .soften ? .soften : .paint) : sculptKind }
+        set { sculptKind = newValue }
+    }
+
+    // Painting. See Painting.swift.
+    public var paint = Paint(color: PointColor(232, 124, 44, 255))
+    public var paintTool: PaintTool = .brush
 
     // Shapes. See Arranging.swift.
     public var tool: MoveTool = .move
@@ -50,6 +80,29 @@ public final class SculptSession {
     public internal(set) var measure: Measure?
     /// Goes up each time a move clicks into place, for a tap on the fingertip.
     public internal(set) var snapCount = 0
+
+    // Drawing. See Sketching.swift.
+    public var pen: Pen = .line
+    /// Half the thickness of a line on screen, in points.
+    public var penRadius: Float = 5
+    public var penColor = PointColor(236, 233, 226, 255)
+    /// Whether what is drawn on one side appears on the other too.
+    public internal(set) var mirrorsLines: Bool
+    /// The flat sheet lines are kept to, when it is out.
+    public internal(set) var sheet: Sheet?
+    var line: LiveLine?
+    /// The line being drawn, before it becomes part of a sketch.
+    public internal(set) var lineMesh: SculptMesh?
+    /// How near or far the last line was, so the next one joins it.
+    var drawDepth: Vec3?
+    /// A finished outline, waiting to be filled.
+    var puffs: [PuffPlan] = []
+
+    /// Whether brushes add points where the clay is too coarse for them.
+    public var addsDetail = true
+    /// Whether parts that are protected are out of sight, to reach what is behind them.
+    public var hidesProtected = false
+
     /// How far above the finger the brush works, in points.
     public var raise: Float = 0
     public var brush: Brush {
@@ -77,12 +130,28 @@ public final class SculptSession {
 
     /// Things a person has now done with their fingers, so the app can stop explaining them.
     public enum Skill: String, CaseIterable, Sendable {
-        case sculpt, turn, moveView, undo, moveShape
+        case sculpt, turn, moveView, undo, moveShape, draw, paint, pose, secondPose, play, bone
     }
+
+    // Animating. See Animating.swift.
+    public var animateTool = AnimateTool.move {
+        didSet { if animateTool != oldValue { finishTouch(); isPlaying = false; pickedBone = nil; poseNow() } }
+    }
+    /// The moment being shown, in seconds.
+    public internal(set) var time = 0.0
+    public internal(set) var isPlaying = false
+    var lastTick: Double?
+    public internal(set) var pickedBone: UUID?
+    var boneDrag: BoneDrag?
+    var skins: [ObjectID: (plan: SkinPlan, skin: BoneSkin)] = [:]
+
     public internal(set) var practiced: Set<Skill> = []
 
     private var touches = TouchInterpreter()
     private var live: LiveStroke?
+    /// The scene as it was before a control started changing it.
+    var adjusting: Scene?
+    private var protection: (mesh: SculptMesh, revision: UInt64, isAny: Bool)?
     private struct LiveStroke {
         var stroke: SculptStroke
         var kind: BrushKind
@@ -107,7 +176,8 @@ public final class SculptSession {
     ///   - angle: with no such view, where to look from before everything is framed.
     public init(document: ArtDocument, camera: OrbitCamera? = nil, startingAt angle: OrbitCamera = OrbitCamera()) {
         self.document = document
-        activeID = document.scene.objects.first { document.meshes[$0.id] != nil }?.id ?? ObjectID()
+        mirrorsLines = document.scene.floor == nil
+        activeID = document.scene.objects.first { document.meshes[$0.id] != nil && $0.light == nil }?.id ?? ObjectID()
         viewport = Viewport(size: .zero)
         self.camera = camera ?? angle
         hasFramed = camera != nil
@@ -139,11 +209,46 @@ public final class SculptSession {
     private func handle(_ actions: [TouchAction]) {
         for action in actions {
             switch action {
-            case .strokeBegan(let p): mode == .shapes ? beginMove(p) : beginStroke(p)
-            case .strokeMoved(let p): mode == .shapes ? continueMove(p) : moveStroke(p)
-            case .strokeEnded: mode == .shapes ? endMove() : endStroke()
-            case .strokeCancelled: mode == .shapes ? cancelMove() : cancelStroke()
-            case .tap(let p): if mode == .shapes { pick(at: p) }
+            case .strokeBegan(let p):
+                switch mode {
+                case .shapes, .scene: beginMove(p)
+                case .animate: beginPose(p)
+                case .sculpt: beginStroke(p)
+                case .paint: beginPaint(p)
+                case .draw: beginLine(p)
+                }
+            case .strokeMoved(let p):
+                switch mode {
+                case .shapes, .scene: continueMove(p)
+                case .animate: continuePose(p)
+                case .sculpt: moveStroke(p)
+                case .paint: if paintTool == .pick { pickPaint(at: raised(p)) } else { moveStroke(p) }
+                case .draw: moveLine(p)
+                }
+            case .strokeEnded:
+                switch mode {
+                case .shapes, .scene: endMove()
+                case .animate: endPose()
+                case .sculpt, .paint: endStroke()
+                case .draw: endLine()
+                }
+            case .strokeCancelled:
+                switch mode {
+                case .shapes, .scene: cancelMove()
+                case .animate: cancelPose()
+                case .sculpt, .paint: cancelStroke()
+                case .draw: cancelLine()
+                }
+            case .tap(let p):
+                switch mode {
+                case .shapes, .scene: pick(at: p)
+                case .animate: pickPose(at: p)
+                case .sculpt: break
+                case .paint: touchUp(at: p)
+                case .draw: dot(at: p)
+                }
+            case .doubleTap(let p) where mode == .draw: dot(at: p)
+            case .doubleTap(let p) where mode == .paint && sceneHit(raised(p)) != nil: touchUp(at: p)
             case .orbit(let d):
                 practiced.insert(.turn)
                 camera.orbit(by: d)
@@ -167,7 +272,7 @@ public final class SculptSession {
         }
     }
 
-    func raised(_ p: Vec2) -> Vec2 { mode == .sculpt ? Vec2(p.x, p.y - raise) : p }
+    func raised(_ p: Vec2) -> Vec2 { mode == .sculpt || mode == .paint ? Vec2(p.x, p.y - raise) : p }
 
     // MARK: Hit testing
 
@@ -182,12 +287,17 @@ public final class SculptSession {
     }
 
     /// The nearest thing a line of sight meets.
-    func sceneHit(_ ray: Ray, skipping skipped: ObjectID? = nil) -> SceneHit? {
+    ///
+    /// - Parameter throughLines: look past anything drawn.
+    func sceneHit(_ ray: Ray, skipping skipped: ObjectID? = nil, throughLines: Bool = false) -> SceneHit? {
         var best: SceneHit?
         for object in document.scene.objects where object.isVisible && object.id != skipped {
+            if throughLines, case .drawing = object.content { continue }
+            // Lamps are in the way only where they can be picked up.
+            if object.light != nil, mode != .shapes, mode != .scene { continue }
             guard let mesh = document.meshes[object.id] else { continue }
             for (i, matrix) in document.scene.places(of: object.id).enumerated() {
-                guard let hit = Self.hit(mesh, ray, toObject: matrix.affineInverse, toWorld: matrix)
+                guard let hit = hit(mesh, ray, toObject: matrix.affineInverse, toWorld: matrix)
                 else { continue }
                 let distance = (hit.world - ray.origin).length
                 if distance < best?.distance ?? .infinity {
@@ -204,9 +314,16 @@ public final class SculptSession {
 
     /// Whether one finger here works on something. Anywhere else it turns the view.
     private func canWork(at point: Vec2) -> Bool {
-        if mode == .shapes, handle(at: point) != nil { return true }
+        // A pen can start anywhere. The View dial turns things while it is out.
+        if mode == .draw { return true }
+        if mode == .shapes || mode == .scene, handle(at: point) != nil { return true }
+        if mode == .animate { return canPose(at: point) }
         guard let hit = sceneHit(raised(point)) else { return false }
-        return document.scene[hit.object]?.isLocked != true
+        // While setting up a picture only lamps move, so a finger can turn the view from
+        // anywhere else.
+        if mode == .scene { return document.scene[hit.object]?.light != nil }
+        // Something kept still can't be moved or dented, but it can be painted.
+        return mode == .paint || document.scene[hit.object]?.isLocked != true
     }
 
     /// Where the active object is, on the side that was touched.
@@ -215,13 +332,13 @@ public final class SculptSession {
         return places[isOnTwin && places.count > 1 ? 1 : 0]
     }
 
-    private static func hit(_ mesh: SculptMesh, _ ray: Ray, toObject: Mat4, toWorld: Mat4)
+    private func hit(_ mesh: SculptMesh, _ ray: Ray, toObject: Mat4, toWorld: Mat4)
         -> (local: SculptMesh.Hit, world: Vec3, worldNormal: Vec3)?
     {
         let local = Ray(
             origin: toObject.transformPoint(ray.origin),
             direction: toObject.transformVector(ray.direction).normalized())
-        guard let hit = mesh.hit(by: local) else { return nil }
+        guard let hit = mesh.hit(by: local, skipsProtected: hidesProtected) else { return nil }
         // Normals go through the inverse transpose, so uneven scaling keeps them upright.
         let n = hit.normal
         let m = toObject
@@ -238,18 +355,25 @@ public final class SculptSession {
     private func beginStroke(_ finger: Vec2) {
         finishStroke()
         // Whatever the finger lands on is what gets sculpted.
-        guard let hit = sceneHit(raised(finger)), let mesh = document.meshes[hit.object],
-            let object = document.scene[hit.object], !object.isLocked
+        guard let hit = sceneHit(raised(finger)), let object = document.scene[hit.object],
+            mode == .paint || !object.isLocked
         else { return }
         activeID = hit.object
         isOnTwin = hit.isTwin
+        // Once it is sculpted, a drawing is clay.
+        if let scene = sceneWithClay(activeID) { document.prepare(.scene(scene)) }
+        evenOutScale()
+        guard let mesh = document.meshes[activeID] else { return }
         let toWorld = activeMatrix
         // A twin follows by itself. Only an object in the middle needs both sides brushed.
         let bothSides = object.mirrors && !document.scene.isPair(activeID)
         let toObject = toWorld.affineInverse
         let b = brush
         var new = LiveStroke(
-            stroke: SculptStroke(on: mesh, brush: b, mirror: bothSides), kind: kind,
+            stroke: SculptStroke(
+                on: mesh, brush: b, mirror: bothSides,
+                detailLimit: addsDetail ? Self.triangleLimit : 0, paint: paint),
+            kind: kind,
             mirrors: object.mirrors, object: activeID, mesh: mesh,
             path: StrokePath(start: finger, spacing: b.screenRadius * SculptStroke.spacing),
             waiting: [], toObject: toObject, toWorld: toWorld,
@@ -258,6 +382,7 @@ public final class SculptSession {
         if b.kind == .grab {
             guard let dab = dab(at: finger, new) else {
                 cursor = nil
+                document.dropPrepared()
                 return
             }
             new.stroke.beginGrab(dab)
@@ -266,6 +391,55 @@ public final class SculptSession {
             new.waiting = [finger]
         }
         live = new
+    }
+
+    /// A shape that was stretched one way would stretch every mark made on it too. So its
+    /// size goes into its points first, which looks the same.
+    func evenOutScale() {
+        guard let mesh = document.meshes[activeID], let s = unevenScale(activeID) else { return }
+        document.prepare(.group([
+            .mesh(activeID, SculptMesh(copying: mesh, scaledBy: s)), .scene(sceneWithoutStretch(activeID)),
+        ]))
+    }
+
+    /// How an object is stretched, when that is more in one direction than in another.
+    private func unevenScale(_ id: ObjectID) -> Vec3? {
+        guard let s = document.scene[id]?.transform.scale,
+            !document.scene.motion.tracks.contains(where: { $0.object == id })
+        else { return nil }
+        let most = max(s.x, s.y, s.z), least = min(s.x, s.y, s.z)
+        return least > 0 && most / least > 1.03 ? s : nil
+    }
+
+    private func sceneWithoutStretch(_ id: ObjectID) -> Scene {
+        var scene = document.scene
+        guard let object = scene[id] else { return scene }
+        if object.source != nil { scene[id]?.stretch = (object.stretch ?? .one) * object.transform.scale }
+        scene[id]?.transform.scale = .one
+        return scene
+    }
+
+    /// The scene once the points of a drawing count for more than its lines. Nil when they
+    /// already do.
+    private func sceneWithClay(_ id: ObjectID) -> Scene? {
+        guard case .drawing = document.scene[id]?.content else { return nil }
+        var scene = document.scene
+        scene[id]?.content = .mesh
+        return scene
+    }
+
+    private func beginPaint(_ p: Vec2) {
+        switch paintTool {
+        case .brush, .soften: beginStroke(p)
+        case .fill: fill(at: raised(p))
+        case .pick: pickPaint(at: raised(p))
+        }
+    }
+
+    /// A tap leaves one mark.
+    private func touchUp(at p: Vec2) {
+        beginPaint(p)
+        finishStroke()
     }
 
     private func moveStroke(_ finger: Vec2) {
@@ -287,6 +461,7 @@ public final class SculptSession {
 
     private func cancelStroke() {
         live?.stroke.cancel()
+        document.dropPrepared()
         live = nil
         cursor = nil
     }
@@ -303,14 +478,17 @@ public final class SculptSession {
     /// the other thumb can reach the controls during a stroke or a drag. The finger has to
     /// land again to go on.
     public func finishTouch() {
+        finishAdjusting()
         finishStroke()
         endMove()
+        endBone()
+        endLine()
     }
 
     /// The press the brush makes at a place on the screen, and the cursor to go with it.
     private func dab(at finger: Vec2, _ live: LiveStroke) -> SculptStroke.Dab? {
         let ray = camera.ray(through: raised(finger), viewport)
-        guard let hit = Self.hit(live.mesh, ray, toObject: live.toObject, toWorld: live.toWorld) else {
+        guard let hit = hit(live.mesh, ray, toObject: live.toObject, toWorld: live.toWorld) else {
             cursor?.surface = nil
             cursor?.mirrored = nil
             return nil
@@ -364,8 +542,10 @@ public final class SculptSession {
         current.stroke.finishBatch()
         if current.ended, current.waiting.isEmpty {
             if let delta = current.stroke.finish() {
-                practiced.insert(.sculpt)
+                practiced.insert(mode == .paint ? .paint : .sculpt)
                 document.record(delta, on: current.object)
+            } else {
+                document.dropPrepared()
             }
             live = nil
             cursor = nil
@@ -382,6 +562,8 @@ public final class SculptSession {
     public func tick(time: Double, strokeBudget: Double = 0.006) -> Bool {
         handle(touches.tick(time: time))
         workOnStroke(budget: strokeBudget)
+        workOnLine(time: time)
+        play(time)
         if var f = flight {
             let start = f.start ?? time
             f.start = start
@@ -389,7 +571,7 @@ public final class SculptSession {
             camera = .blend(f.from, f.to, smoothstep(0, 1, t))
             flight = t < 1 ? f : nil
         }
-        return live != nil || move != nil || flight != nil || !touches.isIdle
+        return live != nil || isPlaying || boneDrag != nil || move != nil || line != nil || flight != nil || !touches.isIdle
     }
 
     /// Zooming moves toward what the view turns around. Far away that is the middle of the
@@ -434,11 +616,31 @@ public final class SculptSession {
     /// Everything that shows, in the world.
     public var sceneBounds: Bounds { bounds { _ in true } }
 
-    func bounds(where included: (ObjectID) -> Bool) -> Bounds {
+    /// The same with nothing moving: what stays put under something that hops.
+    public var restingBounds: Bounds {
+        motion.isEmpty ? sceneBounds : bounds(in: document.scene.atRest) { _ in true }
+    }
+
+    /// Everything that is in the way at any moment.
+    public var motionBounds: Bounds {
+        guard !motion.isEmpty else { return sceneBounds }
         var box = Bounds.empty
-        for object in document.scene.objects where object.isVisible && included(object.id) {
+        for i in 0...16 { box.add(bounds(in: document.scene.posed(at: motion.duration * Double(i) / 16)) { _ in true }) }
+        // Nobody knows how far a bent arm reaches without bending it.
+        if !box.isEmpty, document.scene.objects.contains(where: { $0.skeleton != nil }) {
+            let room = Vec3(repeating: box.radius * 0.12)
+            box = Bounds(min: box.min - room, max: box.max + room)
+        }
+        return box
+    }
+
+    func bounds(where included: (ObjectID) -> Bool) -> Bounds { bounds(in: document.scene, where: included) }
+
+    private func bounds(in scene: Scene, where included: (ObjectID) -> Bool) -> Bounds {
+        var box = Bounds.empty
+        for object in scene.objects where object.isVisible && included(object.id) {
             guard let b = document.meshes[object.id]?.bounds, !b.isEmpty else { continue }
-            for matrix in document.scene.places(of: object.id) { box.add(b.transformed(by: matrix)) }
+            for matrix in scene.places(of: object.id) { box.add(b.transformed(by: matrix)) }
         }
         return box
     }
@@ -451,6 +653,7 @@ public final class SculptSession {
         joining = nil
         document.undo()
         keepActiveObject()
+        poseNow()
     }
 
     public func redo() {
@@ -458,6 +661,7 @@ public final class SculptSession {
         joining = nil
         document.redo()
         keepActiveObject()
+        poseNow()
     }
 
     /// The most triangles the "more detail" command will make. A cautious first limit, until
@@ -466,12 +670,98 @@ public final class SculptSession {
 
     public var canAddDetail: Bool { (mesh?.triangleCount ?? .max) * 4 <= Self.triangleLimit }
 
+    // MARK: Protecting
+
+    public var hasProtection: Bool {
+        guard let mesh else { return false }
+        if let seen = protection, seen.mesh === mesh, seen.revision == mesh.revision { return seen.isAny }
+        let isAny = mesh.hasProtection
+        protection = (mesh, mesh.revision, isAny)
+        return isAny
+    }
+
+    /// Protects what isn't, and the other way round.
+    public func swapProtection() { changeProtection { 255 - $0 } }
+
+    public func clearProtection() {
+        changeProtection { _ in 0 }
+        hidesProtected = false
+    }
+
+    private func changeProtection(_ change: (UInt8) -> UInt8) {
+        finishTouch()
+        guard let mesh else { return }
+        let protect = ArtDocument.Change.sculpt(activeID, mesh.protecting(change))
+        document.perform(sceneWithClay(activeID).map { .group([protect, .scene($0)]) } ?? protect)
+    }
+
+    // MARK: Hiding shapes
+
+    public var hiddenCount: Int {
+        document.scene.objects.filter { !$0.isVisible && document.meshes[$0.id] != nil }.count
+    }
+
+    public func hideActive() {
+        finishTouch()
+        guard isPicked, mesh != nil else { return }
+        var scene = document.scene
+        scene[activeID]?.isVisible = false
+        document.perform(.scene(scene))
+        keepActiveObject()
+        isPicked = false
+    }
+
+    public func showHidden() {
+        finishTouch()
+        guard hiddenCount > 0 else { return }
+        var scene = document.scene
+        for i in scene.objects.indices { scene.objects[i].isVisible = true }
+        document.perform(.scene(scene))
+    }
+
+    // MARK: Evening out
+
+    /// Everything needed to rebuild a shape with its points spread evenly.
+    public struct EvenPlan: Sendable {
+        public var object: ObjectID
+        var snapshot: SculptMesh.Snapshot
+        /// Goes into the points, so that they end up even the way it looks.
+        var scale: Vec3?
+        var revision: Int
+
+        /// The slow part.
+        public func build() -> SculptMesh? {
+            let mesh = snapshot.makeMesh().transformed(by: Transform(scale: scale ?? .one).matrix)
+            let source = [Fuse.Source(mesh: mesh)]
+            // About as many points as before, where that makes sense.
+            let limit = min(600_000, max(60_000, mesh.triangleCount))
+            return Fuse.cellSize(for: source, triangleLimit: limit)
+                .flatMap { Fuse.fuse(source, cell: $0) }.map(SculptMesh.init)
+        }
+    }
+
+    public func planEvenOut() -> EvenPlan? {
+        finishTouch()
+        guard let mesh else { return nil }
+        return EvenPlan(
+            object: activeID, snapshot: mesh.snapshot(), scale: unevenScale(activeID), revision: document.revision)
+    }
+
+    public func finishEvenOut(_ plan: EvenPlan, with mesh: SculptMesh?) -> Bool {
+        finishTouch()
+        guard let mesh, plan.revision == document.revision else { return false }
+        var scene = plan.scale == nil ? document.scene : sceneWithoutStretch(plan.object)
+        scene[plan.object]?.content = .mesh
+        document.perform(.group([.mesh(plan.object, mesh), .scene(scene)]))
+        return true
+    }
+
     /// Swaps in a finer version made from `snapshot`, unless the mesh changed meanwhile.
     public func replaceMesh(_ old: SculptMesh, revision: UInt64, with new: SculptMesh) -> Bool {
         finishStroke()
         guard let id = document.meshes.first(where: { $0.value === old })?.key, old.revision == revision
         else { return false }
-        document.perform(.mesh(id, new))
+        document.perform(sceneWithClay(id).map { .group([.mesh(id, new), .scene($0)]) } ?? .mesh(id, new))
         return true
     }
 
@@ -486,13 +776,14 @@ public final class SculptSession {
 
     /// After undo, the object in hand may be gone, or one that came back may be the one to
     /// hold.
-    private func keepActiveObject() {
-        if document.meshes[activeID] == nil {
+    func keepActiveObject() {
+        func isThere(_ object: SceneObject) -> Bool { document.meshes[object.id] != nil && object.isVisible }
+        if !(activeObject.map(isThere) ?? false) {
             isOnTwin = false
             isPicked = false
-            if let other = document.scene.objects.last(where: { document.meshes[$0.id] != nil }) {
+            if let other = document.scene.objects.last(where: { isThere($0) && $0.light == nil }) {
                 activeID = other.id
-                isPicked = mode == .shapes
+                isPicked = mode == .shapes || mode == .animate
             }
         }
     }

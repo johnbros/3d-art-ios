@@ -9,6 +9,12 @@ struct PackedVertex {
     packed_uchar4 surface;  // roughness, metallic, mask, clearness
 };
 
+// The bones that move a point, and how much each counts. Must match BoneSkin.Weights.
+struct BoneWeights {
+    packed_uchar4 bones;
+    packed_uchar4 shares;  // adding up to 255
+};
+
 // Must match the structs of the same names in Renderer.swift.
 struct FrameUniforms {
     float4x4 clipFromWorld;
@@ -17,12 +23,29 @@ struct FrameUniforms {
     float4 eye;
     float4 keyLight;
     float4 up;
-    float4 circle;  // center and radius in pixels; radius 0 draws everywhere
+    float4 circle;  // center and radius in pixels; radius 0 draws everywhere. w: 1 hides protected parts, -1 shows them like the rest
     float4 look;    // x: how far to fade into the background, y: outline width, zw: picture size in pixels
     float4 tint;    // outline color
     float4 floor;   // x: height, y: spacing of the lines, z: how far they reach, w: 1 for a solid floor
     float4x4 sunFromWorld;
     float4 sun;     // xyz: the way to the light, w: size of one sample of its shadows, 0 for none
+    float4 glass;   // x: 1 draws only what is see-through, 0 only what isn't
+};
+
+// The light in a scene, when it is being set up or a finished picture is made.
+struct Lighting {
+    float4 sun;      // rgb; w: 1 when any of this counts
+    float4 above;    // colors of the sky, then of the ground
+    float4 horizon;
+    float4 below;
+    float4 corner;   // the line of sight through the bottom left of the picture,
+    float4 across;   // and how it changes to the right
+    float4 upward;   // and up
+    float4 lamps[4];      // xyz: place, w: nearest depth in its shadow map
+    float4 lampColors[4]; // as bright as at a distance of 1
+    float4 settings;      // x: number of lamps, y: 1 for a finished picture, z: 1 for a plain backdrop
+    float4x4 domeFromWorld;
+    float4 dome;     // xyz: the way to one part of the sky, w: size of a sample, 0 when there is none
 };
 
 struct RingUniforms {
@@ -33,6 +56,22 @@ struct RingUniforms {
     float4 thickness;  // x: share of the radius
 };
 
+// MARK: Bones
+
+// Where the bones take a point, or the point as it is when it has none.
+static float4x4 bend(
+    uint id, device const BoneWeights *weights, constant float4x4 *bones, constant uint &boneCount)
+{
+    if (boneCount == 0) { return float4x4(1); }
+    device const BoneWeights &w = weights[id];
+    float4x4 sum = float4x4(0);
+    for (int i = 0; i < 4; ++i) {
+        float share = float(w.shares[i]) / 255;
+        if (share > 0) { sum += bones[min(uint(w.bones[i]), boneCount - 1)] * share; }
+    }
+    return sum;
+}
+
 // MARK: Model
 
 struct ModelPoint {
@@ -40,24 +79,28 @@ struct ModelPoint {
     float3 world;
     float3 normal;
     float3 color;
-    float3 surface;
+    float4 surface;
 };
 
 vertex ModelPoint modelVertex(
     uint id [[vertex_id]],
     device const PackedVertex *points [[buffer(0)]],
-    constant FrameUniforms &frame [[buffer(1)]])
+    constant FrameUniforms &frame [[buffer(1)]],
+    device const BoneWeights *weights [[buffer(2)]],
+    constant float4x4 *bones [[buffer(3)]],
+    constant uint &boneCount [[buffer(4)]])
 {
     device const PackedVertex &p = points[id];
-    float4 world = frame.worldFromObject * float4(float3(p.position), 1);
+    float4x4 bent = bend(id, weights, bones, boneCount);
+    float4 world = frame.worldFromObject * (bent * float4(float3(p.position), 1));
     float3 srgb = float3(uchar3(p.color[0], p.color[1], p.color[2])) / 255;
     ModelPoint out;
     out.position = frame.clipFromWorld * world;
     out.world = world.xyz;
     float3 normal = float3(short3(p.normal[0], p.normal[1], p.normal[2])) / 32767;
-    out.normal = (frame.worldNormalFromObject * float4(normal, 0)).xyz;
+    out.normal = (frame.worldNormalFromObject * (bent * float4(normal, 0))).xyz;
     out.color = pow(srgb, 2.2);
-    out.surface = float3(uchar3(p.surface[0], p.surface[1], p.surface[2])) / 255;
+    out.surface = float4(uchar4(p.surface)) / 255;
     return out;
 }
 
@@ -67,18 +110,22 @@ vertex ModelPoint modelVertex(
 vertex float4 sunVertex(
     uint id [[vertex_id]],
     device const PackedVertex *points [[buffer(0)]],
-    constant FrameUniforms &frame [[buffer(1)]])
+    constant FrameUniforms &frame [[buffer(1)]],
+    device const BoneWeights *weights [[buffer(2)]],
+    constant float4x4 *bones [[buffer(3)]],
+    constant uint &boneCount [[buffer(4)]])
 {
-    return frame.sunFromWorld * (frame.worldFromObject * float4(float3(points[id].position), 1));
+    float4 place = bend(id, weights, bones, boneCount) * float4(float3(points[id].position), 1);
+    return frame.sunFromWorld * (frame.worldFromObject * place);
 }
 
-// How much of the sun reaches a place, from 0 to 1, with a soft edge.
-static float sunlight(float3 world, float3 normal, constant FrameUniforms &frame, depth2d<float> shadows)
+// How much of a far light reaches a place, from 0 to 1, with a soft edge.
+static float reaches(
+    float3 world, float3 normal, constant float4x4 &lightFromWorld, float4 way, depth2d<float> shadows)
 {
-    if (frame.sun.w <= 0) { return 1; }
     constexpr sampler nearer(filter::linear, address::clamp_to_edge, compare_func::less_equal);
     // A step off the surface, so it doesn't shade itself.
-    float4 p = frame.sunFromWorld * float4(world + normal * frame.sun.w * 2.5, 1);
+    float4 p = lightFromWorld * float4(world + normal * way.w * 2.5, 1);
     float2 place = float2(p.x, -p.y) * 0.5 + 0.5;
     float2 pixel = 1.0 / float2(shadows.get_width(), shadows.get_height());
     float sum = 0;
@@ -87,8 +134,90 @@ static float sunlight(float3 world, float3 normal, constant FrameUniforms &frame
             sum += shadows.sample_compare(nearer, place + (float2(x, y) - 1.5) * 1.8 * pixel, p.z - 0.0005);
         }
     }
+    return sum / 16;
+}
+
+static float sunlight(float3 world, float3 normal, constant FrameUniforms &frame, depth2d<float> shadows)
+{
+    if (frame.sun.w <= 0) { return 1; }
     // Sides that face away from the sun are in their own shade.
-    return min(sum / 16, smoothstep(-0.02, 0.22, dot(normal, frame.sun.xyz)));
+    return min(
+        reaches(world, normal, frame.sunFromWorld, frame.sun, shadows),
+        smoothstep(-0.02, 0.22, dot(normal, frame.sun.xyz)));
+}
+
+// MARK: Scene light
+
+// One side of the box of pictures a lamp sees around it.
+vertex float4 lampVertex(
+    uint id [[vertex_id]],
+    device const PackedVertex *points [[buffer(0)]],
+    constant float4x4 &clipFromObject [[buffer(1)]],
+    device const BoneWeights *weights [[buffer(2)]],
+    constant float4x4 *bones [[buffer(3)]],
+    constant uint &boneCount [[buffer(4)]])
+{
+    return clipFromObject * (bend(id, weights, bones, boneCount) * float4(float3(points[id].position), 1));
+}
+
+static float3 skyColor(float3 way, constant Lighting &light)
+{
+    if (way.y >= 0) { return mix(light.horizon.rgb, light.above.rgb, sqrt(way.y)); }
+    return mix(light.horizon.rgb, light.below.rgb, saturate(-way.y * 5));
+}
+
+// Light from everywhere but the sun and the lamps.
+static float3 skylight(float3 world, float3 n, constant Lighting &light, depth2d<float> dome)
+{
+    // What the ground throws back.
+    float3 color = light.below.rgb * (0.5 - 0.5 * n.y);
+    if (light.dome.w > 0) {
+        // One part of the sky at a time. A finished picture adds up many.
+        float facing = saturate(dot(n, light.dome.xyz));
+        if (facing > 0) {
+            color += skyColor(light.dome.xyz, light) * facing * 2
+                * reaches(world, n, light.domeFromWorld, light.dome, dome);
+        }
+        return color;
+    }
+    float3 sky = mix(light.horizon.rgb, light.above.rgb, saturate(0.45 + n.y * 0.35));
+    return color + sky * (0.5 + 0.5 * n.y);
+}
+
+struct LampShadows {
+    depthcube<float> a, b, c, d;
+};
+
+static float3 lamplight(float3 world, float3 n, constant Lighting &light, LampShadows shadows)
+{
+    constexpr sampler nearer(filter::linear, compare_func::greater_equal);
+    float3 sum = 0;
+    for (int i = 0; i < int(light.settings.x); ++i) {
+        float3 way = light.lamps[i].xyz - world;
+        float r2 = max(dot(way, way), 1e-5);
+        float facing = saturate(dot(n, way) / sqrt(r2));
+        if (facing <= 0) { continue; }
+        // The distance along whichever of the six ways it is looked at from.
+        float3 from = -way - n * sqrt(r2) * -0.012;
+        float3 size = abs(from);
+        float depth = light.lamps[i].w / max(size.x, max(size.y, size.z)) * 1.004;
+        float seen;
+        switch (i) {
+        case 0: seen = shadows.a.sample_compare(nearer, from, depth); break;
+        case 1: seen = shadows.b.sample_compare(nearer, from, depth); break;
+        case 2: seen = shadows.c.sample_compare(nearer, from, depth); break;
+        default: seen = shadows.d.sample_compare(nearer, from, depth); break;
+        }
+        sum += light.lampColors[i].rgb * facing * seen / (r2 + light.lampColors[i].w);
+    }
+    return sum;
+}
+
+// Keeps bright places from turning flat white.
+static float3 tone(float3 c)
+{
+    float3 over = max(c - 0.6, 0);
+    return min(c, 0.6) + 0.4 * (1 - exp(-over / 0.4));
 }
 
 static void clipToCircle(float2 pixel, float4 circle)
@@ -100,12 +229,20 @@ static void clipToCircle(float2 pixel, float4 circle)
 // model is turned.
 fragment float4 modelFragment(
     ModelPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]],
-    depth2d<float> shadows [[texture(0)]])
+    constant Lighting &lighting [[buffer(2)]], depth2d<float> shadows [[texture(0)]],
+    depth2d<float> dome [[texture(1)]], depthcube<float> lampA [[texture(2)]], depthcube<float> lampB [[texture(3)]],
+    depthcube<float> lampC [[texture(4)]], depthcube<float> lampD [[texture(5)]])
 {
     clipToCircle(in.position.xy, frame.circle);
+    if (frame.circle.w > 0 && in.surface.z > 0.5) { discard_fragment(); }
+    float clearness = in.surface.w;
+    if ((clearness > 0.05) != (frame.glass.x > 0)) { discard_fragment(); }
     float3 n = normalize(in.normal);
     float3 v = normalize(frame.eye.xyz - in.world);
-    float3 l = frame.keyLight.xyz;
+    // The inside of the far wall of something made of glass.
+    if (frame.glass.x > 0 && dot(n, v) < 0) { n = -n; }
+    bool isStaged = lighting.sun.w > 0;
+    float3 l = isStaged ? frame.sun.xyz : frame.keyLight.xyz;
     float3 h = normalize(l + v);
 
     float key = saturate((dot(n, l) + 0.15) / 1.15);
@@ -116,6 +253,13 @@ fragment float4 modelFragment(
     key *= mix(0.42, 1.0, sun);
     fill *= mix(0.72, 1.0, sun);
     float3 light = float3(1.0, 0.95, 0.88) * key * 1.05 + fill;
+    float3 keyColor = 1;
+    if (isStaged) {
+        key = saturate(dot(n, l)) * sun;
+        keyColor = lighting.sun.rgb;
+        light = keyColor * key + skylight(in.world, n, lighting, dome)
+            + lamplight(in.world, n, lighting, { lampA, lampB, lampC, lampD });
+    }
 
     float roughness = clamp(in.surface.x, 0.08, 1.0);
     float metallic = in.surface.y;
@@ -124,13 +268,28 @@ fragment float4 modelFragment(
     float3 mirrorTint = mix(float3(0.04), base, metallic);
     float facing = saturate(dot(n, v));
     float3 fresnel = mirrorTint + (1 - mirrorTint) * pow(1 - facing, 5.0) * (1 - roughness);
-    float3 glint = fresnel * pow(saturate(dot(n, h)), shine) * (shine + 2) * 0.16 * key;
+    float3 glint = fresnel * pow(saturate(dot(n, h)), shine) * (shine + 2) * 0.16 * key * keyColor;
 
-    float rim = pow(1 - facing, 3.0) * saturate(0.4 + sky * 0.6) * 0.22;
-    float3 color = base * (1 - metallic * 0.8) * light + glint + rim * float3(0.55, 0.65, 0.85);
-    color = mix(color, color * 0.35, in.surface.z);
+    // A made-up room to reflect: dark below, a bright sky above with a soft edge between.
+    float3 away = reflect(-v, n);
+    float high = dot(away, frame.up.xyz);
+    float blur = 0.15 + roughness;
+    float3 around = mix(float3(0.07, 0.06, 0.055), float3(0.72, 0.80, 0.95), smoothstep(-blur, blur + 0.35, high));
+    if (isStaged) { around = mix(skyColor(away, lighting), skylight(in.world, n, lighting, dome), roughness); }
+    around *= (1 - roughness) * (1 - roughness * 0.5);
+
+    float rim = isStaged ? 0 : pow(1 - facing, 3.0) * saturate(0.4 + sky * 0.6) * 0.22;
+    float3 color = base * (1 - metallic * 0.75) * light + glint + around * fresnel + rim * float3(0.55, 0.65, 0.85);
+    if (isStaged) { color = tone(color); }
+    // A lamp shines rather than being shone on.
+    if (frame.glass.y > 0) { color = frame.tint.rgb; }
+    // What is protected looks as if it were under a dark cloth.
+    color = mix(color, color * 0.25 + float3(0.02, 0.05, 0.09), frame.circle.w < 0 ? 0 : in.surface.z);
     color = mix(color, float3(0.05, 0.054, 0.066) + color * 0.12, frame.look.x);
-    return float4(color, 1);
+    // Glass takes its color from what it lets through, and is most solid at its edges.
+    float alpha = frame.glass.x > 0
+        ? saturate(1 - clearness * (0.95 - 0.55 * pow(1 - facing, 2.5)) + dot(glint + around * fresnel, float3(0.5))) : 1;
+    return float4(color, alpha);
 }
 
 // MARK: Outline of what is picked
@@ -139,12 +298,16 @@ fragment float4 modelFragment(
 vertex float4 outlineVertex(
     uint id [[vertex_id]],
     device const PackedVertex *points [[buffer(0)]],
-    constant FrameUniforms &frame [[buffer(1)]])
+    constant FrameUniforms &frame [[buffer(1)]],
+    device const BoneWeights *weights [[buffer(2)]],
+    constant float4x4 *bones [[buffer(3)]],
+    constant uint &boneCount [[buffer(4)]])
 {
     device const PackedVertex &p = points[id];
-    float4 place = frame.clipFromWorld * (frame.worldFromObject * float4(float3(p.position), 1));
+    float4x4 bent = bend(id, weights, bones, boneCount);
+    float4 place = frame.clipFromWorld * (frame.worldFromObject * (bent * float4(float3(p.position), 1)));
     float3 normal = float3(short3(p.normal[0], p.normal[1], p.normal[2])) / 32767;
-    float2 out = (frame.clipFromWorld * float4((frame.worldNormalFromObject * float4(normal, 0)).xyz, 0)).xy;
+    float2 out = (frame.clipFromWorld * float4((frame.worldNormalFromObject * (bent * float4(normal, 0))).xyz, 0)).xy;
     out *= frame.look.zw;
     float size = length(out);
     if (size > 1e-6) { place.xy += out / size * frame.look.y * 2 / frame.look.zw * place.w; }
@@ -179,7 +342,9 @@ vertex FloorPoint floorVertex(uint id [[vertex_id]], constant FrameUniforms &fra
 // when seen from below.
 fragment float4 floorFragment(
     FloorPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]],
-    depth2d<float> shadows [[texture(0)]])
+    constant Lighting &lighting [[buffer(2)]], depth2d<float> shadows [[texture(0)]],
+    depth2d<float> dome [[texture(1)]], depthcube<float> lampA [[texture(2)]], depthcube<float> lampB [[texture(3)]],
+    depthcube<float> lampC [[texture(4)]], depthcube<float> lampD [[texture(5)]])
 {
     clipToCircle(in.position.xy, frame.circle);
     float2 place = in.world.xz / frame.floor.y;
@@ -192,6 +357,15 @@ fragment float4 floorFragment(
     float3 sight = normalize(frame.eye.xyz - in.world);
     fade *= fade * saturate(sight.y * 4) * saturate(1.3 - max(width.x, width.y) * 2);
     float3 color = mix(float3(0.45, 0.5, 0.62), float3(1.0, 0.62, 0.25), middle);
+    if (lighting.sun.w > 0) {
+        float3 up = float3(0, 1, 0);
+        float3 light = lighting.sun.rgb * frame.sun.y * sunlight(in.world, up, frame, shadows)
+            + skylight(in.world, up, lighting, dome) + lamplight(in.world, up, lighting, { lampA, lampB, lampC, lampD });
+        float3 ground = mix(float3(0.34, 0.33, 0.32), float3(0.5), line * (lighting.settings.y > 0 ? 0 : 0.25));
+        // Runs out into the haze where the ground meets the sky.
+        float far = saturate(1 - length(in.world.xz) / frame.floor.z);
+        return float4(tone(ground * light), smoothstep(0, 0.55, far) * step(0.0, sight.y));
+    }
     if (frame.floor.w > 0) {
         // A real floor: a soft surface, and no mirror line, since a room has no middle.
         float ground = 0.55 * fade;
@@ -200,6 +374,42 @@ fragment float4 floorFragment(
         return float4(mix(surface, float3(0.012, 0.013, 0.018), shade), max(ground, shade * 0.6));
     }
     return float4(color, max(line * 0.20, middle * 0.55) * fade);
+}
+
+// MARK: Drawing sheet
+
+struct SheetPoint {
+    float4 position [[position]];
+    float2 place;
+};
+
+vertex SheetPoint sheetVertex(
+    uint id [[vertex_id]],
+    constant RingUniforms &sheet [[buffer(0)]],
+    constant FrameUniforms &frame [[buffer(1)]])
+{
+    float2 corner = float2(id & 1, id >> 1) * 2 - 1;
+    SheetPoint out;
+    out.place = corner;
+    out.position = frame.clipFromWorld
+        * float4(sheet.center.xyz + sheet.across.xyz * corner.x + sheet.upward.xyz * corner.y, 1);
+    return out;
+}
+
+// See-through, with light squares and a brighter edge, like tracing paper on a light table.
+fragment float4 sheetFragment(
+    SheetPoint in [[stage_in]],
+    constant RingUniforms &sheet [[buffer(0)]],
+    constant FrameUniforms &frame [[buffer(1)]])
+{
+    clipToCircle(in.position.xy, frame.circle);
+    float2 place = in.place * 8;
+    float2 width = max(fwidth(place), 1e-5);
+    float2 away = abs(fract(place - 0.5) - 0.5) / width;
+    float line = 1 - saturate(min(away.x, away.y) - 0.2);
+    float2 edge = (1 - abs(in.place)) * 8 / width;
+    float rim = 1 - saturate(min(edge.x, edge.y) - 1.5);
+    return float4(sheet.color.rgb, 0.05 + line * 0.07 + rim * 0.4);
 }
 
 // MARK: Background
@@ -219,9 +429,19 @@ vertex ScreenPoint backgroundVertex(uint id [[vertex_id]])
     return out;
 }
 
-fragment float4 backgroundFragment(ScreenPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]])
+fragment float4 backgroundFragment(
+    ScreenPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]],
+    constant Lighting &lighting [[buffer(2)]])
 {
     clipToCircle(in.position.xy, frame.circle);
+    if (lighting.sun.w > 0 && lighting.settings.z == 0) {
+        float3 way = normalize(
+            lighting.corner.xyz + lighting.across.xyz * in.place.x + lighting.upward.xyz * in.place.y);
+        float near = saturate(dot(way, frame.sun.xyz));
+        float3 color = skyColor(way, lighting)
+            + lighting.sun.rgb * (pow(near, 900.0) * 3 + pow(near, 12.0) * 0.10) * step(0.0, way.y);
+        return float4(tone(color), 1);
+    }
     float glow = saturate(1 - distance(in.place, float2(0.5, 0.56)) * 1.25);
     float3 color = mix(float3(0.010, 0.011, 0.015), float3(0.060, 0.064, 0.082), glow * glow);
     // A little noise, so the gradient doesn't show bands.
@@ -256,4 +476,17 @@ fragment float4 ringFragment(
 {
     clipToCircle(in.position.xy, frame.circle);
     return ring.color;
+}
+
+// MARK: Adding up a finished picture
+
+fragment float4 addFragment(
+    ScreenPoint in [[stage_in]], texture2d<float> one [[texture(0)]], constant float &share [[buffer(0)]])
+{
+    return float4(one.read(uint2(in.position.xy)).rgb * share, share);
+}
+
+fragment float4 copyFragment(ScreenPoint in [[stage_in]], texture2d<float> sum [[texture(0)]])
+{
+    return float4(sum.read(uint2(in.position.xy)).rgb, 1);
 }

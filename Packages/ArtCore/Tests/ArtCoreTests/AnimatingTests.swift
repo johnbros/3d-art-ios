@@ -1,0 +1,404 @@
+import Foundation
+import Testing
+
+@testable import ArtCore
+
+@Suite struct AnimatingTests {
+    private func session(_ shape: StartingShape = .ball, detail: Int = 24) -> SculptSession {
+        let document = ArtDocument(shape: shape, detail: detail)
+        let s = SculptSession(document: document, camera: OrbitCamera(distance: 9, yaw: 0, pitch: 0))
+        s.viewport = Viewport(size: Vec2(402, 874))
+        s.mode = .animate
+        return s
+    }
+
+    private func screen(_ s: SculptSession, _ p: Vec3) -> Vec2 { s.camera.project(p, s.viewport)! }
+
+    private func drag(_ s: SculptSession, _ a: Vec2, _ b: Vec2, at start: Double = 0) {
+        s.touchBegan(.init(id: 1, point: a, time: start))
+        for i in 1...20 {
+            let t = start + Double(i) * 0.016
+            s.touchMoved(.init(id: 1, point: a + (b - a) * (Float(i) / 20), time: t))
+            s.tick(time: t)
+        }
+        s.touchEnded(.init(id: 1, point: b, time: start + 0.4))
+        s.tick(time: start + 1)
+    }
+
+    private func place(_ s: SculptSession) -> Transform { s.activeObject!.transform }
+
+    // MARK: Curves
+
+    @Test func aCurveGoesThroughEveryPoseAndNeverPast() {
+        var dice = Dice(state: 3)
+        for _ in 0..<50 {
+            var at = 0.0
+            let keys = (0..<5).map { _ -> Motion.Key in
+                at += Double.random(in: 0.1...1, using: &dice)
+                return .init(time: at, transform: Transform(position: Vec3(Float.random(in: -3...3, using: &dice), 0, 0)))
+            }
+            let track = Motion.Track(object: UUID(), keys: keys)
+            for k in keys { #expect(abs(track.transform(at: k.time)!.position.x - k.transform.position.x) < 1e-4) }
+            for (a, b) in zip(keys, keys.dropFirst()) {
+                let (x, y) = (a.transform.position.x, b.transform.position.x)
+                for i in 0...20 {
+                    let v = track.transform(at: a.time + (b.time - a.time) * Double(i) / 20)!.position.x
+                    #expect(v >= min(x, y) - 1e-3 && v <= max(x, y) + 1e-3)
+                }
+            }
+        }
+        // It doesn't stop at a pose on the way.
+        let way = Motion.Track(object: UUID(), keys: (0...2).map {
+            .init(time: Double($0), transform: Transform(position: Vec3(Float($0), 0, 0)))
+        })
+        #expect(way.transform(at: 1.05)!.position.x - way.transform(at: 0.95)!.position.x > 0.08)
+        #expect(way.transform(at: 0.05)!.position.x < 0.02)
+    }
+
+    @Test func aSteadySpinNeverSlowsDown() {
+        let s = session()
+        s.add(.spin)
+        let track = s.motion.tracks[0]
+        var last = track.transform(at: 0)!.rotation
+        for i in 1...40 {
+            let now = track.transform(at: Double(i) / 40 * s.motion.duration)!.rotation
+            let d = last.inverse * now
+            #expect(abs(2 * acos(min(1, abs(d.w))) - 2 * .pi / 40) < 0.002)
+            last = now
+        }
+        #expect(!s.jumpsAtTheEnd)
+    }
+
+    // MARK: Poses
+
+    @Test func movingSomethingAtALaterMomentMakesItGoThere() {
+        let s = session()
+        s.setTime(1)
+        drag(s, screen(s, .zero), screen(s, Vec3(1, 0, 0)))
+        #expect(s.keyTimes == [0, 1] && place(s).position.x > 0.8)
+        let x = place(s).position.x
+        s.setTime(0)
+        #expect(place(s) == .identity)
+        s.setTime(0.5)
+        #expect(abs(place(s).position.x - x / 2) < 0.02)
+        s.undo()
+        #expect(s.motion.isEmpty && place(s) == .identity)
+        s.redo()
+        #expect(abs(place(s).position.x - x / 2) < 0.02)
+        // Elsewhere it stands where it starts, and the file says so too.
+        s.mode = .shapes
+        #expect(place(s) == .identity && ArtStore.snapshot(of: s.document, camera: s.camera).scene.objects[0].transform == .identity)
+    }
+
+    @Test func playingGoesRoundAndChangesNothing() {
+        let s = session()
+        s.add(.float)
+        #expect(s.isPlaying)
+        let revision = s.document.revision, steps = s.document.stepCount
+        var highest: Float = 0
+        for i in 0..<200 {
+            #expect(s.tick(time: 10 + Double(i) * 0.016))
+            highest = max(highest, place(s).position.y)
+            #expect(s.time < s.motion.duration)
+        }
+        #expect(highest > 0.25 && s.document.revision == revision && s.document.stepCount == steps)
+        s.togglePlay()
+        #expect(!s.isPlaying)
+        s.undo()
+        #expect(s.motion.isEmpty)
+    }
+
+    @Test func movingItOutsideOfAnimatingTakesItsWholeWayAlong() {
+        let s = session()
+        s.add(.float)
+        let high = s.motion.tracks[0].keys[1].transform.position
+        s.mode = .shapes
+        var scene = s.document.scene
+        scene.objects[0].transform = Transform(position: Vec3(5, 0, 0), rotation: Quat(angle: .pi / 2, axis: Vec3(0, 0, 1)), scale: Vec3(2, 2, 2))
+        s.document.perform(.scene(scene))
+        let keys = s.motion.tracks[0].keys
+        #expect(keys[0].transform == scene.objects[0].transform)
+        #expect((keys[1].transform.position - (Vec3(5, 0, 0) + Vec3(-high.y, 0, 0))).length < 1e-4 && keys[1].transform.scale == Vec3(2, 2, 2))
+        s.undo()
+        #expect(s.motion.tracks[0].keys[1].transform.position == high)
+        s.deleteActive()
+        #expect(s.motion.isEmpty)
+        s.undo()
+        #expect(!s.motion.isEmpty)
+    }
+
+    @Test func posesCanBeTakenOutRepeatedAndStretchedInTime() {
+        let s = session()
+        s.setTime(1)
+        drag(s, screen(s, .zero), screen(s, Vec3(1, 0, 0)))
+        #expect(s.jumpsAtTheEnd)
+        s.endAsItBegan()
+        #expect(s.keyTimes == [0, 1, 2] && !s.jumpsAtTheEnd)
+        s.setDuration(4)
+        #expect(s.keyTimes == [0, 2, 4] && s.time == 2)
+        #expect(s.hasPoseHere)
+        s.removePose()
+        #expect(s.keyTimes == [0, 4] && place(s).position.x == 0)
+        s.setTime(1.02)
+        s.addPose()
+        #expect(s.keyTimes == [0, 1, 4])
+        // Near a pose it goes to the pose.
+        s.setTime(1.05)
+        #expect(s.time == 1)
+    }
+
+    @Test func everyReadyMoveEndsWhereItBegan() {
+        for move in ReadyMove.allCases {
+            let s = session()
+            s.add(move)
+            #expect(!s.jumpsAtTheEnd && s.motion.tracks[0].keys.count > 2, "\(move)")
+            #expect(s.isPlaying)
+            s.clearMotion()
+            #expect(s.motion.isEmpty && place(s) == .identity)
+        }
+    }
+
+    // MARK: Bones
+
+    /// A tall tube with three bones up the middle.
+    private func worm() -> SculptSession {
+        let document = ArtDocument(shape: .tube, detail: 24)
+        var scene = document.scene
+        scene.objects[0].transform.scale = Vec3(1, 3, 1)
+        document.perform(.scene(scene))
+        let s = SculptSession(document: document, camera: OrbitCamera(distance: 16, yaw: 0, pitch: 0))
+        s.viewport = Viewport(size: Vec2(402, 874))
+        s.mode = .animate
+        s.animateTool = .bones
+        drag(s, screen(s, Vec3(0.02, -2.6, 0)), screen(s, Vec3(0, -1, 0)))
+        drag(s, screen(s, Vec3(0, -1, 0)), screen(s, Vec3(0.02, 1, 0)), at: 2)
+        drag(s, screen(s, Vec3(0, 1, 0)), screen(s, Vec3(0, 2.6, 0)), at: 4)
+        return s
+    }
+
+    @Test func bonesGrowFromEachOtherInsideTheShape() throws {
+        let s = worm()
+        let bones = try #require(s.activeObject?.skeleton).bones
+        #expect(bones.count == 3 && bones[1].parent == bones[0].id && bones[2].parent == bones[1].id)
+        for b in bones {
+            // In the middle, both ways, though the finger only touched the front.
+            #expect(abs(b.head.x) < 1e-4 && abs(b.head.z) < 0.02 && abs(b.tail.z) < 0.02)
+        }
+        #expect(bones[1].head == bones[0].tail)
+        s.undo()
+        #expect(s.activeObject!.skeleton!.bones.count == 2)
+        s.redo()
+        s.pickedBone = bones[1].id
+        s.removeBone()
+        #expect(s.activeObject!.skeleton!.bones.count == 1)
+    }
+
+    @Test func bonesToOneSideComeInPairs() throws {
+        let s = session()
+        s.animateTool = .bones
+        drag(s, screen(s, Vec3(0, -0.5, 0)), screen(s, Vec3(0, 0.3, 0)))
+        drag(s, screen(s, Vec3(0, 0.3, 0)), screen(s, Vec3(0.6, 0.3, 0)), at: 2)
+        drag(s, screen(s, Vec3(0.6, 0.3, 0)), screen(s, Vec3(0.75, -0.1, 0)), at: 4)
+        let b = try #require(s.activeObject?.skeleton).bones
+        #expect(b.count == 5)
+        #expect(b[2].twin == b[1].id && b[2].parent == b[0].id && b[2].tail == b[1].tail.mirroredX)
+        #expect(b[4].parent == b[2].id)
+        s.pickedBone = b[1].id
+        s.removeBone()
+        #expect(s.activeObject!.skeleton!.bones.count == 1)
+    }
+
+    @Test func aLegDrawnOnItsOwnStartsWhereTheLegIsAndHangsOnTheBody() throws {
+        // A long body seen from its front end, with a leg under it near the viewer.
+        let body = StartingShape.ball.makeMesh(detail: 40).transformed(by: Transform(position: .zero, scale: Vec3(0.7, 0.5, 1.5)).matrix)
+        let leg = StartingShape.ball.makeMesh(detail: 24)
+            .transformed(by: Transform(position: Vec3(0, -0.8, 1), scale: Vec3(0.2, 0.6, 0.2)).matrix)
+        let object = SceneObject(name: "Animal", mirrors: false, content: .mesh)
+        let session = SculptSession(document: ArtDocument(
+            scene: Scene(objects: [object]), meshes: [object.id: SculptMesh(.gathered([body, leg]))]))
+        session.viewport = Viewport(size: Vec2(400, 800))
+        session.mode = .animate
+        session.animateTool = .bones
+        session.look(yaw: .pi / 2, pitch: 0)
+        for i in 0..<60 { session.tick(time: Double(i) / 30) }
+        func drag(_ a: Vec3, _ b: Vec3) throws {
+            let from = try #require(session.camera.project(a, session.viewport)), to = try #require(session.camera.project(b, session.viewport))
+            session.touchBegan(.init(id: 1, point: from, time: 10))
+            for i in 1...20 { session.touchMoved(.init(id: 1, point: from + (to - from) * (Float(i) / 20), time: 10.2 + Double(i) / 60)) }
+            session.touchEnded(.init(id: 1, point: to, time: 11))
+        }
+        try drag(Vec3(0, 0, -1), Vec3(0, 0, 0.8))
+        session.look(yaw: 0, pitch: 0)
+        for i in 60..<120 { session.tick(time: Double(i) / 30) }
+        try drag(Vec3(0, -0.3, 1), Vec3(0, -1.2, 1))
+        let bones = try #require(session.activeObject?.skeleton?.bones)
+        try #require(bones.count == 2)
+        #expect(bones[1].parent == bones[0].id)
+        #expect(abs(bones[1].tail.z - 1) < 0.1)
+        #expect(bones[1].head.z > 0.6)
+    }
+
+    @Test func aPointGoesWithTheBoneNearestToItThroughTheShape() throws {
+        // Two legs side by side, joined at the top. Straight across they nearly touch.
+        let leg = StartingShape.tube.makeMesh(detail: 24)
+        func at(_ x: Float) -> Mat4 { Transform(position: Vec3(x, 0, 0), scale: Vec3(0.5, 2, 0.5)).matrix }
+        let hip = StartingShape.ball.makeMesh(detail: 24).transformed(by: Transform(position: Vec3(0, 2, 0), scale: Vec3(1.2, 0.5, 0.6)).matrix)
+        let mesh = SculptMesh(.gathered([leg.transformed(by: at(-0.56)), leg.transformed(by: at(0.56)), hip]))
+        let a = UUID(), b = UUID(), c = UUID()
+        let skeleton = Skeleton(bones: [
+            .init(id: a, head: Vec3(0, 2.4, 0), tail: Vec3(0, 1.9, 0)),
+            .init(id: b, parent: a, head: Vec3(-0.56, 1.7, 0), tail: Vec3(-0.56, -1.9, 0)),
+            .init(id: c, parent: a, head: Vec3(0.56, 1.7, 0), tail: Vec3(0.56, -1.9, 0)),
+        ])
+        let started = ContinuousClock.now
+        let skin = BoneSkin(mesh.snapshot(), skeleton)
+        print("skin", mesh.pointCount, ContinuousClock.now - started)
+        func share(_ v: Int, _ bone: Int) -> Int { (0..<4).reduce(0) { $0 + (Int(skin.weights[v].bones[$1]) == bone ? Int(skin.weights[v].shares[$1]) : 0) } }
+        for v in mesh.positions.indices {
+            let p = mesh.positions[v], w = skin.weights[v]
+            #expect((0..<4).reduce(0) { $0 + Int(w.shares[$1]) } == 255)
+            guard p.y < 0.5 else { continue }
+            #expect(share(v, p.x < 0 ? 1 : 2) > 225, "\(p) \(w)")
+            #expect(share(v, p.x < 0 ? 2 : 1) < 12, "\(p) \(w)")
+        }
+    }
+
+    @Test func bendingTurnsABoneAndTheShapeFollows() throws {
+        let s = worm()
+        s.animateTool = .pose
+        let plan = try #require(s.planSkin())
+        s.finishSkin(plan, with: plan.build())
+        #expect(s.planSkin() == nil)
+        s.setTime(1)
+        drag(s, screen(s, Vec3(0, 2.6, 0)), screen(s, Vec3(1.4, 1.9, 0)), at: 8)
+        #expect(s.keyTimes == [0, 1])
+        let skeleton = try #require(s.activeObject?.skeleton), id = s.activeID
+        let top = s.document.scene.worldMatrix(of: id).transformPoint(skeleton.matrices[2].transformPoint(skeleton.bones[2].tail))
+        #expect((top - Vec3(1.4, 1.9, 0)).length < 0.12, "\(top)")
+        // The foot stays. The top goes along.
+        let skin = try #require(s.skin(of: id)), mesh = s.mesh!, m = skeleton.matrices
+        for v in mesh.positions.indices {
+            let p = mesh.positions[v], moved = skin.move(p, v, by: m)
+            if p.y < -1.8 { #expect((moved - p).length < 0.06, "\(p) \(moved)") }
+        }
+        let high = mesh.positions.indices.filter { mesh.positions[$0].y > 2.85 }.map { skin.move(mesh.positions[$0], $0, by: m) }
+        #expect(high.reduce(0) { $0 + $1.x } / Float(high.count) > 1)
+        s.setTime(0)
+        #expect(s.activeObject!.skeleton!.turns.isEmpty)
+        s.setTime(0.5)
+        #expect(!s.activeObject!.skeleton!.turns.isEmpty)
+        // Sculpting is always on the shape as it was made, and makes the skin be worked out anew.
+        s.mode = .sculpt
+        #expect(s.activeObject!.skeleton!.turns.isEmpty)
+        drag(s, screen(s, .zero), screen(s, Vec3(0, 0.3, 0)), at: 12)
+        #expect(s.skin(of: id) == nil && s.planSkin() != nil)
+    }
+
+    @Test func pullingAHandBendsTheArm() {
+        var s = Skeleton()
+        let root = UUID(), upper = UUID(), lower = UUID()
+        s.bones = [
+            .init(id: root, head: .zero, tail: Vec3(0, 1, 0)), .init(id: upper, parent: root, head: Vec3(0, 1, 0), tail: Vec3(1, 1, 0.1)),
+            .init(id: lower, parent: upper, head: Vec3(1, 1, 0.1), tail: Vec3(2, 1, 0)),
+        ]
+        s.reach(for: Vec3(1, 2, 0), with: lower)
+        #expect((s.matrices[2].transformPoint(s.bones[2].tail) - Vec3(1, 2, 0)).length < 0.03)
+        #expect(s.bones[0].turn == .identity && s.bones[1].turn != .identity)
+        // Too far: stretched out toward it, and no longer than it is.
+        s.reach(for: Vec3(9, 1, 0), with: lower)
+        let end = s.matrices[2].transformPoint(s.bones[2].tail)
+        #expect((end - Vec3(0, 1, 0)).length < 2.02 && end.x > 1.9)
+        // The upper arm alone turns only itself.
+        s.reach(for: Vec3(0, 3, 0), with: upper)
+        #expect(s.bones[0].turn == .identity && (s.matrices[1].transformPoint(s.bones[1].tail) - Vec3(0, 2, 0)).length < 0.03)
+    }
+
+    @Test func severalShapesArePutTogetherAsTheyAre() throws {
+        let s = session()
+        s.mode = .shapes
+        s.add(.cone, mesh: SculptMesh(StartingShape.cone.makeMesh(detail: 8)))
+        s.mode = .animate
+        #expect(s.needsGathering)
+        let faces = s.document.scene.objects.reduce(0) { $0 + s.document.meshes[$1.id]!.makeMesh().faceCount * s.document.scene.places(of: $1.id).count }
+        let plan = try #require(s.planGather())
+        #expect(s.finishGather(plan, with: plan.build()))
+        #expect(!s.needsGathering && s.mesh!.makeMesh().faceCount == faces && s.document.scene.objects.count == 1)
+        s.undo()
+        #expect(s.document.scene.objects.count == 2 && s.needsGathering)
+    }
+
+    @Test func aSentModelMovesTheWayItDoesHere() throws {
+        let s = worm()
+        s.animateTool = .pose
+        s.setTime(1)
+        drag(s, screen(s, Vec3(0, 2.6, 0)), screen(s, Vec3(1.4, 1.9, 0)), at: 8)
+        var scene = s.document.scene
+        // To one side, so that it has a twin, and something else that only hops.
+        scene.objects[0].transform.position.x = 2
+        for i in scene.motion.tracks.indices { scene.motion.tracks[i].change { $0.transform.position.x = 2 } }
+        let ball = SceneObject(name: "Ball", transform: Transform(position: Vec3(0, 5, 0)), content: .mesh)
+        scene.objects.append(ball)
+        s.document.perform(.group([.mesh(ball.id, SculptMesh(StartingShape.ball.makeMesh(detail: 6))), .scene(scene)]))
+        let worm = s.activeID
+        s.activeID = ball.id
+        s.add(.hop)
+        let plan = try #require(s.planSkin()), skin = plan.build()
+        let parts = USDWriter.parts(of: s.document, skins: [worm: skin])
+        #expect(parts.count == 3 && parts.allSatisfy { $0.moves?.matrices.count == 61 } && parts[1].moves?.bones != nil)
+        let model = USDWriter.model(parts, name: "Test"), text = String(decoding: model.text, as: UTF8.self)
+        #expect(text.contains("endTimeCode = 60") && text.components(separatedBy: "def SkelRoot").count == 3)
+        // For a look with USD's own tools: the model, and where one point should be at the end.
+        if let out = ProcessInfo.processInfo.environment["ART_OUT"] {
+            try model.text.write(to: URL(fileURLWithPath: out + "/moving.usda"))
+            let mesh = s.document.meshes[worm]!, end = s.document.scene.posed(at: 1), m = end[worm]!.skeleton!.matrices
+            let v = mesh.positions.indices.max { mesh.positions[$0].y < mesh.positions[$1].y }!
+            let at = end.worldMatrix(of: worm).transformPoint(skin.move(mesh.positions[v], v, by: m))
+            try "\(mesh.savedIndex[v]) \(at.x) \(at.y) \(at.z)".write(toFile: out + "/moving.txt", atomically: true, encoding: .utf8)
+        }
+        // Without motion nothing about time is written.
+        s.activeID = worm
+        s.clearMotion()
+        s.activeID = ball.id
+        s.clearMotion()
+        #expect(!String(decoding: USDWriter.model(USDWriter.parts(of: s.document), name: "T").text, as: UTF8.self).contains("timeSamples"))
+    }
+
+    @Test func aSceneShowsTheMomentThatWasChosen() {
+        let document = ArtDocument(shape: .ball, detail: 20), session = SculptSession(document: document)
+        session.viewport = Viewport(size: Vec2(400, 800))
+        session.mode = .animate
+        session.add(.hop)
+        session.togglePlay()
+        session.setTime(1)
+        let high = session.sceneBounds.center.y, low = session.restingBounds.center.y
+        #expect(high > low + 0.5)
+        session.mode = .scene
+        #expect(session.sceneBounds.center.y == high)
+        // Setting up a light there must not take the movement along with it.
+        let before = session.motion
+        #expect(session.addLamp())
+        #expect(session.motion == before)
+        session.mode = .shapes
+        #expect(abs(session.sceneBounds.center.y - low) < 1e-5)
+        #expect(session.motion == before)
+        #expect(session.motionBounds.max.y > session.restingBounds.max.y + 0.5)
+
+        let shown = session.showing(moment: 1) { session.document.scene.objects[0].transform.position.y }
+        #expect(shown > document.scene.objects[0].transform.position.y + 0.5)
+    }
+
+    @Test func motionAndBonesAreSaved() async throws {
+        let s = worm()
+        s.animateTool = .pose
+        s.setTime(1)
+        drag(s, screen(s, Vec3(0, 2.6, 0)), screen(s, Vec3(1.4, 1.9, 0)), at: 8)
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await ArtStore(folder: folder).save(ArtStore.snapshot(of: s.document, camera: s.camera))
+        let back = try await ArtStore(folder: folder).load()!.makeDocument()
+        #expect(back.scene == s.document.scene.atRest && back.scene.motion.tracks[0].keys[1].turns.isEmpty == false)
+        // A piece from before there were bones still opens.
+        let old = #"{"time":1,"transform":{"position":[0,0,0],"rotation":{"x":0,"y":0,"z":0,"w":1},"scale":[1,1,1]}}"#
+        #expect((try? JSONDecoder().decode(Motion.Key.self, from: Data(old.utf8))) != nil)
+    }
+}

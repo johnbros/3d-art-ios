@@ -27,7 +27,16 @@ public enum Fuse {
         for m in placed { box.add(m.bounds) }
         guard !box.isEmpty, cell > 0, let grid = Grid(around: box, cell: cell) else { return nil }
         let fields = placed.map { Field($0, grid) }
-        return Skin(fields: fields, grid: grid, blend: blend * cell).mesh
+        var mesh = Skin(fields: fields, grid: grid, blend: blend * cell).mesh
+        if placed.count > 1 { mesh?.easeColors() }
+        return mesh
+    }
+
+    /// A surface around every place where `depth` is above zero. It should grow at about one
+    /// for each unit of distance from the surface inward, at least nearby.
+    public static func surface(in box: Bounds, cell: Float, depth: @Sendable (Vec3) -> Float) -> Mesh? {
+        guard !box.isEmpty, cell > 0, let grid = Grid(around: box, cell: cell) else { return nil }
+        return Skin(grid: grid, depth: depth).mesh
     }
 
     /// A cell size that keeps the finest detail and the thinnest part of the sources, without
@@ -370,7 +379,27 @@ private struct Skin {
         self.fields = fields
         self.grid = grid
         self.blend = blend / grid.cell
-        mesh = build()
+        let (slot, values) = combine()
+        mesh = build(slot, values)
+    }
+
+    init(grid: Grid, depth: @Sendable (Vec3) -> Float) {
+        fields = []
+        self.grid = grid
+        blend = 0
+        let block = Grid.block, blocks = grid.blocks
+        var values = [Float](repeating: 0, count: grid.blockCount * Self.volume)
+        values.withUnsafeMutableBufferPointer { out in
+            let io = Shared(out)
+            DispatchQueue.concurrentPerform(iterations: grid.blockCount) { k in
+                let corner = SIMD3(k % blocks.x, k / blocks.x % blocks.y, k / (blocks.x * blocks.y)) &* block
+                for i in 0..<Self.volume {
+                    let at = corner &+ SIMD3(i % block, i / block % block, i / (block * block))
+                    io.value[k * Self.volume + i] = -depth(grid.place(at)) / grid.cell
+                }
+            }
+        }
+        mesh = build((0..<Int32(grid.blockCount)).map { $0 }, values)
     }
 
     /// Every block where any field has distances, filled with the combined value.
@@ -455,8 +484,7 @@ private struct Skin {
         return (owner, roots.count)
     }
 
-    private func build() -> Mesh? {
-        let (slot, values) = combine()
+    private func build(_ slot: [Int32], _ values: [Float]) -> Mesh? {
         let block = Grid.block, size = grid.size
         func value(_ i: SIMD3<Int>) -> Float? {
             guard i.x >= 0, i.y >= 0, i.z >= 0, i.x < size.x, i.y < size.y, i.z < size.z else { return nil }
@@ -555,7 +583,7 @@ private struct Skin {
         var result = Mesh(
             positions: positions, faceOffsets: (0...faceCount).map { UInt32($0 * 4) }, corners: corners)
         settle(&result, slot: slot, values: values)
-        paint(&result)
+        if !fields.isEmpty { paint(&result) }
         for i in result.positions.indices { result.positions[i] = grid.origin + result.positions[i] * grid.cell }
         return result
     }

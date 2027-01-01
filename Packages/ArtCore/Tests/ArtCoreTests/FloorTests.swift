@@ -103,6 +103,24 @@ import Testing
         #expect(abs(low) < 1e-3)
     }
 
+    @Test func aVideoGoesAllTheWayRoundWithoutPumping() {
+        let view = Viewport(size: Vec2(1080, 1080)), long = Bounds(min: Vec3(-2, 0, -0.3), max: Vec3(2, 1, 0.3))
+        let start = OrbitCamera(distance: 5, yaw: 0.4, pitch: 0.3)
+        let around = (0...20).map { start.turning(around: long, view, isPlace: false, at: Float($0) / 20) }
+        #expect(around.allSatisfy { $0.distance == around[0].distance })
+        #expect(abs(around[20].yaw - around[0].yaw - 2 * .pi) < 1e-4 && around[10].yaw > 3)
+        for camera in around {
+            for i in 0..<8 {
+                let corner = Vec3(i & 1 == 0 ? -2 : 2, i & 2 == 0 ? 0 : 1, i & 4 == 0 ? -0.3 : 0.3)
+                let p = camera.project(corner, view)!
+                #expect(p.x > 0 && p.x < 1080 && p.y > 0 && p.y < 1080)
+            }
+        }
+        // In a room it swings, and never far enough to get behind a wall.
+        let room = (0...20).map { start.turning(around: long, view, isPlace: true, at: Float($0) / 20).yaw - start.yaw }
+        #expect(room.allSatisfy { abs($0) < 0.51 } && room.contains { $0 > 0.4 } && room.contains { $0 < -0.4 })
+    }
+
     @Test func aWholeRoomFitsInTheFrame() {
         let s = session()
         for (place, size) in [(Vec3(0, 2, -4), Vec3(4, 2, 1)), (Vec3(-4, 2, 0), Vec3(0.1, 2, 4)), (Vec3(2, 1, 3), Vec3(1, 1, 1))] {

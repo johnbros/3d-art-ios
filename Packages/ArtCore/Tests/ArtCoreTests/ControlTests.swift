@@ -425,7 +425,7 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         drag(s, from: phone.center, to: phone.center + Vec2(50, 0), at: 0)
         #expect(!s.replaceMesh(old, revision: revision, with: fine))
         #expect(s.replaceMesh(old, revision: old.revision, with: fine))
-        #expect(s.mesh!.triangleCount == old.triangleCount * 4)
+        #expect(s.mesh === fine)
         s.undo()
         #expect(s.mesh === old)
     }

@@ -53,6 +53,18 @@ nonisolated struct BrushGlyph: Shape {
                 path.move(to: p(12 + cos(a) * 8.8, 12 + sin(a) * 8.8))
                 path.addLine(to: p(12 + cos(a) * 11, 12 + sin(a) * 11))
             }
+        // Not in the row of brushes, so never drawn.
+        case .paint, .soften: break
+        case .protect:
+            path.move(to: p(12, 2.5))
+            path.addCurve(to: p(20, 6), control1: p(14.5, 5), control2: p(17, 6))
+            path.addCurve(to: p(12, 21.5), control1: p(20, 14), control2: p(17.5, 19))
+            path.addCurve(to: p(4, 6), control1: p(6.5, 19), control2: p(4, 14))
+            path.addCurve(to: p(12, 2.5), control1: p(7, 6), control2: p(9.5, 5))
+            if reversed {
+                path.move(to: p(2.5, 21))
+                path.addLine(to: p(21.5, 3))
+            }
         }
         return path
     }
@@ -67,6 +79,9 @@ extension BrushKind {
         case .crease: "Crease"
         case .flatten: "Flatten"
         case .inflate: "Inflate"
+        case .protect: "Protect"
+        case .paint: "Brush"
+        case .soften: "Soften"
         }
     }
 
@@ -79,6 +94,9 @@ extension BrushKind {
         case .crease: "Crease cuts a thin line"
         case .flatten: "Flatten presses clay into a flat spot"
         case .inflate: "Inflate puffs the clay up"
+        case .protect: "Protect covers a part, so brushes leave it alone"
+        case .paint: "Brush lays color on"
+        case .soften: "Soften blends colors that meet"
         }
     }
 
@@ -88,7 +106,8 @@ extension BrushKind {
         case .build: ("Add", "Dig")
         case .crease: ("Cut", "Ridge")
         case .inflate: ("Swell", "Shrink")
-        case .smooth, .grab, .flatten: ("", "")
+        case .protect: ("Cover", "Uncover")
+        case .smooth, .grab, .flatten, .paint, .soften: ("", "")
         }
     }
 }

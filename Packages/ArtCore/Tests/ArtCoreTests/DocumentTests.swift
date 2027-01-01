@@ -136,7 +136,11 @@ import Testing
         try await ArtStore(folder: folder).save(ArtStore.snapshot(of: document, camera: camera))
         let loaded = try await ArtStore(folder: folder).load()!
         #expect(loaded.scene == document.scene && loaded.camera == camera)
-        #expect(loaded.meshes.mapValues { $0.makeMesh() } == document.meshes.mapValues { $0.makeMesh() })
+        // A drawing's solid is made again from its lines, and everything else comes from a file.
+        let line = loaded.scene.objects.first { $0.name == "Line" }!.id
+        #expect(loaded.meshes[line]?.pointCount ?? 0 > 0)
+        #expect(loaded.meshes.filter { $0.key != line && loaded.scene[$0.key]?.light == nil }.mapValues { $0.makeMesh() }
+            == document.meshes.mapValues { $0.makeMesh() })
     }
 
     @Test func onlyChangedMeshesAreWrittenAndOldFilesGo() async throws {

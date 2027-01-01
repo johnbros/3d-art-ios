@@ -25,6 +25,11 @@ extension XCTestCase {
         sleep(2)
     }
 
+    /// A menu item by its title. Its label can go on with a line of explanation.
+    @MainActor func menuItem(_ title: String, _ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+    }
+
     @MainActor func use(_ tool: String, _ app: XCUIApplication) { app.buttons["tool-\(tool)"].tap() }
 
     /// Colors the picked shape, then taps outside the swatches to put them away.
@@ -54,5 +59,64 @@ extension XCTestCase {
     ) {
         place(x0, y0).press(
             forDuration: hold, thenDragTo: place(x1, y1), withVelocity: 180, thenHoldForDuration: stay)
+    }
+
+    /// Moves along a curve through these places, the way a hand draws. XCTest only offers
+    /// straight drags, so this uses the pieces those are made from, which have no public names.
+    ///
+    /// - Parameter rest: how long to hold still at the end.
+    func trace(_ places: [(CGFloat, CGFloat)], closed: Bool = false, seconds: Double = 1.2, rest: Double = 0) {
+        var points = places.map { CGPoint(x: canvas.frame.minX + canvas.frame.width * $0.0, y: canvas.frame.minY + canvas.frame.height * $0.1) }
+        // Cutting corners a few times turns them into a smooth curve.
+        for _ in 0..<4 {
+            var next: [CGPoint] = closed ? [] : [points[0]]
+            for i in 0..<(closed ? points.count : points.count - 1) {
+                let a = points[i], b = points[(i + 1) % points.count]
+                next.append(CGPoint(x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25))
+                next.append(CGPoint(x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75))
+            }
+            if !closed { next.append(points[points.count - 1]) }
+            points = next
+        }
+        if closed { points.append(points[0]) }
+
+        func make(_ name: String) -> NSObject {
+            (NSClassFromString(name) as! NSObject.Type).perform(NSSelectorFromString("alloc")).takeUnretainedValue() as! NSObject
+        }
+        func method<T>(_ object: NSObject, _ name: String, _: T.Type) -> (T, Selector) {
+            let selector = NSSelectorFromString(name)
+            XCTAssertTrue(object.responds(to: selector), "XCTest no longer has \(name)")
+            return (unsafeBitCast(object.method(for: selector), to: T.self), selector)
+        }
+        typealias Start = @convention(c) (NSObject, Selector, CGPoint, Double) -> NSObject
+        typealias Move = @convention(c) (NSObject, Selector, CGPoint, Double) -> Void
+        typealias Lift = @convention(c) (NSObject, Selector, Double) -> Void
+        typealias Named = @convention(c) (NSObject, Selector, NSString, Int) -> NSObject
+        typealias Add = @convention(c) (NSObject, Selector, NSObject) -> Void
+        typealias Play = @convention(c) (NSObject, Selector, NSObject, @escaping @convention(block) (Bool, NSError?) -> Void) -> Void
+
+        let blank = make("XCPointerEventPath")
+        let (start, startName) = method(blank, "initForTouchAtPoint:offset:", Start.self)
+        let path = start(blank, startName, points[0], 0)
+        let (move, moveName) = method(path, "moveToPoint:atOffset:", Move.self)
+        for (i, p) in points.enumerated().dropFirst() {
+            move(path, moveName, p, 0.05 + seconds * Double(i) / Double(points.count - 1))
+        }
+        let (lift, liftName) = method(path, "liftUpAtOffset:", Lift.self)
+        lift(path, liftName, seconds + 0.1 + rest)
+
+        let empty = make("XCSynthesizedEventRecord")
+        let (named, namedName) = method(empty, "initWithName:interfaceOrientation:", Named.self)
+        let record = named(empty, namedName, "Draw", 1)
+        let (add, addName) = method(record, "addPointerEventPath:", Add.self)
+        add(record, addName, path)
+        let player = XCUIDevice.shared.perform(NSSelectorFromString("eventSynthesizer")).takeUnretainedValue() as! NSObject
+        let (play, playName) = method(player, "synthesizeEvent:completion:", Play.self)
+        let done = XCTestExpectation(description: "drawn")
+        play(player, playName, record) { worked, error in
+            XCTAssertTrue(worked, error.map { "\($0)" } ?? "")
+            done.fulfill()
+        }
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 20), .completed)
     }
 }

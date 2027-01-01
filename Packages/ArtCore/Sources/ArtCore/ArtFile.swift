@@ -59,13 +59,15 @@ public actor ArtStore {
     public init(folder: URL) { self.folder = folder }
 
     public static func snapshot(of document: ArtDocument, camera: OrbitCamera) -> Snapshot {
-        var scene = document.scene
+        var scene = document.scene.atRest
         // There is never a shape without its points. If there were, the file wouldn't open, so
         // better to lose the empty name than the piece.
         scene.objects.removeAll { $0.content == .mesh && document.meshes[$0.id] == nil }
         return Snapshot(
             scene: scene, camera: camera, ledger: document.ledger,
-            meshes: document.meshes.mapValues { ($0.instance, $0.revision, $0.snapshot()) })
+            // What can be made again from something smaller isn't saved.
+            meshes: document.meshes.filter { scene[$0.key]?.content == .mesh }
+                .mapValues { ($0.instance, $0.revision, $0.snapshot()) })
     }
 
     /// Returns how many mesh files were written.
@@ -128,6 +130,10 @@ public actor ArtStore {
                 Data(contentsOf: meshFolder.appendingPathComponent(name))))
             meshes[object.id] = mesh
             onDisk[object.id] = (mesh.instance, mesh.revision, name)
+        }
+        for object in index.scene.objects {
+            if case .drawing(let drawing) = object.content { meshes[object.id] = SculptMesh(drawing.makeMesh()) }
+            if object.light != nil { meshes[object.id] = .bulb() }
         }
         return Loaded(
             scene: index.scene, camera: index.camera, meshes: meshes, ledger: index.exchanged ?? Exchange.Ledger())

@@ -1,0 +1,306 @@
+tap tool-size
+look Front
+drag 0.9254 0.4913 0.8414 0.4913
+drag 0.5071 0.2593 0.5071 0.3017
+look Side
+drag 0.0746 0.4912 0.0249 0.4912
+drag 0.0746 0.4912 0.0249 0.4912
+drag 0.0746 0.4920 0.0601 0.4920
+drag 0.0746 0.4920 0.0930 0.4920
+drag 0.0746 0.4920 0.0613 0.4920
+add Ball
+tap tool-size
+look Front
+drag 0.7138 0.3775 0.8700 0.3775
+drag 0.5000 0.2792 0.5000 0.2233
+look Side
+drag 0.2862 0.3775 0.1717 0.3775
+tap tool-move
+drag 0.1717 0.3775 0.0225 0.3775
+drag 0.0746 0.3775 0.0249 0.3775
+drag 0.0746 0.4082 0.0249 0.4082
+drag 0.0746 0.4103 0.0645 0.4103
+drag 0.3137 0.2726 0.3137 0.3873
+look Front
+add Ball
+tap tool-size
+drag 0.5000 0.3175 0.5000 0.3199
+look Side
+drag 0.3104 0.4125 0.2627 0.4125
+tap tool-move
+drag 0.2627 0.4125 0.0239 0.4125
+drag 0.0746 0.4125 0.0249 0.4125
+drag 0.0746 0.4125 0.0249 0.4125
+drag 0.0746 0.4125 0.0249 0.4125
+drag 0.0746 0.3993 0.0199 0.3993
+drag 0.1570 0.3114 0.1570 0.4451
+look Front
+add Ball
+tap tool-size
+drag 0.7127 0.3848 0.6696 0.3848
+drag 0.5000 0.2869 0.5000 0.3237
+look Side
+drag 0.2613 0.3856 0.2702 0.3856
+tap tool-move
+drag 0.2702 0.3856 0.0214 0.3856
+drag 0.0746 0.3856 0.0199 0.3856
+drag 0.0746 0.3856 0.0249 0.3856
+drag 0.1194 0.3055 0.1194 0.4917
+look Front
+add Ball
+tap tool-size
+drag 0.7128 0.3846 0.6697 0.3846
+drag 0.5000 0.2867 0.5000 0.2739
+look Side
+drag 0.2606 0.3854 0.2921 0.3854
+tap tool-move
+drag 0.2921 0.3854 0.1693 0.3854
+drag 0.3493 0.2755 0.3493 0.4941
+look Front
+drag 0.6741 0.6125 0.8587 0.6125
+add Ball
+tap tool-size
+drag 0.7286 0.3681 0.6873 0.3681
+drag 0.5000 0.2630 0.5000 0.3014
+look Side
+drag 0.2714 0.3681 0.2886 0.3681
+tap tool-move
+drag 0.2886 0.3681 0.1262 0.3681
+drag 0.3377 0.2880 0.3377 0.5951
+look Front
+drag 0.6793 0.6082 0.8576 0.6082
+add Ball
+tap tool-size
+drag 0.7139 0.3315 0.6795 0.3315
+drag 0.5000 0.2494 0.5000 0.2362
+look Side
+tap tool-move
+drag 0.2861 0.3315 0.5926 0.3315
+drag 0.8064 0.2494 0.8064 0.4420
+look Front
+drag 0.6741 0.5179 0.8110 0.5179
+add Ball
+tap tool-size
+drag 0.7139 0.3315 0.6636 0.3315
+drag 0.5000 0.2494 0.5000 0.2838
+look Side
+drag 0.2861 0.3315 0.3047 0.3315
+tap tool-move
+drag 0.3047 0.3315 0.5980 0.3315
+drag 0.7933 0.2514 0.7933 0.5204
+look Front
+drag 0.6741 0.5868 0.8211 0.5868
+add Cone
+tap tool-turn
+look Side
+drag 0.6626 0.3644 0.6940 0.6579
+tap tool-size
+look Front
+drag 0.6903 0.3644 0.6492 0.3644
+look Side
+drag 0.4508 0.2799 0.4614 0.2982
+tap tool-move
+drag 0.2656 0.3644 0.8306 0.3644
+drag 0.8317 0.3096 0.8317 0.4264
+look Front
+drag 0.9204 0.2403 0.7027 0.2689
+picture beast parts
+tap join
+tap join-now
+color Dark green
+add Ball
+color Dark brown
+tap tool-size
+look Front
+drag 0.7028 0.3957 0.7615 0.3957
+drag 0.5000 0.3024 0.5000 0.2793
+look Side
+drag 0.2916 0.3959 0.3465 0.3959
+tap tool-move
+drag 0.3200 0.3959 0.2960 0.3959
+drag 0.4701 0.2796 0.4701 0.3806
+look Front
+add Ball
+color Dark brown
+tap tool-size
+drag 0.7028 0.3899 0.7658 0.3899
+drag 0.5000 0.2966 0.5000 0.2716
+look Side
+drag 0.2916 0.3901 0.3423 0.3901
+tap tool-move
+drag 0.3200 0.3901 0.3843 0.3901
+drag 0.5584 0.2719 0.5584 0.3787
+look Front
+add Ball
+color Dark brown
+tap tool-size
+drag 0.7028 0.3899 0.7531 0.3899
+drag 0.5000 0.2966 0.5000 0.2774
+look Side
+drag 0.2916 0.3901 0.3465 0.3901
+tap tool-move
+drag 0.3200 0.3901 0.4726 0.3901
+drag 0.6467 0.2777 0.6467 0.3864
+look Front
+add Ball
+color Dark brown
+tap tool-turn
+drag 0.6638 0.3899 0.6720 0.4666
+tap tool-size
+drag 0.6434 0.4559 0.6313 0.4503
+drag 0.6434 0.3240 0.5836 0.3514
+look Side
+drag 0.2916 0.3901 0.3044 0.3901
+tap tool-move
+drag 0.3044 0.3901 0.1270 0.3901
+drag 0.3167 0.3074 0.3167 0.3678
+look Front
+drag 0.6868 0.4494 0.8224 0.4494
+add Ball
+color Dark brown
+tap tool-size
+drag 0.7051 0.3892 0.6478 0.3892
+drag 0.5000 0.2949 0.5000 0.3368
+look Side
+drag 0.2893 0.3894 0.3212 0.3894
+tap tool-move
+drag 0.3200 0.3894 0.0215 0.3894
+drag 0.0746 0.3894 0.0338 0.3894
+drag 0.1548 0.3093 0.1548 0.3936
+look Front
+add Cone
+color Cream
+tap tool-turn
+drag 0.6542 0.3847 0.6680 0.5139
+tap tool-size
+drag 0.5885 0.4552 0.5536 0.4274
+drag 0.6776 0.3376 0.6645 0.3410
+look Side
+drag 0.3173 0.3849 0.3870 0.3849
+tap tool-move
+drag 0.3200 0.3849 0.0215 0.3849
+drag 0.0746 0.3849 0.0486 0.3849
+drag 0.1695 0.3048 0.1695 0.3926
+look Front
+drag 0.7016 0.4739 0.8219 0.4739
+add Cone
+color Cream
+tap tool-size
+drag 0.6770 0.3847 0.6040 0.3847
+drag 0.5000 0.2904 0.5000 0.3167
+look Side
+drag 0.3173 0.3849 0.3870 0.3849
+tap tool-move
+drag 0.3200 0.3849 0.0215 0.3849
+drag 0.0746 0.3849 0.0249 0.3849
+drag 0.0746 0.3849 0.0249 0.3849
+drag 0.0961 0.3048 0.0961 0.3858
+look Front
+add Cone
+color Cream
+tap tool-size
+drag 0.6770 0.3847 0.5959 0.3847
+drag 0.5000 0.2904 0.5000 0.3264
+look Side
+drag 0.3173 0.3849 0.3982 0.3849
+tap tool-move
+drag 0.3200 0.3849 0.0215 0.3849
+drag 0.0746 0.3849 0.0249 0.3849
+drag 0.0746 0.3849 0.0249 0.3849
+drag 0.0961 0.3048 0.0961 0.4361
+look Front
+drag 0.6741 0.5256 0.7238 0.5256
+add Ball
+color Orange
+tap tool-size
+drag 0.7051 0.3892 0.5993 0.3892
+drag 0.5000 0.2949 0.5000 0.3445
+look Side
+drag 0.2893 0.3894 0.3969 0.3894
+tap tool-move
+drag 0.3200 0.3894 0.0215 0.3894
+drag 0.0746 0.3894 0.0249 0.3894
+drag 0.0746 0.3894 0.0249 0.3894
+drag 0.0961 0.3093 0.0961 0.4168
+look Front
+drag 0.6741 0.5027 0.7338 0.5027
+add Cone
+color Cream
+tap tool-size
+drag 0.6770 0.3847 0.6007 0.3847
+drag 0.5000 0.2904 0.5000 0.3264
+look Side
+drag 0.3173 0.3849 0.3870 0.3849
+tap tool-move
+drag 0.3200 0.3849 0.1215 0.3849
+drag 0.2957 0.3048 0.2957 0.3375
+look Front
+add Cone
+color Cream
+tap tool-size
+drag 0.6777 0.3844 0.6007 0.3844
+drag 0.5000 0.2897 0.5000 0.3222
+look Side
+drag 0.3166 0.3846 0.3870 0.3846
+tap tool-move
+drag 0.3200 0.3846 0.2266 0.3846
+drag 0.4007 0.3045 0.4007 0.3317
+look Front
+add Cone
+color Cream
+tap tool-size
+drag 0.6785 0.3840 0.6007 0.3840
+drag 0.5000 0.2888 0.5000 0.3219
+look Side
+drag 0.3158 0.3842 0.3870 0.3842
+tap tool-move
+drag 0.3200 0.3842 0.3317 0.3842
+drag 0.5058 0.3041 0.5058 0.3336
+look Front
+add Cone
+color Cream
+tap tool-size
+drag 0.6785 0.3692 0.6007 0.3692
+drag 0.5000 0.2739 0.5000 0.3083
+look Side
+drag 0.3158 0.3694 0.3870 0.3694
+tap tool-move
+drag 0.3200 0.3694 0.4368 0.3694
+drag 0.6109 0.2893 0.6109 0.3414
+look Front
+tap turn
+drag 0.9204 0.2403 0.7494 0.2474
+twice 0.0796 0.5047
+tap mode-sculpt
+brush build 24.0 0.8
+trace 0.5242 0.4065 0.6318 0.4065 0.7459 0.4329
+trace 0.5242 0.4065 0.6318 0.4065 0.7459 0.4329
+trace 0.6302 0.4811 0.6867 0.4904 0.7293 0.4795
+trace 0.6302 0.4811 0.6867 0.4904 0.7293 0.4795
+brush crease 14.0 0.8
+trace 0.3913 0.5423 0.5558 0.5397 0.7416 0.5167
+trace 0.5165 0.4680 0.6238 0.4743 0.7230 0.4595
+trace 0.5178 0.4235 0.6247 0.4234 0.7232 0.4463
+trace 0.4385 0.4752 0.4756 0.4614
+trace 0.4385 0.4752 0.4756 0.4614
+picture beast face
+look Front
+tap turn
+drag 0.9204 0.2403 0.6405 0.2574
+tap turn
+twice 0.3818 0.5702
+brush crease 12.0 0.9
+trace 0.3652 0.5175 0.3305 0.5514 0.3573 0.5763
+trace 0.4177 0.5165 0.3838 0.5499 0.4111 0.5670
+trace 0.4623 0.5319 0.4276 0.5659 0.4546 0.5830
+trace 0.4177 0.4672 0.4964 0.4883 0.6598 0.4906
+trace 0.3618 0.4684 0.4987 0.4673 0.6071 0.4362
+brush build 30.0 0.8
+trace 0.5029 0.3557 0.5182 0.3921 0.5011 0.4328
+picture beast feet
+look Front
+tap turn
+picture beast front
+drag 0.9204 0.2403 0.7027 0.2689
+tap turn
+picture beast

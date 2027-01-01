@@ -20,6 +20,11 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
     public var source: UUID?
     /// When that piece had last changed as of the copy, to tell whether there is a newer one.
     public var sourceChanged: Date?
+    /// How much it was stretched before that went into its points, for when a newer version,
+    /// which was never stretched, takes their place.
+    public var stretch: Vec3?
+    /// What bends it, once someone has put bones in.
+    public var skeleton: Skeleton?
     public var content: Content
 
     public enum Content: Equatable, Codable, Sendable {
@@ -54,6 +59,8 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
         mirrors = try c.decodeIfPresent(Bool.self, forKey: .mirrors) ?? true
         source = try c.decodeIfPresent(UUID.self, forKey: .source)
         sourceChanged = try c.decodeIfPresent(Date.self, forKey: .sourceChanged)
+        stretch = try c.decodeIfPresent(Vec3.self, forKey: .stretch)
+        skeleton = try c.decodeIfPresent(Skeleton.self, forKey: .skeleton)
         content = try c.decode(Content.self, forKey: .content)
     }
 }
@@ -74,9 +81,19 @@ public struct Drawing: Equatable, Codable, Sendable {
         public var points: [Point]
         public var color: PointColor
         public var isClosed: Bool
+        /// Drawn on the other side of the middle too.
+        public var isMirrored: Bool
 
-        public init(points: [Point], color: PointColor, isClosed: Bool = false) {
-            self.points = points; self.color = color; self.isClosed = isClosed
+        public init(points: [Point], color: PointColor, isClosed: Bool = false, isMirrored: Bool = false) {
+            self.points = points; self.color = color; self.isClosed = isClosed; self.isMirrored = isMirrored
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            points = try c.decode([Point].self, forKey: .points)
+            color = try c.decode(PointColor.self, forKey: .color)
+            isClosed = try c.decode(Bool.self, forKey: .isClosed)
+            isMirrored = try c.decodeIfPresent(Bool.self, forKey: .isMirrored) ?? false
         }
     }
 
@@ -114,6 +131,10 @@ public struct Scene: Equatable, Codable, Sendable {
     /// How high the floor is, in a piece that is a place rather than a single thing. Shapes
     /// rest on it, and nothing is mirrored unless asked, because rooms aren't.
     public var floor: Float?
+    /// The light, once someone has chosen it.
+    public var look: Look?
+    /// Views worth coming back to.
+    public var shots: [Shot] = []
 
     public init(objects: [SceneObject] = [], motion: Motion = Motion(), floor: Float? = nil) {
         self.objects = objects; self.motion = motion; self.floor = floor
@@ -125,6 +146,9 @@ public struct Scene: Equatable, Codable, Sendable {
         objects = try c.decode([SceneObject].self, forKey: .objects)
         motion = try c.decode(Motion.self, forKey: .motion)
         floor = try c.decodeIfPresent(Float.self, forKey: .floor)
+        // A sky from a later version is no reason not to open the art.
+        look = try? c.decodeIfPresent(Look.self, forKey: .look)
+        shots = (try? c.decodeIfPresent([Shot].self, forKey: .shots)) ?? []
     }
 
     public subscript(id: ObjectID) -> SceneObject? {
@@ -178,60 +202,5 @@ extension Scene {
         let taken = Set(objects.map(\.name))
         if !taken.contains(base) { return base }
         return (2...).lazy.map { "\(base) \($0)" }.first { !taken.contains($0) }!
-    }
-}
-
-/// Movement over time.
-public struct Motion: Equatable, Codable, Sendable {
-    public struct Key: Equatable, Codable, Sendable {
-        public var time: Double
-        public var transform: Transform
-
-        public init(time: Double, transform: Transform) {
-            self.time = time; self.transform = transform
-        }
-    }
-
-    /// Keys for one object, in order of time.
-    public struct Track: Equatable, Codable, Sendable {
-        public var object: ObjectID
-        public private(set) var keys: [Key]
-
-        public init(object: ObjectID, keys: [Key]) {
-            self.object = object
-            self.keys = keys.sorted { $0.time < $1.time }
-        }
-
-        /// Replaces a key already at that time.
-        public mutating func set(_ key: Key) {
-            keys.removeAll { $0.time == key.time }
-            keys.insert(key, at: keys.firstIndex { $0.time > key.time } ?? keys.count)
-        }
-
-        /// Eases in and out between keys and holds still outside them.
-        public func transform(at time: Double) -> Transform? {
-            guard let first = keys.first, let last = keys.last else { return nil }
-            if time <= first.time { return first.transform }
-            if time >= last.time { return last.transform }
-            let i = keys.firstIndex { $0.time > time }!
-            let a = keys[i - 1], b = keys[i]
-            let t = smoothstep(0, 1, Float((time - a.time) / (b.time - a.time)))
-            return Transform(
-                position: mix(a.transform.position, b.transform.position, t),
-                rotation: .slerp(a.transform.rotation, b.transform.rotation, t),
-                scale: mix(a.transform.scale, b.transform.scale, t))
-        }
-    }
-
-    /// In seconds.
-    public var duration: Double
-    public var tracks: [Track]
-
-    public init(duration: Double = 2, tracks: [Track] = []) {
-        self.duration = duration; self.tracks = tracks
-    }
-
-    public func transform(of id: ObjectID, at time: Double, rest: Transform) -> Transform {
-        tracks.first { $0.object == id }?.transform(at: time) ?? rest
     }
 }

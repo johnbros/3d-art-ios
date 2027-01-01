@@ -22,6 +22,8 @@ final class Studio {
     private(set) var bubble: Renderer.Bubble?
     private(set) var readout: Readout?
     private(set) var hasArt = false
+    private(set) var hasSketch = false
+    private(set) var hasSheet = false
     private(set) var isPicked = false
     private(set) var isMoving = false
     private(set) var canJoin = false
@@ -63,6 +65,7 @@ final class Studio {
         didSet {
             session.kind = kind
             if explained.insert(kind).inserted { tell(kind.explanation) }
+            refresh()
         }
     }
     /// Brushes that have already said what they do since the app opened.
@@ -72,7 +75,7 @@ final class Studio {
     var brush: Brush {
         get {
             // Changes when a different brush is picked up, too.
-            _ = kind
+            _ = (kind, mode, paintTool)
             access(keyPath: \.brush)
             return session.brush
         }
@@ -94,6 +97,74 @@ final class Studio {
             wake()
         }
     }
+    var pen = Pen.line {
+        didSet {
+            session.pen = pen
+            if explainedPens.insert(pen).inserted { tell(pen.explanation, for: 4) }
+        }
+    }
+    @ObservationIgnored private var explainedPens: Set<Pen> = [.line]
+    var penRadius: Float = 5 { didSet { session.penRadius = penRadius } }
+    var penColor = PointColor(236, 233, 226, 255) { didSet { session.penColor = penColor } }
+    /// Whether brushes add points where the clay is too coarse for them.
+    var addsDetail = true { didSet { session.addsDetail = addsDetail } }
+    var hidesProtected = false {
+        didSet {
+            session.hidesProtected = hidesProtected
+            wake()
+        }
+    }
+    private(set) var hasProtection = false
+    private(set) var hiddenCount = 0
+    /// What the brush lays on.
+    var paint = Paint(color: PointColor(232, 124, 44, 255)) {
+        didSet { if session.paint != paint { session.paint = paint } }
+    }
+    var paintTool = PaintTool.brush {
+        didSet {
+            session.paintTool = paintTool
+            if explainedPaints.insert(paintTool).inserted { tell(paintTool.explanation, for: 3) }
+        }
+    }
+    @ObservationIgnored private var explainedPaints: Set<PaintTool> = [.brush]
+    private(set) var finish = Finish.clay
+
+    // Making things move.
+    var animateTool = AnimateTool.move {
+        didSet {
+            guard animateTool != oldValue else { return }
+            if session.animateTool != animateTool { session.animateTool = animateTool }
+            if mode == .animate, explainedMoves.insert(animateTool).inserted, let text = animateTool.explanation { tell(text, for: 4) }
+            refresh()
+            wake()
+        }
+    }
+    @ObservationIgnored private var explainedMoves: Set<AnimateTool> = []
+    @ObservationIgnored private var hasExplainedPoses = false
+    private(set) var time = 0.0
+    private(set) var duration = 2.0
+    private(set) var isPlaying = false
+    private(set) var keyTimes: [Double] = []
+    private(set) var hasPoseHere = false
+    private(set) var hasMotion = false
+    private(set) var jumpsAtTheEnd = false
+    private(set) var hasBones = false
+    private(set) var isBonePicked = false
+    private(set) var boneLines: [BoneLine] = []
+    /// How many shapes would have to become one to give them bones, while that is being asked.
+    var gathering: Int?
+    @ObservationIgnored private var isSkinning = false
+
+    // Setting up a picture.
+    private(set) var look = Look()
+    private(set) var lamp: Light?
+    private(set) var shots: [Shot] = []
+    private(set) var viewYaw: Float = 0
+    /// How big the scene is, to know what bright means for a lamp in it.
+    var size: Float { max(session.sceneBounds.radius, 0.1) }
+    var pictureShape = PictureShape.tall
+    /// How far along a finished picture is, while one is being made.
+    private(set) var pictureProgress: Double?
     var sticks = true {
         didSet {
             session.sticks = sticks
@@ -123,9 +194,11 @@ final class Studio {
     /// Set by the canvas: starts drawing again after a rest.
     @ObservationIgnored var wake: () -> Void = {}
 
-    /// Set by the canvas: makes a finished picture of the piece.
     @ObservationIgnored private var receiving: Task<Void, Never>?
+    /// Set by the canvas: makes a finished picture of the piece.
     @ObservationIgnored var takePicture: (_ width: Int, _ height: Int) -> CGImage? = { _, _ in nil }
+    @ObservationIgnored var finishPicture: (PictureShape, (Double) -> Void) async -> CGImage? = { _, _ in nil }
+    @ObservationIgnored var takeVideoPicture: (_ side: Int, _ moment: Float) -> CGImage? = { _, _ in nil }
 
     let library: Library
     private(set) var pieceID = UUID()
@@ -144,7 +217,7 @@ final class Studio {
         // Tests start from a clean ball.
         if isFresh {
             Lesson.forget()
-            learned = []
+            learned = ProcessInfo.processInfo.arguments.contains("-noLessons") ? Set(Lesson.allCases) : []
         }
     }
 
@@ -334,6 +407,13 @@ final class Studio {
         new.mode = mode
         new.tool = tool
         new.sticks = sticks
+        new.addsDetail = addsDetail
+        new.paint = paint
+        new.paintTool = paintTool
+        hidesProtected = false
+        new.pen = pen
+        new.penRadius = penRadius
+        new.penColor = penColor
         new.raise = session.raise
         new.brushes = session.brushes
         session = new
@@ -399,10 +479,38 @@ final class Studio {
         }
         update(\.canUndo, session.canUndo)
         update(\.canRedo, session.document.canRedo)
-        update(\.isStroking, session.isStroking)
+        update(\.isStroking, session.isStroking || session.isDrawing)
         update(\.triangleCount, session.mesh?.triangleCount ?? 0)
         update(\.bubble, makeBubble())
-        update(\.hasArt, session.mesh != nil)
+        update(\.hasArt, !session.document.meshes.isEmpty)
+        update(\.hasSketch, session.hasSketch)
+        // Only asked for while it shows, since it looks at every point.
+        if kind == .protect, !session.isStroking { update(\.hasProtection, session.hasProtection) }
+        update(\.hiddenCount, session.hiddenCount)
+        update(\.look, session.look)
+        update(\.lamp, session.lamp)
+        update(\.shots, session.document.scene.shots)
+        if mode == .scene { update(\.viewYaw, session.camera.yaw) }
+        if mode == .animate || isPlaying {
+            update(\.time, session.time)
+            update(\.duration, session.motion.duration)
+            update(\.isPlaying, session.isPlaying)
+            update(\.keyTimes, session.keyTimes)
+            update(\.hasPoseHere, session.hasPoseHere)
+            update(\.hasMotion, !session.motion.isEmpty)
+            update(\.jumpsAtTheEnd, session.jumpsAtTheEnd)
+            update(\.hasBones, session.activeObject?.skeleton != nil)
+            update(\.isBonePicked, session.pickedBone != nil)
+            if animateTool != session.animateTool { animateTool = session.animateTool }
+            if !hasExplainedPoses, session.keyTimes.count == 2, session.practiced.contains(.secondPose), !session.isMoving {
+                hasExplainedPoses = true
+                tell("Now it goes from one dot to the other. Tap Play.", for: 5)
+            }
+        }
+        update(\.boneLines, session.boneLines)
+        if mode == .animate || mode == .scene { bendInBackground() }
+        update(\.hasSheet, session.sheet != nil)
+        if !isWorking, let plan = session.takePuff() { fill(plan) }
         update(\.isPicked, session.isPicked)
         update(\.isMoving, session.isMoving)
         update(\.canJoin, session.canJoin)
@@ -410,6 +518,9 @@ final class Studio {
         update(\.activeName, session.activeObject?.name ?? "")
         update(\.mirror, session.mirror)
         update(\.color, session.color)
+        update(\.finish, session.finish)
+        if paint != session.paint { paint = session.paint }
+        if mode == .paint, paintTool == .soften, session.practiced.contains(.paint), session.isStroking { learn(.soften) }
         update(\.isKeptStill, session.isPicked && session.mode == .shapes && session.isKeptStill)
         update(\.isScene, session.document.scene.floor != nil)
         update(\.activeSource, session.activeObject.flatMap { object in
@@ -425,7 +536,7 @@ final class Studio {
         update(\.handles, session.isMoving && session.heldHandle == nil ? [] : session.handles)
         if mode != session.mode { mode = session.mode }
         if tool != session.tool { tool = session.tool }
-        for skill in session.practiced { learn(Lesson(skill)) }
+        for skill in session.practiced { if let lesson = Lesson(skill) { learn(lesson) } }
         if session.document.revision != seenRevision {
             seenRevision = session.document.revision
             if isOpen { scheduleSave() }
@@ -484,6 +595,10 @@ final class Studio {
         guard lessons.allSatisfy(learned.contains) else { return }
         switch mode {
         case .sculpt: tell("That's all of it. Tap Shapes below to add arms, ears or a hat.", for: 7)
+        case .animate: tell("That's all of it. Send gives friends the moving model, or a video.", for: 6)
+        case .scene: tell("That's all of it. Tap Views to keep an angle you like.", for: 5)
+        case .paint: tell("That's all of it. Fill colors a whole shape with one tap.", for: 5)
+        case .draw: tell("That's all of it. Tap To clay to turn lines into something to sculpt.", for: 6)
         case .shapes: tell("That's all of it. Tap Sculpt below to shape what you built.", for: 6)
         }
     }
@@ -518,6 +633,7 @@ final class Studio {
     func frameAll() { command { $0.frameAll(animated: true) } }
     func turn(by drag: CGSize) {
         command { $0.turn(by: Vec2(Float(drag.width), Float(drag.height))) }
+        if mode == .draw { learn(.lookAround) }
     }
 
     /// Returns false when something slow is under way, and nothing was done.
@@ -556,11 +672,45 @@ final class Studio {
         }
     }
 
-    func paint(_ color: PointColor) { command { $0.color = color } }
+    /// The color and finish of the picked shape.
+    var activePaint: Paint { Paint(color: color, finish: finish) }
+
+    /// Covers all of the picked shape.
+    func paint(_ paint: Paint) { command { $0.paintActive(paint) } }
 
     func keepStill(_ isOn: Bool) {
         guard command({ $0.isKeptStill = isOn }) else { return }
         tell(isOn ? "\(activeName) now stays put" : "\(activeName) can be moved again")
+    }
+
+    /// An outline was drawn. Filling it takes a moment.
+    private func fill(_ plan: PuffPlan) {
+        work {
+            guard let built = await Self.build(plan) else {
+                self.tell("Draw all the way around something to fill it.", for: 4)
+                return
+            }
+            self.session.finishPuff(plan, with: built)
+            self.learn(.puff)
+        }
+    }
+
+    func toggleSheet() {
+        let isOn = !hasSheet
+        guard command({ $0.showSheet(isOn) }) else { return }
+        tell(isOn ? "A flat sheet, facing you. Lines stay on it." : "Sheet away: lines follow what they touch", for: 3)
+    }
+
+    /// Turns the lines in hand into one skin that can be sculpted.
+    func makeClay() {
+        guard let plan = session.planClay() else { return }
+        work {
+            guard let mesh = await Self.build(plan), self.session.finishJoin(plan, with: mesh) else {
+                self.tell("Those lines are too thin for how big the drawing is. Draw them thicker first.", for: 5)
+                return
+            }
+            self.tell("Your lines are clay now. Tap Sculpt to shape them.", for: 4)
+        }
     }
 
     func copyActive() {
@@ -621,9 +771,12 @@ final class Studio {
 
     private func makeModel(then use: @escaping (URL) -> Void) {
         session.finishTouch()
-        let parts = USDWriter.parts(of: session.document), title = library.title(of: pieceID)
-        guard !parts.isEmpty else { return tell("There is nothing to send yet.") }
+        guard hasArt else { return tell("There is nothing to send yet.") }
+        let title = title
         work {
+            let skins = await self.finishedSkins()
+            let parts = USDWriter.parts(of: self.session.document, skins: skins)
+            guard !parts.isEmpty else { return self.tell("There is nothing to send yet.") }
             do { use(try await Sending.model(parts, title: title)) } catch {
                 self.message = "The model couldn't be made: \(error.localizedDescription)"
             }
@@ -634,7 +787,7 @@ final class Studio {
     func fileForBlender() async -> URL? {
         session.finishTouch()
         let document = session.document
-        let objects = document.scene.objects.filter(\.isVisible).compactMap { object in
+        let objects = document.scene.objects.filter { $0.isVisible && $0.light == nil }.compactMap { object in
             document.meshes[object.id].map { (object: object, mesh: $0.snapshot()) }
         }
         do {
@@ -783,6 +936,27 @@ final class Studio {
         }
     }
 
+    /// The piece turning around once. Plays anywhere, also where models don't open.
+    func sendVideo() {
+        session.finishTouch()
+        guard hasArt else { return tell("There is nothing to send yet.") }
+        let title = title
+        tell("Making a short video")
+        work {
+            do {
+                _ = await self.finishedSkins()
+                // What moves is shown a few times over, and always to its end.
+                let motion = self.session.motion, length = motion.duration
+                let seconds = motion.isEmpty ? 6 : max(1, (6 / length).rounded()) * length
+                self.outgoing = Outgoing(url: try await Sending.video(title: title, seconds: seconds) { moment in
+                    guard !motion.isEmpty else { return self.takeVideoPicture(Sending.videoSide, moment) }
+                    let t = (Double(moment) * seconds).truncatingRemainder(dividingBy: length)
+                    return self.session.showing(moment: t) { self.takeVideoPicture(Sending.videoSide, moment) }
+                })
+            } catch { self.message = "The video couldn't be made: \(error.localizedDescription)" }
+        }
+    }
+
     var title: String { library.title(of: pieceID) }
 
     var canAddDetail: Bool { triangleCount > 0 && triangleCount * 4 <= SculptSession.triangleLimit }
@@ -798,6 +972,150 @@ final class Studio {
             self.tell(self.session.canAddDetail
                 ? "Finer clay: brushes can now make smaller marks"
                 : "Finer clay: this is as fine as it goes for now")
+        }
+    }
+
+    /// Spreads the points evenly again, after a lot of pulling.
+    func evenOut() {
+        guard !isWorking, let plan = session.planEvenOut() else { return }
+        work {
+            let mesh = await Self.build(plan)
+            self.tell(self.session.finishEvenOut(plan, with: mesh)
+                ? "Evened out. Very sharp edges may be a little softer."
+                : "That one is too thin to even out.", for: 3)
+        }
+    }
+
+    func swapProtection() { command { $0.swapProtection() } }
+
+    func clearProtection() {
+        hidesProtected = false
+        command { $0.clearProtection() }
+    }
+
+    func hideActive() {
+        command { $0.hideActive() }
+        tell("Hidden. Bring it back from More.", for: 3)
+    }
+
+    func showHidden() { command { $0.showHidden() } }
+
+    // MARK: Lights, views and finished pictures
+
+    func choose(_ sky: Sky) {
+        command { $0.choose(sky) }
+        learn(.sky)
+    }
+
+    func turnSun(by drag: CGSize) {
+        command { $0.turnSun(by: Vec2(Float(drag.width), Float(drag.height))) }
+        learn(.sun)
+    }
+
+    func setBrightness(_ v: Float) { command { $0.setBrightness(v) } }
+    func setLamp(_ change: (inout Light) -> Void) { command { $0.setLamp(change) } }
+    func finishAdjusting() { command { $0.finishAdjusting() } }
+
+    // MARK: Making things move
+
+    func setTime(_ t: Double) { command { $0.setTime(t) } }
+
+    func togglePlay() { command { $0.togglePlay() } }
+
+    func setDuration(_ seconds: Double) { command { $0.setDuration(seconds) } }
+
+    func addPose() {
+        guard command({ $0.addPose() }) else { return }
+        tell("It stays like this at this moment. Hold it again later to make it wait.", for: 4)
+    }
+
+    func removePose() { command { $0.removePose() } }
+
+    func endAsItBegan() { command { $0.endAsItBegan() } }
+
+    func clearMotion() { command { $0.clearMotion() } }
+
+    func removeBone() { command { $0.removeBone() } }
+
+    func add(_ move: ReadyMove) {
+        guard command({ $0.add(move) }) else { return }
+        learn(.readyMove)
+    }
+
+    /// Picks up a tool, unless bones would move only one of several shapes. Then it asks first.
+    func choose(_ tool: AnimateTool) {
+        if tool == .bones, session.needsGathering, let plan = session.planGather() {
+            gathering = plan.count
+        } else {
+            animateTool = tool
+        }
+    }
+
+    /// Makes everything one body as it is, and starts putting bones in it.
+    func gatherForBones() {
+        guard !isWorking, let plan = session.planGather() else { return }
+        work {
+            let mesh = await Self.build(plan)
+            if self.session.finishGather(plan, with: mesh) { self.animateTool = .bones }
+        }
+    }
+
+    /// Works out how bones move a shape as soon as either has changed, without holding up the
+    /// screen.
+    private func bendInBackground() {
+        guard !isSkinning, let plan = session.planSkin() else { return }
+        isSkinning = true
+        let session = session
+        Task {
+            session.finishSkin(plan, with: await Self.build(plan))
+            isSkinning = false
+            refresh()
+            wake()
+        }
+    }
+
+    /// How every shape with bones is moved by them, for sending.
+    private func finishedSkins() async -> [ObjectID: BoneSkin] {
+        let session = session
+        while let plan = session.planSkin() { session.finishSkin(plan, with: await Self.build(plan)) }
+        var skins: [ObjectID: BoneSkin] = [:]
+        for object in session.document.scene.objects { skins[object.id] = session.skin(of: object.id) }
+        return skins
+    }
+
+    func addLamp() {
+        var isAdded = false
+        guard command({ isAdded = $0.addLamp() }) else { return }
+        tell(isAdded ? "Drag the lamp where you want it" : "That's as many lamps as a scene can have", for: 3)
+        if isAdded { learn(.lamp) }
+    }
+
+    func keepShot() {
+        guard command({ $0.keepShot(pictureShape) }) else { return }
+        tell("Kept. Tap Views to come back to it.", for: 3)
+    }
+
+    func show(_ shot: Shot) {
+        command { if let shape = $0.show(shot: shot.id) { pictureShape = shape } }
+    }
+
+    func delete(_ shot: Shot) { command { $0.deleteShot(shot.id) } }
+
+    /// Makes a finished picture of what is inside the frame, and shows it.
+    func makePicture() {
+        session.finishTouch()
+        let title = title, shape = pictureShape
+        work {
+            self.pictureProgress = 0
+            defer { self.pictureProgress = nil }
+            guard let image = await self.finishPicture(shape, { self.pictureProgress = $0 }) else {
+                self.tell("The picture couldn't be made. Try again with fewer things in the scene.", for: 5)
+                return
+            }
+            do { self.preview = try Sending.picture(image, title: title) } catch {
+                self.message = "The picture couldn't be saved: \(error.localizedDescription)"
+            }
+            self.learn(.picture)
         }
     }
 
@@ -821,6 +1139,18 @@ final class Studio {
     }
 
     @concurrent nonisolated private static func build(_ plan: SculptSession.JoinPlan) async -> SculptMesh? {
+        plan.build()
+    }
+
+    @concurrent nonisolated private static func build(_ plan: SkinPlan) async -> BoneSkin { plan.build() }
+
+    @concurrent nonisolated private static func build(_ plan: GatherPlan) async -> SculptMesh { plan.build() }
+
+    @concurrent nonisolated private static func build(_ plan: SculptSession.EvenPlan) async -> SculptMesh? {
+        plan.build()
+    }
+
+    @concurrent nonisolated private static func build(_ plan: PuffPlan) async -> (mesh: SculptMesh, transform: Transform)? {
         plan.build()
     }
 

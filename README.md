@@ -5,7 +5,7 @@ scenes, and animating, with work that moves to and from Blender. It is designed 
 iPhone 18 Pro, and everything in it works offline.
 
 Today you can build things from shapes, sculpt them, join them, lay out scenes on a floor,
-sort everything into projects, and send a 3D model or a picture. [docs/DESIGN.md](docs/DESIGN.md)
+sort everything into projects, and send a 3D model, a picture or a video. [docs/DESIGN.md](docs/DESIGN.md)
 describes the whole app and the order it gets built in.
 
 ## Run it on your phone
@@ -36,16 +36,36 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Brush size | Drag the Size dial up or down |
 | Brush strength | Drag the Size dial sideways |
 | Add or dig | Tap the Size dial |
-| Make room for finer marks | Finer |
+| Make finer marks | Pinch closer. The clay gets finer where you work. |
+| Smooth out stretched clay | Detail, Even out the clay |
+| Keep brushes off a part, or hide it | Protect |
+| Hide a whole shape | Shapes, then More, Hide this shape |
 | Add a shape, or something you made | Shapes, then Add |
 | Start a room, with a floor and two walls | My art, New, Room or scene, then Add, Room |
 | Move, turn or size a shape | Pick the tool, then drag the shape or a handle |
 | Color a shape | Color |
 | Stop a shape from being moved by accident | More, Keep this shape still |
 | Make touching shapes one piece of clay | Join |
+| Draw a line in the air or on a shape | Draw, then drag |
+| Make a line straight | Rest at the end before lifting |
+| Turn an outline into a solid | Draw, Puff, then draw all the way around |
+| Keep lines on a flat sheet | Draw, Sheet |
+| Turn lines into clay | To clay |
+| Paint | Paint, then drag. Tap for a dot |
+| Make it shiny, metal or glass | Color, then the finish at the bottom |
+| Blend two colors | Paint, Soften, then rub where they meet |
+| Use a color again that is already there | Paint, Pick, then touch it |
+| Choose the time of day | Scene, Sky |
+| Move the sun | Scene, then drag the Sun dial |
+| Hang up a lamp | Scene, Lamp, then drag it |
+| Keep an angle you like | Scene, Views, Keep this view |
+| Make a finished picture | Scene, Picture |
+| Make something move | Animate, then Moves for a ready one, or pick a time and move the shape |
+| Make it bend | Animate, Bones, then drag along the body and each limb |
+| Pose it | Animate, Bend, then drag the dot at the end of a bone |
 | Start a new piece or scene, or a project | My art |
 | Put a piece in a project or folder | My art, touch and hold it, Move to |
-| Send a model or a picture | Send |
+| Send a model, a picture, or a video of it turning | Send |
 
 The app teaches these one at a time the first time you open it. To see that again, choose
 Show me how in the More menu.
@@ -62,6 +82,7 @@ there and keeps their modifiers, rigs and weights. Made for Blender 4.2 and late
 
 ## What is where
 
+- `docs/TRY-ON-A-PHONE.md`: what still needs a real phone to judge.
 - `Packages/ArtCore`: the shared 3D core. No Apple frameworks, so its tests run anywhere:
   `swift test --package-path Packages/ArtCore`. To time it:
   `swift run -c release --package-path Packages/ArtCore ArtBench`.
