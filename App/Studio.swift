@@ -161,7 +161,7 @@ final class Studio {
         update(\.triangleCount, session.mesh?.triangleCount ?? 0)
         update(\.bubble, makeBubble())
         if session.document.revision != seenRevision {
-            NSLog("TRACE revision \(session.document.revision) undo=\(session.canUndo) redo=\(session.document.canRedo)")
+            trace("TRACE revision \(session.document.revision) undo=\(session.canUndo) redo=\(session.document.canRedo)")
             seenRevision = session.document.revision
             if isOpen { scheduleSave() }
         }
@@ -183,7 +183,7 @@ final class Studio {
 
     // MARK: Commands
 
-    func undo() { NSLog("TRACE undo button"); command { $0.undo() } }
+    func undo() { trace("TRACE undo button"); command { $0.undo() } }
     func redo() { command { $0.redo() } }
     func frameAll() { command { $0.frameAll(animated: true) } }
     func turn(by drag: CGSize) {
@@ -235,4 +235,10 @@ final class Studio {
     @concurrent nonisolated private static func refine(_ snapshot: SculptMesh.Snapshot) async -> SculptMesh {
         SculptMesh(snapshot.makeMesh().subdivided())
     }
+}
+
+nonisolated func trace(_ text: String) {
+    guard let file = fopen("/tmp/art3d-trace", "a") else { return }
+    fputs(text + "\n", file)
+    fclose(file)
 }

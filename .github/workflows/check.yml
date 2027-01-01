@@ -68,7 +68,7 @@ jobs:
         if: always()
         working-directory: build/pictures
         run: |
-          xcrun simctl spawn 'iPhone 18 Pro' log show --last 10m --style compact --predicate 'eventMessage CONTAINS "TRACE"' || true
+          cat /tmp/art3d-trace || true
           for f in *.png; do
             sips -s format jpeg -s formatOptions 45 --resampleWidth 402 "$f" --out small.jpg > /dev/null
             echo "picture $f $(base64 -i small.jpg)"
