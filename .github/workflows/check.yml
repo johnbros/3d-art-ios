@@ -48,7 +48,7 @@ jobs:
           # Takes the pictures the test asks for while it holds a finger down.
           (while true; do
             if [ -f /tmp/art3d-picture ]; then
-              name=$(cat /tmp/art3d-picture); rm -f /tmp/art3d-picture; sleep 2
+              name=$(cat /tmp/art3d-picture); rm -f /tmp/art3d-picture; sleep 3
               xcrun simctl io 'iPhone 18 Pro' screenshot "build/pictures/$name-1.png"; sleep 1.5
               xcrun simctl io 'iPhone 18 Pro' screenshot "build/pictures/$name-2.png"
             fi
@@ -68,6 +68,7 @@ jobs:
         if: always()
         working-directory: build/pictures
         run: |
+          xcrun simctl spawn 'iPhone 18 Pro' log show --last 10m --style compact --predicate 'eventMessage CONTAINS "TRACE"' || true
           for f in *.png; do
             sips -s format jpeg -s formatOptions 45 --resampleWidth 402 "$f" --out small.jpg > /dev/null
             echo "picture $f $(base64 -i small.jpg)"

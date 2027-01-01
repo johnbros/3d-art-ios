@@ -72,9 +72,10 @@ final class CanvasView: MTKView, MTKViewDelegate {
         let start = CACurrentMediaTime()
         let session = studio.session
         let busy = session.tick(time: start)
+        // Only the sculpting. Drawing may also wait for the screen, which isn't work.
+        noteSpeed(start: start, end: CACurrentMediaTime())
         studio.refresh()
         renderer?.draw(session, bubble: studio.bubble, in: self)
-        noteSpeed(start: start, end: CACurrentMediaTime())
         // Stop drawing when nothing moves, which saves battery and heat. A few extra frames
         // let every copy of the points catch up first.
         restingFrames = busy ? 0 : restingFrames + 1
@@ -114,6 +115,7 @@ final class CanvasView: MTKView, MTKViewDelegate {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        NSLog("TRACE began \(touches.count) of \(event?.allTouches?.count ?? 0) at \(touches.first!.location(in: self)) t=\(touches.first!.timestamp) now=\(CACurrentMediaTime())")
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             studio.session.touchBegan(sample(touch, id: touch))
         }
@@ -131,6 +133,7 @@ final class CanvasView: MTKView, MTKViewDelegate {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        NSLog("TRACE ended \(touches.count) at \(touches.first!.location(in: self)) t=\(touches.first!.timestamp) now=\(CACurrentMediaTime())")
         for touch in touches { studio.session.touchEnded(sample(touch, id: touch)) }
         wakeUp()
     }

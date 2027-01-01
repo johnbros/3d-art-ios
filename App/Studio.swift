@@ -161,6 +161,7 @@ final class Studio {
         update(\.triangleCount, session.mesh?.triangleCount ?? 0)
         update(\.bubble, makeBubble())
         if session.document.revision != seenRevision {
+            NSLog("TRACE revision \(session.document.revision) undo=\(session.canUndo) redo=\(session.document.canRedo)")
             seenRevision = session.document.revision
             if isOpen { scheduleSave() }
         }
@@ -182,7 +183,7 @@ final class Studio {
 
     // MARK: Commands
 
-    func undo() { command { $0.undo() } }
+    func undo() { NSLog("TRACE undo button"); command { $0.undo() } }
     func redo() { command { $0.redo() } }
     func frameAll() { command { $0.frameAll(animated: true) } }
     func turn(by drag: CGSize) {

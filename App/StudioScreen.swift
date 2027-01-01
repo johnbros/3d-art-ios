@@ -120,7 +120,7 @@ struct StudioScreen: View {
     @ViewBuilder private var notes: some View {
         if studio.showsSpeed, let r = studio.readout {
             Text("""
-                \(r.framesPerSecond) fps · \(r.milliseconds, specifier: "%.1f") ms work · \
+                \(r.framesPerSecond) fps · \(r.milliseconds, specifier: "%.1f") ms sculpting · \
                 \(r.graphicsMilliseconds, specifier: "%.1f") ms drawing
                 \(studio.triangleCount.formatted()) triangles · phone is \(r.heat)
                 """)
