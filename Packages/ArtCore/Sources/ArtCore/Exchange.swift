@@ -73,6 +73,14 @@ public struct Exchange: Sendable {
         var spot: Place
         /// The name of its deletion, once it is gone from here.
         var gone: String?
+        /// Names of versions that came here and were taken back with undo. What is here now
+        /// counts as made after them once it is sent, and not before, so that opening the same
+        /// file again still brings them in.
+        var undone = Undone()
+        /// All of it was undone, so it was never here.
+        var isUndone = false
+
+        struct Undone: Equatable, Codable, Sendable { var mesh: [String] = [], place: [String] = [] }
 
         init(mesh: Version = Version(), place: Version = Version(), print: UInt32, spot: Place) {
             self.mesh = mesh; self.place = place; self.print = print; self.spot = spot
@@ -89,6 +97,22 @@ public struct Exchange: Sendable {
             // It was deleted and came back.
             if let gone { mesh.add([gone]); place.add([gone]) }
             gone = nil
+            isUndone = false
+        }
+
+        /// Call when it is about to be sent.
+        mutating func outdateUndone() {
+            if !undone.mesh.isEmpty { mesh.advance(); mesh.add(undone.mesh) }
+            if !undone.place.isEmpty { place.advance(); place.add(undone.place) }
+            undone = Undone()
+        }
+
+        /// What undo leaves, given what was known before undoing.
+        mutating func takeBack(_ later: Known) {
+            func lost(_ now: Version, _ later: Version) -> [String] { (later.seen + [later.id]).filter { !now.includes($0) } }
+            let gone = later.gone == self.gone ? [] : [later.gone].compactMap(\.self)
+            undone.mesh = later.undone.mesh + lost(mesh, later.mesh) + gone
+            undone.place = later.undone.place + lost(place, later.place) + gone
         }
 
         mutating func join(_ other: (mesh: Version, place: Version)) { mesh.join(other.mesh); place.join(other.place) }
@@ -99,6 +123,20 @@ public struct Exchange: Sendable {
         public internal(set) var shapes: [ObjectID: Known] = [:]
 
         public init() {}
+
+        /// What to go back to when a merge is undone.
+        func takingBack(_ later: Ledger) -> Ledger {
+            var result = self
+            for (id, known) in later.shapes where known != shapes[id] {
+                if result.shapes[id] == nil {
+                    result.shapes[id] = known
+                    result.shapes[id]!.isUndone = true
+                } else {
+                    result.shapes[id]!.takeBack(known)
+                }
+            }
+            return result
+        }
 
         /// Starts from a version with a name of one's own, for tests.
         public mutating func begin(_ id: ObjectID, mesh: Mesh, place: Place, version: String) {
@@ -169,10 +207,11 @@ public struct Exchange: Sendable {
 
     /// Everything that shows, as a file for the Blender add-on.
     ///
+    /// - Parameter hidden: shapes that are still here, but not sent.
     /// - Parameter ledger: what went across before. Whatever changed since gets a new name in it.
     public static func file(
         piece: UUID, title: String, floor: Float? = nil,
-        objects: [(object: SceneObject, mesh: SculptMesh.Snapshot)], ledger: inout Ledger
+        objects: [(object: SceneObject, mesh: SculptMesh.Snapshot)], hidden: [ObjectID] = [], ledger: inout Ledger
     ) throws -> Data {
         var files: [(name: String, data: Data)] = []
         var entries: [Index.Entry] = []
@@ -180,16 +219,25 @@ public struct Exchange: Sendable {
             let data = MeshFile.encode(snapshot.makeMesh()), name = "meshes/\(object.id.uuidString).mesh"
             files.append((name, data))
             let place = Place(transform: object.transform, mirrors: object.mirrors), flat = Ledger.Entry.Spot(place)
-            let known = ledger.update(object.id, print: Checksum.crc32(data), spot: place)
+            _ = ledger.update(object.id, print: Checksum.crc32(data), spot: place)
+            ledger.shapes[object.id]!.outdateUndone()
+            let known = ledger.shapes[object.id]!
             entries.append(Index.Entry(
                 id: object.id.uuidString, name: object.name, position: flat.position, rotation: flat.rotation,
                 scale: flat.scale, mirrors: object.mirrors, mesh: name, meshVersion: known.mesh, placeVersion: known.place))
+        }
+        var removed: [String: Removal] = [:]
+        for id in Set(ledger.shapes.keys).subtracting(objects.map(\.object.id)).subtracting(hidden) {
+            let gone = ledger.shapes[id]!.gone ?? Version.newName()
+            ledger.shapes[id]!.gone = gone
+            ledger.shapes[id]!.isUndone = false
+            removed[id.uuidString] = Removal(mesh: ledger.shapes[id]!.mesh, place: ledger.shapes[id]!.place, gone: gone)
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let index = Index(
             format: formatName, version: formatVersion, piece: piece.uuidString, title: title, floor: floor,
-            objects: entries, removed: nil)
+            objects: entries, removed: removed)
         return Archive.pack([("exchange.json", try encoder.encode(index))] + files)
     }
 
@@ -221,7 +269,7 @@ public struct Exchange: Sendable {
         }
         removed = [:]
         for (key, entry) in index.removed ?? [:] {
-            guard let id = UUID(uuidString: key) else { throw ArtStore.Failure.damaged("object list") }
+            guard let id = UUID(uuidString: key), !seen.contains(id) else { throw ArtStore.Failure.damaged("object list") }
             removed[id] = entry
         }
     }
@@ -291,7 +339,7 @@ public struct MergePlan: Sendable {
             let id = item.id, print = Exchange.fingerprint(item.mesh)
             plan.prints[id] = print
             guard let object = scene[id], let mesh = meshes[id] else {
-                if var known = ledger.shapes[id] {
+                if var known = ledger.shapes[id], !known.isUndone {
                     // It was here once, and someone took it away.
                     let gone = known.gone ?? Exchange.Version.newName()
                     known.gone = gone
@@ -454,8 +502,12 @@ extension Exchange.Ledger: Codable {
         var print: UInt32
         var spot: Spot
         var gone: String?
+        var undone: Exchange.Known.Undone?
+        var isUndone: Bool?
 
         init(_ known: Exchange.Known) {
+            undone = known.undone == .init() ? nil : known.undone
+            isUndone = known.isUndone ? true : nil
             mesh = known.mesh; place = known.place; print = known.print; gone = known.gone
             spot = Spot(known.spot)
         }
@@ -465,6 +517,8 @@ extension Exchange.Ledger: Codable {
                 var known = Exchange.Known(mesh: mesh, place: place, print: print, spot: Exchange.Place(
                     transform: try Exchange.transform(spot.position, spot.rotation, spot.scale), mirrors: spot.mirrors))
                 known.gone = gone
+                known.undone = undone ?? .init()
+                known.isUndone = isUndone ?? false
                 return known
             }
         }

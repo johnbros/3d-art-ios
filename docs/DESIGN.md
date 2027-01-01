@@ -211,7 +211,8 @@ simply comes across, on the first trip and on the tenth, and it doesn't matter i
 lost, or are opened late. A change on both sides is a question, with keeping both as the answer
 unless someone chooses otherwise, and the whole merge is one step to undo. In Blender, where
 there is no good place to ask, the phone's version comes in and Blender's is kept beside it,
-hidden. The same goes for shape keys and UV maps when the phone gives a shape new faces.
+hidden. A shape deleted on the phone is hidden in Blender, not deleted, because it may carry work
+only Blender has. The same goes for shape keys and UV maps when the phone gives a shape new faces.
 
 The add-on is a plain add-on file, not one of Blender's newer extensions, because an extension
 has to state a license and none is chosen yet.

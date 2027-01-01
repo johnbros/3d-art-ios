@@ -250,6 +250,45 @@ import Testing
         #expect(p.meshes[ball] == nil && p.planMerge(f).isEmpty)
     }
 
+    @Test func whatWasUndoneHereStaysUndoneOnceItIsSent() throws {
+        let d = document(), ball = d.scene.objects[0].id, horn = d.scene.objects[1].id
+        let was = d.meshes[ball]!.makeMesh()
+        var e = try send(d)
+        reshape(&e, 0)
+        remove(&e, 1)
+        e.items.append(box())
+        d.merge(d.planMerge(e))
+        #expect(d.scene.objects.count == 2 && d.meshes[horn] == nil)
+        d.undo()
+        #expect(d.meshes[ball]!.makeMesh() == was && d.scene.objects.count == 2)
+        // The same file again brings it all in again.
+        let again = d.planMerge(e)
+        #expect(again.changedCount == 1 && again.added.count == 1 && again.removed == [horn] && again.conflicts.isEmpty)
+        d.redo()
+        #expect(d.planMerge(e).isEmpty)
+        d.undo()
+        // Once the phone has sent how it is without them, that is the newest.
+        let back = try send(d)
+        #expect(back.items[0].meshVersion.includes(e.items[0].meshVersion.id))
+        #expect(back.items[1].meshVersion.includes(e.removed[horn]!.gone))
+        #expect(back.removed.keys.first == e.items[1].id)
+        #expect(d.planMerge(e).isEmpty)
+    }
+
+    @Test func deletionsGoAcrossButHiddenShapesDont() throws {
+        let d = document(), ball = d.scene.objects[0].id, horn = d.scene.objects[1].id
+        _ = try send(d)
+        var scene = d.scene
+        scene[horn] = nil
+        d.perform(.group([.mesh(horn, nil), .scene(scene)]))
+        #expect(try Array(send(d).removed.keys) == [horn])
+        let data = try Exchange.file(piece: piece, title: "T", objects: [], hidden: [ball], ledger: &d.ledger)
+        #expect(try Array(Exchange(reading: data).removed.keys) == [horn])
+        d.undo()
+        let e = try send(d)
+        #expect(e.removed.isEmpty && e.items.count == 2)
+    }
+
     @Test func aFileCantNameTheSameMeshTwice() throws {
         let d = document()
         let data = try Exchange.file(

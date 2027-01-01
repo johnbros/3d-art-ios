@@ -37,10 +37,10 @@ nonisolated enum Sending {
     /// The piece for the Blender add-on, with the IDs that let edits find their way back.
     @concurrent static func exchange(
         piece: UUID, title: String, floor: Float?, objects: [(object: SceneObject, mesh: SculptMesh.Snapshot)],
-        ledger: Exchange.Ledger
+        hidden: [ObjectID], ledger: Exchange.Ledger
     ) async throws -> (url: URL, ledger: Exchange.Ledger) {
         var ledger = ledger
-        let data = try Exchange.file(piece: piece, title: title, floor: floor, objects: objects, ledger: &ledger)
+        let data = try Exchange.file(piece: piece, title: title, floor: floor, objects: objects, hidden: hidden, ledger: &ledger)
         let out = try place(title, "art3d")
         try data.write(to: out)
         return (out, ledger)

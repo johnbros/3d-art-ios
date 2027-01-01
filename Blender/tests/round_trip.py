@@ -302,6 +302,13 @@ def deleted_on_the_phone_stays_deleted():
     act("drop", made[link.ID])
     report = to_phone()
     assert report["added"] == report["conflicts"] == 0 and len(report["objects"]) == 3, report
+    to_blender()
+    assert made.hide_get() and hidden() == [made.name]
+    # Shown again, it goes back to the phone.
+    made.hide_set(False)
+    assert to_phone()["added"] == 1
+    to_blender()
+    assert hidden() == []
 
 
 def files_that_cross_lose_nothing():
@@ -374,6 +381,64 @@ def work_on_something_deleted_here_brings_it_back():
     assert HAT in objects()
     report = to_phone()
     assert report["removed"] == report["conflicts"] == 0
+
+
+def linked_copies_take_their_own_shapes():
+    act, to_blender, to_phone = trip()
+    head = objects()[HEAD]
+    twin = head.copy()
+    bpy.context.view_layer.update()
+    link.active_piece(bpy.context).objects.link(twin)
+    assert twin.data is head.data or twin.data == head.data
+    assert to_phone()["added"] == 1
+    act("push", HEAD)
+    to_blender()
+    assert head.data != twin.data
+    assert max((a.co - b.co).length for a, b in zip(head.data.vertices, twin.data.vertices)) > 0.2
+    assert to_phone()["changed"] == 0
+
+
+def parented_shapes_stay_where_the_phone_says():
+    for child, parent in ((HEAD, HAT), (HAT, HEAD)):
+        act, to_blender, to_phone = trip()
+        a, b = objects()[child], objects()[parent]
+        a.parent = b
+        a.matrix_parent_inverse = b.matrix_world.inverted()
+        bpy.context.view_layer.update()
+        act("move", child)
+        act("move", parent)
+        to_blender()
+        assert hidden() == [], hidden()
+        report = to_phone()
+        assert report["changed"] == report["conflicts"] == 0, report
+
+
+def undo_in_blender_cannot_claim_what_it_took_back():
+    act, to_blender, to_phone = trip()
+    before = objects()[HEAD].data.vertices[0].co.copy()
+    first = act("merge", SAMPLE)
+    piece = link.active_piece(bpy.context)
+    was = piece[link.KNOWN]
+    act("push", HEAD)
+    to_blender()
+    bpy.ops.art3d.send(filepath=path("never_opened.art3d"))
+    # What undo does, which needs a window to run for real.
+    piece[link.KNOWN] = was
+    objects()[HEAD].data.vertices[0].co = before
+    objects()[HAT].location.x += 1
+    report = to_phone()
+    assert report["changed"] == 1 and by_id(report)[HEAD]["fingerprint"] != by_id(first)[HEAD]["fingerprint"]
+
+
+def a_deletion_taken_back_goes_across_too():
+    act, to_blender, to_phone = trip()
+    piece = link.active_piece(bpy.context)
+    was, hat = piece[link.KNOWN], objects()[HAT]
+    piece.objects.unlink(hat)
+    assert to_phone()["removed"] == 1
+    piece[link.KNOWN] = was
+    piece.objects.link(hat)
+    assert to_phone()["added"] == 1
 
 
 def far_from_the_middle():
@@ -499,7 +564,8 @@ for body in (
     only_blender_changes_again_and_again, a_shape_made_in_blender_goes_back_and_forth, both_moved_it,
     files_that_cross_lose_nothing, a_move_survives_news_about_something_else, a_failed_save_forgets_nothing,
     going_back_to_an_earlier_shape_goes_across, closing_without_saving_cannot_replace_what_was_sent,
-    work_on_something_deleted_here_brings_it_back, far_from_the_middle, a_piece_switched_off_in_this_view,
+    work_on_something_deleted_here_brings_it_back, linked_copies_take_their_own_shapes, parented_shapes_stay_where_the_phone_says,
+    undo_in_blender_cannot_claim_what_it_took_back, a_deletion_taken_back_goes_across_too, far_from_the_middle, a_piece_switched_off_in_this_view,
     deleted_in_blender_stays_deleted, deleted_on_the_phone_stays_deleted, what_is_added_the_usual_way_goes_along,
     a_copy_never_stands_in_for_its_original, a_shape_from_another_piece_is_new,
     new_faces_keep_the_old_shape_keys_aside, applying_the_mirror_leaves_one_shape, broken_meshes_are_refused,

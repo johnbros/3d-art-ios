@@ -126,7 +126,7 @@ public final class ArtDocument {
             return .mesh(id, old)
         case .ledger(let new):
             let old = ledger
-            ledger = new
+            ledger = new.takingBack(old)
             return .ledger(old)
         case .scene(let new):
             let old = scene

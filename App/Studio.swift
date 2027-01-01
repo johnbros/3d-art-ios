@@ -640,7 +640,7 @@ final class Studio {
         do {
             let made = try await Sending.exchange(
                 piece: pieceID, title: library.title(of: pieceID), floor: document.scene.floor, objects: objects,
-                ledger: document.ledger)
+                hidden: document.scene.objects.filter { !$0.isVisible }.map(\.id), ledger: document.ledger)
             document.ledger = made.ledger
             scheduleSave()
             return made.url
