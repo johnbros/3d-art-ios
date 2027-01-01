@@ -4,9 +4,23 @@ import Foundation
 /// and draws what this holds, so the whole path from finger to clay can be tested without a
 /// phone.
 public final class SculptSession {
-    public private(set) var document: ArtDocument
-    /// The object being sculpted.
-    public private(set) var activeID: ObjectID
+    public let document: ArtDocument
+    /// The object being worked on. It may have been deleted since.
+    public internal(set) var activeID: ObjectID
+    /// Whether the twin is the one that was touched, when the active object has one.
+    public internal(set) var isOnTwin = false
+
+    /// What one finger on the model does.
+    public enum Mode: String, CaseIterable, Sendable {
+        /// Picks shapes up, and moves, turns and sizes them.
+        case shapes
+        case sculpt
+    }
+    public var mode = Mode.sculpt {
+        // Finished while the old mode still says how, such as where a raised brush is.
+        willSet { if newValue != mode { finishTouch(); joining = nil } }
+        didSet { if mode != oldValue { isPicked = mode == .shapes && mesh != nil } }
+    }
 
     public var viewport: Viewport {
         didSet {
@@ -14,12 +28,28 @@ public final class SculptSession {
             if oldValue.size == .zero, viewport.size != .zero, !hasFramed { frameAll(animated: false) }
         }
     }
-    public private(set) var camera: OrbitCamera
+    public internal(set) var camera: OrbitCamera
     private var hasFramed = false
 
     public var brushes: [BrushKind: Brush]
     public var kind: BrushKind = .build
-    public var mirror = true
+
+    // Shapes. See Arranging.swift.
+    public var tool: MoveTool = .move
+    /// Whether a shape being moved settles on whatever is behind it.
+    public var sticks = true
+    /// Whether the active object is picked in shapes mode, with its handles showing.
+    public internal(set) var isPicked = false
+    /// Shapes chosen so far to be joined with the active one. Nil when not joining.
+    public internal(set) var joining: Set<ObjectID>?
+    var move: LiveMove?
+    /// How far shapes reached when last measured, since a drag asks the same again and again.
+    var reaches: [(mesh: SculptMesh, revision: UInt64, local: Vec3, reach: Float)] = []
+    /// Where the finger landed.
+    var moveStart: Vec2?
+    public internal(set) var measure: Measure?
+    /// Goes up each time a move clicks into place, for a tap on the fingertip.
+    public internal(set) var snapCount = 0
     /// How far above the finger the brush works, in points.
     public var raise: Float = 0
     public var brush: Brush {
@@ -46,8 +76,10 @@ public final class SculptSession {
     public private(set) var cursor: Cursor?
 
     /// Things a person has now done with their fingers, so the app can stop explaining them.
-    public enum Skill: String, CaseIterable, Sendable { case sculpt, turn, moveView, undo }
-    public private(set) var practiced: Set<Skill> = []
+    public enum Skill: String, CaseIterable, Sendable {
+        case sculpt, turn, moveView, undo, moveShape
+    }
+    public internal(set) var practiced: Set<Skill> = []
 
     private var touches = TouchInterpreter()
     private var live: LiveStroke?
@@ -55,6 +87,7 @@ public final class SculptSession {
         var stroke: SculptStroke
         var kind: BrushKind
         var mirrors: Bool
+        var object: ObjectID
         var mesh: SculptMesh
         var path: StrokePath
         var waiting: [Vec2]
@@ -69,11 +102,14 @@ public final class SculptSession {
     private var flight: (from: OrbitCamera, to: OrbitCamera, start: Double?)?
     static let flightTime = 0.3
 
-    public init(document: ArtDocument, camera: OrbitCamera? = nil) {
+    /// - Parameters:
+    ///   - camera: the view to keep exactly as it is.
+    ///   - angle: with no such view, where to look from before everything is framed.
+    public init(document: ArtDocument, camera: OrbitCamera? = nil, startingAt angle: OrbitCamera = OrbitCamera()) {
         self.document = document
         activeID = document.scene.objects.first { document.meshes[$0.id] != nil }?.id ?? ObjectID()
         viewport = Viewport(size: .zero)
-        self.camera = camera ?? OrbitCamera()
+        self.camera = camera ?? angle
         hasFramed = camera != nil
         brushes = Dictionary(uniqueKeysWithValues: BrushKind.allCases.map { ($0, .standard($0)) })
     }
@@ -86,7 +122,7 @@ public final class SculptSession {
 
     public func touchBegan(_ s: TouchSample) {
         flight = nil
-        handle(touches.began(s) { self.isOnModel(self.raised($0)) })
+        handle(touches.began(s) { self.canWork(at: $0) })
     }
     public func touchMoved(_ s: TouchSample) { handle(touches.moved(s)) }
     public func touchEnded(_ s: TouchSample) { handle(touches.ended(s)) }
@@ -103,10 +139,11 @@ public final class SculptSession {
     private func handle(_ actions: [TouchAction]) {
         for action in actions {
             switch action {
-            case .strokeBegan(let p): beginStroke(p)
-            case .strokeMoved(let p): moveStroke(p)
-            case .strokeEnded: endStroke()
-            case .strokeCancelled: cancelStroke()
+            case .strokeBegan(let p): mode == .shapes ? beginMove(p) : beginStroke(p)
+            case .strokeMoved(let p): mode == .shapes ? continueMove(p) : moveStroke(p)
+            case .strokeEnded: mode == .shapes ? endMove() : endStroke()
+            case .strokeCancelled: mode == .shapes ? cancelMove() : cancelStroke()
+            case .tap(let p): if mode == .shapes { pick(at: p) }
             case .orbit(let d):
                 practiced.insert(.turn)
                 camera.orbit(by: d)
@@ -114,8 +151,9 @@ public final class SculptSession {
                 practiced.insert(.moveView)
                 camera.pan(by: drag, viewport)
                 camera.zoom(by: scale, around: center, viewport)
+            case .doubleTap(let p) where joining != nil: pick(at: p)
             case .doubleTap(let p):
-                if let hit = worldHit(raised(p)) {
+                if let hit = sceneHit(raised(p)) {
                     fly(to: camera.focusing(on: hit.position))
                 } else {
                     frameAll(animated: true)
@@ -128,19 +166,53 @@ public final class SculptSession {
         }
     }
 
-    private func raised(_ p: Vec2) -> Vec2 { Vec2(p.x, p.y - raise) }
+    func raised(_ p: Vec2) -> Vec2 { mode == .sculpt ? Vec2(p.x, p.y - raise) : p }
 
     // MARK: Hit testing
 
-    private func worldHit(_ point: Vec2) -> (position: Vec3, normal: Vec3)? {
-        guard let mesh else { return nil }
-        let matrix = document.scene.worldMatrix(of: activeID)
-        return Self.hit(
-            mesh, camera.ray(through: point, viewport), toObject: matrix.affineInverse, toWorld: matrix
-        ).map { ($0.world, $0.worldNormal) }
+    /// A place on one of the objects.
+    struct SceneHit {
+        var object: ObjectID
+        var isTwin: Bool
+        var local: SculptMesh.Hit
+        var position: Vec3
+        var normal: Vec3
+        var distance: Float
     }
 
-    private func isOnModel(_ point: Vec2) -> Bool { worldHit(point) != nil }
+    /// The nearest thing a line of sight meets.
+    func sceneHit(_ ray: Ray, skipping skipped: ObjectID? = nil) -> SceneHit? {
+        var best: SceneHit?
+        for object in document.scene.objects where object.isVisible && object.id != skipped {
+            guard let mesh = document.meshes[object.id] else { continue }
+            for (i, matrix) in document.scene.places(of: object.id).enumerated() {
+                guard let hit = Self.hit(mesh, ray, toObject: matrix.affineInverse, toWorld: matrix)
+                else { continue }
+                let distance = (hit.world - ray.origin).length
+                if distance < best?.distance ?? .infinity {
+                    best = SceneHit(
+                        object: object.id, isTwin: i == 1, local: hit.local, position: hit.world,
+                        normal: hit.worldNormal, distance: distance)
+                }
+            }
+        }
+        return best
+    }
+
+    func sceneHit(_ point: Vec2) -> SceneHit? { sceneHit(camera.ray(through: point, viewport)) }
+
+    /// Whether one finger here works on something. Anywhere else it turns the view.
+    private func canWork(at point: Vec2) -> Bool {
+        if mode == .shapes, handle(at: point) != nil { return true }
+        guard let hit = sceneHit(raised(point)) else { return false }
+        return document.scene[hit.object]?.isLocked != true
+    }
+
+    /// Where the active object is, on the side that was touched.
+    var activeMatrix: Mat4 {
+        let places = document.scene.places(of: activeID)
+        return places[isOnTwin && places.count > 1 ? 1 : 0]
+    }
 
     private static func hit(_ mesh: SculptMesh, _ ray: Ray, toObject: Mat4, toWorld: Mat4)
         -> (local: SculptMesh.Hit, world: Vec3, worldNormal: Vec3)?
@@ -164,13 +236,20 @@ public final class SculptSession {
 
     private func beginStroke(_ finger: Vec2) {
         finishStroke()
-        guard let mesh, document.scene[activeID]?.isLocked == false else { return }
-        let toWorld = document.scene.worldMatrix(of: activeID)
+        // Whatever the finger lands on is what gets sculpted.
+        guard let hit = sceneHit(raised(finger)), let mesh = document.meshes[hit.object],
+            let object = document.scene[hit.object], !object.isLocked
+        else { return }
+        activeID = hit.object
+        isOnTwin = hit.isTwin
+        let toWorld = activeMatrix
+        // A twin follows by itself. Only an object in the middle needs both sides brushed.
+        let bothSides = object.mirrors && !document.scene.isPair(activeID)
         let toObject = toWorld.affineInverse
         let b = brush
         var new = LiveStroke(
-            stroke: SculptStroke(on: mesh, brush: b, mirror: mirror), kind: kind,
-            mirrors: mirror, mesh: mesh,
+            stroke: SculptStroke(on: mesh, brush: b, mirror: bothSides), kind: kind,
+            mirrors: object.mirrors, object: activeID, mesh: mesh,
             path: StrokePath(start: finger, spacing: b.screenRadius * SculptStroke.spacing),
             waiting: [], toObject: toObject, toWorld: toWorld,
             scale: toObject.transformVector(Vec3(1, 1, 1).normalized()).length)
@@ -219,6 +298,14 @@ public final class SculptSession {
         workOnStroke(budget: .infinity)
     }
 
+    /// Completes whatever a finger is in the middle of. Every command starts with this, because
+    /// the other thumb can reach the controls during a stroke or a drag. The finger has to
+    /// land again to go on.
+    public func finishTouch() {
+        finishStroke()
+        endMove()
+    }
+
     /// The press the brush makes at a place on the screen, and the cursor to go with it.
     private func dab(at finger: Vec2, _ live: LiveStroke) -> SculptStroke.Dab? {
         let ray = camera.ray(through: raised(finger), viewport)
@@ -236,6 +323,11 @@ public final class SculptSession {
     private func showCursor(_ spot: Cursor.Spot, _ live: LiveStroke) {
         cursor?.surface = spot
         guard live.mirrors else { return }
+        if document.scene.isPair(live.object) {
+            cursor?.mirrored = Cursor.Spot(
+                position: spot.position.mirroredX, normal: spot.normal.mirroredX, radius: spot.radius)
+            return
+        }
         let m = live.toWorld, back = live.toObject
         cursor?.mirrored = Cursor.Spot(
             position: m.transformPoint(back.transformPoint(spot.position).mirroredX),
@@ -272,7 +364,7 @@ public final class SculptSession {
         if current.ended, current.waiting.isEmpty {
             if let delta = current.stroke.finish() {
                 practiced.insert(.sculpt)
-                document.record(delta, on: activeID)
+                document.record(delta, on: current.object)
             }
             live = nil
             cursor = nil
@@ -296,50 +388,61 @@ public final class SculptSession {
             camera = .blend(f.from, f.to, smoothstep(0, 1, t))
             flight = t < 1 ? f : nil
         }
-        return live != nil || flight != nil || !touches.isIdle
+        return live != nil || move != nil || flight != nil || !touches.isIdle
     }
 
-    private func fly(to destination: OrbitCamera) { flight = (camera, destination, nil) }
+    /// Swings round to a set angle, such as straight from the front.
+    public func look(yaw: Float, pitch: Float) {
+        var destination = camera
+        destination.yaw = yaw
+        destination.pitch = pitch
+        fly(to: destination)
+    }
+
+    func fly(to destination: OrbitCamera) { flight = (camera, destination, nil) }
 
     // MARK: Commands
 
     public func frameAll(animated: Bool) {
-        guard let mesh, viewport.size != .zero else { return }
+        guard viewport.size != .zero else { return }
+        var box = sceneBounds
+        let isPlace = document.scene.floor != nil
+        // An empty floor is shown with room for the first few things on it.
+        if isPlace, box.isEmpty { box = Bounds(min: Vec3(-2.5, 0, -2.5), max: Vec3(2.5, 1.5, 2.5)) }
+        guard !box.isEmpty else { return }
         hasFramed = true
-        // Good enough for one object near the origin; scenes will gather every object.
-        let matrix = document.scene.worldMatrix(of: activeID)
-        var box = Bounds.empty
-        let b = mesh.bounds
-        for i in 0..<8 {
-            box.add(matrix.transformPoint(Vec3(
-                i & 1 == 0 ? b.min.x : b.max.x, i & 2 == 0 ? b.min.y : b.max.y,
-                i & 4 == 0 ? b.min.z : b.max.z)))
-        }
-        let destination = camera.framing(box, viewport)
+        let destination = camera.framing(
+            box, viewport, isWide: isPlace, headroom: mode == .shapes ? Self.handleRoom : 0)
         if animated { fly(to: destination) } else { camera = destination }
     }
 
+    /// Everything that shows, in the world.
+    public var sceneBounds: Bounds { bounds { _ in true } }
+
+    func bounds(where included: (ObjectID) -> Bool) -> Bounds {
+        var box = Bounds.empty
+        for object in document.scene.objects where object.isVisible && included(object.id) {
+            guard let b = document.meshes[object.id]?.bounds, !b.isEmpty else { continue }
+            for matrix in document.scene.places(of: object.id) { box.add(b.transformed(by: matrix)) }
+        }
+        return box
+    }
+
+    /// The object under a place on screen, for tests and for describing the picture.
+    public func object(at point: Vec2) -> ObjectID? { sceneHit(point)?.object }
+
     public func undo() {
-        finishStroke()
+        finishTouch()
+        joining = nil
         document.undo()
         keepActiveObject()
     }
 
     public func redo() {
-        finishStroke()
+        finishTouch()
+        joining = nil
         document.redo()
         keepActiveObject()
-    }
-
-    /// Starts over from a different shape. Undo brings the old work back.
-    public func start(from shape: StartingShape, mesh: SculptMesh) {
-        finishStroke()
-        let object = SceneObject(name: shape.rawValue.capitalized, content: .mesh)
-        document.perform(.group([
-            .mesh(activeID, nil), .mesh(object.id, mesh), .scene(Scene(objects: [object])),
-        ]))
-        activeID = object.id
-        frameAll(animated: true)
     }
 
     /// The most triangles the "more detail" command will make. A cautious first limit, until
@@ -351,20 +454,25 @@ public final class SculptSession {
     /// Swaps in a finer version made from `snapshot`, unless the mesh changed meanwhile.
     public func replaceMesh(_ old: SculptMesh, revision: UInt64, with new: SculptMesh) -> Bool {
         finishStroke()
-        guard mesh === old, old.revision == revision else { return false }
-        document.perform(.mesh(activeID, new))
+        guard let id = document.meshes.first(where: { $0.value === old })?.key, old.revision == revision
+        else { return false }
+        document.perform(.mesh(id, new))
         return true
     }
 
     /// Forgets what has been practiced, to explain it all again.
     public func forgetPractice() { practiced = [] }
 
+    /// After undo, the object in hand may be gone, or one that came back may be the one to
+    /// hold.
     private func keepActiveObject() {
-        if document.meshes[activeID] == nil,
-            let other = document.scene.objects.first(where: { document.meshes[$0.id] != nil })
-        {
-            activeID = other.id
-            frameAll(animated: true)
+        if document.meshes[activeID] == nil {
+            isOnTwin = false
+            isPicked = false
+            if let other = document.scene.objects.last(where: { document.meshes[$0.id] != nil }) {
+                activeID = other.id
+                isPicked = mode == .shapes
+            }
         }
     }
 }

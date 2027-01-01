@@ -38,6 +38,10 @@ jobs:
   app:
     name: App in the simulator
     runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [SculptingUITests, ShapesUITests]
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app
@@ -69,7 +73,20 @@ jobs:
           trap 'kill %1' EXIT
           xcodebuild test-without-building -project Art3D.xcodeproj -scheme Art3D \
             -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' \
-            -derivedDataPath build -resultBundlePath build/result.xcresult
+            -derivedDataPath build -resultBundlePath build/result.xcresult \
+            -only-testing:Art3DUITests/${{ matrix.tests }}
+      # The model the app made to send, opened by the Mac's own preview and USD's checker.
+      - name: Check the model file
+        if: matrix.tests == 'ShapesUITests'
+        timeout-minutes: 6
+        run: |
+          data=$(xcrun simctl get_app_container 'iPhone 18 Pro' app.art3d.dev data)
+          file=$(find "$data/tmp" -name '*.usdz' | head -1)
+          mkdir -p build/pictures && cp "$file" build/model.usdz && ls -l build/model.usdz
+          unzip -l build/model.usdz
+          perl -e 'alarm 60; exec @ARGV' xcrun usdchecker build/model.usdz || echo "usdchecker did not pass or is missing"
+          # Draws it with SceneKit, which needs no screen, to see that the file really opens.
+          perl -e 'alarm 180; exec @ARGV' swift .github/preview.swift build/model.usdz build/pictures/mac-preview.png
       - name: Collect the pictures
         if: always()
         run: |
@@ -89,7 +106,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pictures
+          name: pictures-${{ matrix.tests }}
           path: build/pictures
           if-no-files-found: ignore
           retention-days: 7

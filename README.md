@@ -4,7 +4,8 @@ A native app for making 3D art with your fingers: drawing, sculpting, painting, 
 scenes, and animating, with work that moves to and from Blender. It is designed for the
 iPhone 18 Pro, and everything in it works offline.
 
-It is at its first stage. Today you can sculpt one form. [docs/DESIGN.md](docs/DESIGN.md)
+Today you can build things from shapes, sculpt them, join them, lay out scenes on a floor,
+sort everything into projects, and send a 3D model or a picture. [docs/DESIGN.md](docs/DESIGN.md)
 describes the whole app and the order it gets built in.
 
 ## Run it on your phone
@@ -27,15 +28,24 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | To do this | Do that |
 | --- | --- |
 | Sculpt | Drag on the model |
-| Turn the model | Drag beside it, or drag the Turn dial |
+| Turn the model | Drag beside it, or drag the View dial |
 | Slide and zoom | Two fingers |
 | Move in on a spot | Double tap it |
-| See the whole model | Double tap beside it, or tap the Turn dial |
+| See the whole model | Double tap beside it, or tap the View dial |
 | Undo, redo | Two-finger tap, three-finger tap, or the buttons |
 | Brush size | Drag the Size dial up or down |
 | Brush strength | Drag the Size dial sideways |
 | Add or dig | Tap the Size dial |
 | Make room for finer marks | Finer |
+| Add a shape, or something you made | Shapes, then Add |
+| Start a room, with a floor and two walls | My art, New, Room or scene, then Add, Room |
+| Move, turn or size a shape | Pick the tool, then drag the shape or a handle |
+| Color a shape | Color |
+| Stop a shape from being moved by accident | More, Keep this shape still |
+| Make touching shapes one piece of clay | Join |
+| Start a new piece or scene, or a project | My art |
+| Put a piece in a project or folder | My art, touch and hold it, Move to |
+| Send a model or a picture | Send |
 
 The app teaches these one at a time the first time you open it. To see that again, choose
 Show me how in the More menu.

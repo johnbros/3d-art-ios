@@ -4,7 +4,18 @@ import SwiftUI
 /// The few things worth knowing, one at a time. Each goes away by being done, so nobody has
 /// to read a page of instructions or remember it.
 enum Lesson: String, CaseIterable {
-    case sculpt, turn, moveView, size, dig, undo
+    case sculpt, addShape, moveShape
+    case turn, moveView, size, dig, undo
+    case turnAndSize, join
+
+    /// Where it is taught.
+    var modes: [SculptSession.Mode] {
+        switch self {
+        case .turn: [.shapes, .sculpt]
+        case .sculpt, .moveView, .size, .dig, .undo: [.sculpt]
+        case .addShape, .moveShape, .turnAndSize, .join: [.shapes]
+        }
+    }
 
     init(_ skill: SculptSession.Skill) {
         switch skill {
@@ -12,17 +23,22 @@ enum Lesson: String, CaseIterable {
         case .turn: self = .turn
         case .moveView: self = .moveView
         case .undo: self = .undo
+        case .moveShape: self = .moveShape
         }
     }
 
     var text: String {
         switch self {
         case .sculpt: "Drag on the clay to shape it"
-        case .turn: "Drag beside the clay to turn it, or use the Turn dial"
+        case .turn: "Drag an empty spot, or the View dial, to look from another side"
         case .moveView: "Pinch to get closer. Drag with two fingers to slide."
         case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"
         case .undo: "Tap with two fingers, or tap the arrow, to undo"
+        case .addShape: "Tap Add to bring in another shape"
+        case .moveShape: "Drag a shape where you want it. It settles on what it touches."
+        case .turnAndSize: "Tap Turn or Size. Drag the shape itself, or a handle for one direction."
+        case .join: "Like how it looks? Tap Join to make it one piece of clay."
         }
     }
 
@@ -34,6 +50,10 @@ enum Lesson: String, CaseIterable {
         case .size: "arrow.up.and.down"
         case .dig: "plus.forwardslash.minus"
         case .undo: "arrow.uturn.backward"
+        case .addShape: "plus"
+        case .moveShape: "hand.point.up.left"
+        case .turnAndSize: "arrow.triangle.2.circlepath"
+        case .join: "link"
         }
     }
 
@@ -64,12 +84,12 @@ struct LessonCard: View {
                 .foregroundStyle(.orange)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 5) {
-                Text(lesson.text)
+                Text(lesson == .addShape && studio.isScene ? "Tap Add for a shape, or something from My art" : lesson.text)
                     .font(.subheadline.weight(.medium))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("lesson")
                 HStack(spacing: 5) {
-                    ForEach(Lesson.allCases, id: \.self) { each in
+                    ForEach(studio.lessons, id: \.self) { each in
                         Circle()
                             .fill(studio.learned.contains(each) ? .orange : .white.opacity(each == lesson ? 0.9 : 0.25))
                             .frame(width: 5, height: 5)

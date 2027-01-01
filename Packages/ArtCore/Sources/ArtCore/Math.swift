@@ -60,6 +60,15 @@ public struct Mat4: Equatable, Sendable {
         return Vec3(r.x, r.y, r.z)
     }
 
+    /// Whether it turns things inside out, as a mirror does.
+    public var isReflection: Bool {
+        Vec3(c0.x, c0.y, c0.z).dot(Vec3(c1.x, c1.y, c1.z).cross(Vec3(c2.x, c2.y, c2.z))) < 0
+    }
+
+    /// Left becomes right, across the world's middle plane.
+    public static let mirrorX = Mat4(
+        Vec4(-1, 0, 0, 0), Vec4(0, 1, 0, 0), Vec4(0, 0, 1, 0), Vec4(0, 0, 0, 1))
+
     /// Inverse of a matrix whose last row is (0, 0, 0, 1), such as an object's transform.
     public var affineInverse: Mat4 {
         let a = Vec3(c0.x, c0.y, c0.z), b = Vec3(c1.x, c1.y, c1.z), c = Vec3(c2.x, c2.y, c2.z)
@@ -88,6 +97,21 @@ public struct Quat: Equatable, Sendable, Codable {
         let a = axis.normalized(), s = sin(angle / 2)
         self.init(x: a.x * s, y: a.y * s, z: a.z * s, w: cos(angle / 2))
     }
+
+    /// The shortest turn that points `a` where `b` points. Both are unit vectors.
+    public init(from a: Vec3, to b: Vec3) {
+        let d = a.dot(b)
+        if d < -0.99999 {
+            // Straight back: half a turn around anything sideways.
+            let side = a.cross(abs(a.x) < 0.9 ? Vec3(1, 0, 0) : Vec3(0, 1, 0))
+            self.init(angle: .pi, axis: side)
+            return
+        }
+        let c = a.cross(b)
+        self = Quat(x: c.x, y: c.y, z: c.z, w: 1 + d).normalized
+    }
+
+    public var inverse: Quat { Quat(x: -x, y: -y, z: -z, w: w) }
 
     public static func * (a: Quat, b: Quat) -> Quat {
         Quat(
@@ -168,6 +192,17 @@ public struct Bounds: Equatable, Sendable {
     @inlinable public mutating func add(_ b: Bounds) {
         min = pointwiseMin(min, b.min)
         max = pointwiseMax(max, b.max)
+    }
+
+    /// The bounds of this box after a move, which may be a little larger than what was in it.
+    public func transformed(by m: Mat4) -> Bounds {
+        var b = Bounds.empty
+        guard !isEmpty else { return b }
+        for i in 0..<8 {
+            b.add(m.transformPoint(Vec3(
+                i & 1 == 0 ? min.x : max.x, i & 2 == 0 ? min.y : max.y, i & 4 == 0 ? min.z : max.z)))
+        }
+        return b
     }
 
     @inlinable public func distanceSquared(to p: Vec3) -> Float {

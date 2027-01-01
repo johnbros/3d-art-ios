@@ -67,6 +67,20 @@ public struct Mesh: Equatable, Sendable {
         return b
     }
 
+    /// Several meshes side by side in one, in order. Nothing is joined or removed.
+    public static func gathered(_ meshes: [Mesh]) -> Mesh {
+        var out = Mesh(positions: [], faceOffsets: [0], corners: [])
+        for mesh in meshes {
+            let firstPoint = UInt32(out.positions.count), firstCorner = UInt32(out.corners.count)
+            out.positions += mesh.positions
+            out.colors += mesh.colors
+            out.surfaces += mesh.surfaces
+            out.corners += mesh.corners.map { $0 + firstPoint }
+            out.faceOffsets += mesh.faceOffsets.dropFirst().map { $0 + firstCorner }
+        }
+        return out
+    }
+
     public enum Problem: Error, Equatable {
         case attributeCount, faceOffsets, faceSize, cornerOutOfRange, notFinite, tooLarge
     }

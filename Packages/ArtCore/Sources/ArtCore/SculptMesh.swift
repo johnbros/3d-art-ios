@@ -336,6 +336,14 @@ public final class SculptMesh: @unchecked Sendable {
         markChanged(affected)
     }
 
+    /// Gives every point its color.
+    func recolor(_ new: [PointColor]) {
+        precondition(new.count == pointCount)
+        colors = new
+        revision += 1
+        for i in chunks.indices { chunks[i].revision = revision }
+    }
+
     /// Call after changing color or surface only.
     func markChanged(_ points: [UInt32]) {
         revision += 1

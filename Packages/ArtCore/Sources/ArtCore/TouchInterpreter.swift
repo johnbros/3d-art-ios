@@ -18,6 +18,8 @@ public enum TouchAction: Equatable, Sendable {
     case strokeCancelled
     case orbit(Vec2)
     case panZoom(drag: Vec2, scale: Float, center: Vec2)
+    /// A quick touch. The second one of a double tap arrives as `doubleTap` instead.
+    case tap(Vec2)
     case doubleTap(Vec2)
     case undo
     case redo
@@ -204,7 +206,7 @@ public struct TouchInterpreter: Sendable {
             return [.doubleTap(sample.point)]
         }
         lastTap = sample
-        return []
+        return [.tap(sample.point)]
     }
 
     private func startMoving() -> State {

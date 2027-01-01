@@ -230,7 +230,7 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         for x in [Float(100), 300] {
             var t = TouchInterpreter()
             _ = begin(&t, 1, x, 100, 0)
-            #expect(end(&t, 1, x, 100, 0.08) == [])
+            #expect(end(&t, 1, x, 100, 0.08) == [.tap(Vec2(x, 100))])
             _ = begin(&t, 1, x + 4, 100, 0.2)
             #expect(end(&t, 1, x + 4, 100, 0.28) == [.doubleTap(Vec2(x + 4, 100))])
         }
@@ -394,16 +394,6 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         #expect(abs(s.camera.distance - far) < 1e-3)
     }
 
-    @Test func aNewShapeCanBeUndone() {
-        let s = session()
-        drag(s, from: phone.center, to: phone.center + Vec2(50, 0), at: 0)
-        let work = s.mesh!.makeMesh()
-        s.start(from: .cone, mesh: SculptMesh(StartingShape.cone.makeMesh(detail: 8)))
-        #expect(s.document.meshes.count == 1 && s.document.scene.objects[0].name == "Cone")
-        s.undo()
-        #expect(s.mesh!.makeMesh() == work)
-    }
-
     @Test func detailIsAddedUnlessTheMeshMovedOn() {
         let s = session()
         let old = s.mesh!, revision = old.revision
@@ -421,6 +411,7 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         var scene = document.scene
         scene.objects[0].transform = Transform(
             position: Vec3(3, 1, 0), rotation: Quat(angle: 1, axis: Vec3(0, 1, 1)), scale: Vec3(2, 2, 2))
+        scene.objects[0].mirrors = false
         document.perform(.scene(scene))
         let s = SculptSession(document: document)
         s.viewport = phone

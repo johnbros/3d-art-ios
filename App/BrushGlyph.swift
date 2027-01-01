@@ -104,6 +104,8 @@ extension StartingShape {
         case .tube: "cylinder"
         case .cone: "cone"
         case .ring: "circle.circle"
+        case .slab: "rectangle.bottomthird.inset.filled"
+        case .wall: "rectangle.portrait"
         }
     }
 }

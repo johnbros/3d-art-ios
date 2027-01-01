@@ -2,8 +2,9 @@ import Foundation
 
 /// One piece of art: its scene, its meshes, and the way back through every change.
 ///
-/// Every change goes through `perform`, or through a stroke that ends in `record`, so
-/// nothing can happen that undo doesn't know about.
+/// Every change goes through `perform`, through a stroke that ends in `record`, or through a
+/// drag that shows with `preview` and ends in `keepPreview`, so nothing can happen for good
+/// that undo doesn't know about.
 public final class ArtDocument {
     public private(set) var scene: Scene
     public private(set) var meshes: [ObjectID: SculptMesh]
@@ -22,6 +23,8 @@ public final class ArtDocument {
 
     public enum Change {
         case sculpt(ObjectID, SculptDelta)
+        /// Gives every point of an object's mesh its color.
+        case color(ObjectID, [PointColor])
         /// Gives an object a whole new mesh, or takes its mesh away.
         case mesh(ObjectID, SculptMesh?)
         case scene(Scene)
@@ -31,6 +34,7 @@ public final class ArtDocument {
         var byteCount: Int {
             switch self {
             case .sculpt(_, let delta): delta.byteCount
+            case .color(_, let colors): colors.count * 4
             case .mesh(_, let mesh): mesh?.approximateByteCount ?? 0
             case .scene(let scene): scene.objects.count * 512
             case .group(let changes): changes.reduce(0) { $0 + $1.byteCount }
@@ -52,6 +56,8 @@ public final class ArtDocument {
     }
 
     public var canUndo: Bool { !past.isEmpty }
+    /// How many changes could be undone.
+    public var stepCount: Int { past.count }
     public var canRedo: Bool { !future.isEmpty }
     public var undoByteCount: Int { past.reduce(0) { $0 + $1.byteCount } }
 
@@ -61,6 +67,20 @@ public final class ArtDocument {
     public func record(_ delta: SculptDelta, on id: ObjectID) {
         revision += 1
         remember(.sculpt(id, delta))
+    }
+
+    /// Shows a scene while a finger is still deciding. Nothing is remembered until
+    /// `keepPreview`.
+    public func preview(_ scene: Scene) {
+        revision += 1
+        self.scene = scene
+    }
+
+    /// Makes what is being shown a real change, which undo takes back to `before`.
+    public func keepPreview(since before: Scene) {
+        guard scene != before else { return }
+        revision += 1
+        remember(.scene(before))
     }
 
     public func undo() {
@@ -90,6 +110,11 @@ public final class ArtDocument {
         case .sculpt(let id, let delta):
             guard let mesh = meshes[id] else { return change }
             return .sculpt(id, SculptDelta(pieces: mesh.exchange(delta.pieces)))
+        case .color(let id, let colors):
+            guard let mesh = meshes[id], mesh.pointCount == colors.count else { return change }
+            let old = mesh.colors
+            mesh.recolor(colors)
+            return .color(id, old)
         case .mesh(let id, let mesh):
             let old = meshes[id]
             meshes[id] = mesh

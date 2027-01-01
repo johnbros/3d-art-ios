@@ -12,6 +12,14 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
     public var transform: Transform
     public var isVisible: Bool
     public var isLocked: Bool
+    /// Keeps left and right alike. An object off to one side gets a live twin on the other.
+    /// One standing in the middle is its own twin, and brushes work on both its sides.
+    public var mirrors: Bool
+    /// The piece this was copied from, when it was made elsewhere and placed here. The copy
+    /// stays as it is until someone asks for the newer version.
+    public var source: UUID?
+    /// When that piece had last changed as of the copy, to tell whether there is a newer one.
+    public var sourceChanged: Date?
     public var content: Content
 
     public enum Content: Equatable, Codable, Sendable {
@@ -26,12 +34,27 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
 
     public init(
         id: ObjectID = ObjectID(), name: String, parent: ObjectID? = nil,
-        transform: Transform = .identity, content: Content
+        transform: Transform = .identity, mirrors: Bool = true, content: Content
     ) {
         self.id = id; self.name = name; self.parent = parent
-        self.transform = transform; self.content = content
+        self.transform = transform; self.mirrors = mirrors; self.content = content
         isVisible = true
         isLocked = false
+    }
+
+    /// Anything added after the first version of the file has a value to fall back on.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(ObjectID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        parent = try c.decodeIfPresent(ObjectID.self, forKey: .parent)
+        transform = try c.decode(Transform.self, forKey: .transform)
+        isVisible = try c.decode(Bool.self, forKey: .isVisible)
+        isLocked = try c.decode(Bool.self, forKey: .isLocked)
+        mirrors = try c.decodeIfPresent(Bool.self, forKey: .mirrors) ?? true
+        source = try c.decodeIfPresent(UUID.self, forKey: .source)
+        sourceChanged = try c.decodeIfPresent(Date.self, forKey: .sourceChanged)
+        content = try c.decode(Content.self, forKey: .content)
     }
 }
 
@@ -88,9 +111,20 @@ public struct Lens: Equatable, Codable, Sendable {
 public struct Scene: Equatable, Codable, Sendable {
     public var objects: [SceneObject]
     public var motion: Motion
+    /// How high the floor is, in a piece that is a place rather than a single thing. Shapes
+    /// rest on it, and nothing is mirrored unless asked, because rooms aren't.
+    public var floor: Float?
 
-    public init(objects: [SceneObject] = [], motion: Motion = Motion()) {
-        self.objects = objects; self.motion = motion
+    public init(objects: [SceneObject] = [], motion: Motion = Motion(), floor: Float? = nil) {
+        self.objects = objects; self.motion = motion; self.floor = floor
+    }
+
+    /// Anything added after the first version of the file has a value to fall back on.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        objects = try c.decode([SceneObject].self, forKey: .objects)
+        motion = try c.decode(Motion.self, forKey: .motion)
+        floor = try c.decodeIfPresent(Float.self, forKey: .floor)
     }
 
     public subscript(id: ObjectID) -> SceneObject? {
@@ -119,6 +153,31 @@ public struct Scene: Equatable, Codable, Sendable {
             next = object.parent
         }
         return result
+    }
+}
+
+extension Scene {
+    /// How far from the middle an object may stand and still count as being on it.
+    static let middle: Float = 1e-4
+
+    /// Whether an object has a twin on the other side right now.
+    public func isPair(_ id: ObjectID) -> Bool {
+        guard let object = self[id], object.mirrors else { return false }
+        return abs(worldMatrix(of: id).c3.x) > Self.middle
+    }
+
+    /// Where an object shows up: once, or once on each side.
+    public func places(of id: ObjectID) -> [Mat4] {
+        let matrix = worldMatrix(of: id)
+        guard let object = self[id], object.mirrors, abs(matrix.c3.x) > Self.middle else { return [matrix] }
+        return [matrix, .mirrorX * matrix]
+    }
+
+    /// A name nothing else has: "Ball", then "Ball 2".
+    public func freeName(_ base: String) -> String {
+        let taken = Set(objects.map(\.name))
+        if !taken.contains(base) { return base }
+        return (2...).lazy.map { "\(base) \($0)" }.first { !taken.contains($0) }!
     }
 }
 
