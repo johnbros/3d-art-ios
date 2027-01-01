@@ -88,6 +88,7 @@ import Testing
         s.add(.ball, mesh: mesh())
         settle(s)
         s.sticks = false
+        s.mirror = false
         let before = position(s), from = screen(s, before)
         drag(s, from: from, to: from + Vec2(30, 80))
         #expect(abs(position(s).z - before.z) < 1e-4)
@@ -107,6 +108,17 @@ import Testing
         let again = screen(s, position(s))
         drag(s, from: again, to: again + Vec2(6, 0))
         #expect(position(s).x > 0)
+    }
+
+    @Test func twinsThatWouldMostlyOverlapBecomeOne() {
+        let s = session()
+        s.add(.ball, mesh: mesh())
+        settle(s)
+        let size = s.activeObject!.transform.scale.x
+        drag(s, from: screen(s, position(s)), to: screen(s, Vec3(size * 0.4, 0, 1)))
+        #expect(position(s).x == 0)
+        drag(s, from: screen(s, position(s)), to: screen(s, position(s)) + Vec2(90, 0))
+        #expect(s.document.scene.isPair(s.activeID))
     }
 
     @Test func theTwinCanBePickedAndDragged() {

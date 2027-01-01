@@ -26,6 +26,11 @@ public enum USDWriter {
         }
     }
 
+    /// Everything in a piece as one mesh, for placing it in another.
+    public static func gathered(_ parts: [Part]) -> Mesh {
+        .gathered(parts.map { $0.mesh.makeMesh().transformed(by: $0.matrix) })
+    }
+
     /// Size in the real world of one unit here. A new shape is two units tall, so it stands
     /// about as tall as a coffee mug when placed on a table.
     public static let metersPerUnit = 0.06

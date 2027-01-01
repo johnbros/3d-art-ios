@@ -135,14 +135,17 @@ public struct OrbitCamera: Equatable, Codable, Sendable {
     }
 
     /// The same angle, backed off until `bounds` fits between the controls.
-    public func framing(_ bounds: Bounds, _ viewport: Viewport) -> OrbitCamera {
+    ///
+    /// - Parameter isWide: leave room for the corners, which a room reaches and a single form
+    ///   rarely does.
+    public func framing(_ bounds: Bounds, _ viewport: Viewport, isWide: Bool = false) -> OrbitCamera {
         var c = self
         c.target = bounds.center
         let free = min(viewport.size.x, viewport.size.y - viewport.topInset - viewport.bottomInset)
         let half = atan(max(free, 1) / 2 / Self.focal(viewport))
         c.distance = clamp(
             // Between the radius of a ball and of a cube that just fit in the bounds.
-            max(bounds.radius * 0.72, 0.01) / sin(half),
+            max(bounds.radius * (isWide ? 0.98 : 0.72), 0.01) / sin(half),
             Self.distanceRange.lowerBound, Self.distanceRange.upperBound)
         return c
     }

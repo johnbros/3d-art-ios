@@ -14,7 +14,7 @@ import Testing
         // V - E + F is 2 for a ball-like surface and 0 for a ring.
         let euler = mesh.positions.count - mesh.faceCount * 2 + mesh.faceCount
         #expect(euler == (shape == .ring ? 0 : 2))
-        #expect(mesh.bounds.size.y > 1.5 && mesh.bounds.size.y < 2.5)
+        #expect(mesh.bounds.size.max() > 1.5 && mesh.bounds.size.max() < 2.5)
     }
 
     @Test(arguments: StartingShape.allCases)

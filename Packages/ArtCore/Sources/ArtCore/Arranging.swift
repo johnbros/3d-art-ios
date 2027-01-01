@@ -1,8 +1,4 @@
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
+import Foundation
 
 /// What dragging a shape does.
 public enum MoveTool: String, CaseIterable, Sendable { case move, turn, size }
@@ -57,6 +53,8 @@ struct LiveMove {
     /// The way the shape is turned relative to standing straight up.
     var lean = Quat.identity
     var isStuck = false
+    /// Whether it stood on the floor to begin with, so turning and sizing leave it there.
+    var wasOnFloor = false
     var snaps: Set<String> = []
 }
 
@@ -247,6 +245,9 @@ extension SculptSession {
         var new = LiveMove(
             object: activeID, isTwin: isTwin, tool: tool, handle: held.map { ($0.kind, $0.axis) },
             before: document.scene, start: object.transform, finger: finger, pivot: pivot)
+        if let floor = document.scene.floor {
+            new.wasOnFloor = abs(bottom(activeID, object.transform) - floor) < 0.01
+        }
         if let held, held.kind != .ring {
             let column = [activeMatrix.c0, activeMatrix.c1, activeMatrix.c2][held.axis]
             new.direction = held.kind == .arrow ? arrowDirection(held.axis)
@@ -304,6 +305,9 @@ extension SculptSession {
             let share = settle(exp(drag.dot(way) / 130), to: 1, within: 0.03, &m)
             next = scaled(m.start, by: Vec3(repeating: share), m)
             measure = .size(share)
+        }
+        if m.wasOnFloor, m.tool != .move, let floor = m.before.floor {
+            next.position.y += floor - bottom(m.object, next)
         }
         m.finger = finger
         move = m
@@ -395,10 +399,18 @@ extension SculptSession {
         if let tag, m.snaps.insert(tag).inserted { snapCount += 1 }
     }
 
+    /// How near the middle counts as meaning the middle. Any closer and a shape and its twin
+    /// would mostly be inside each other, which is never what anyone is after.
+    private func middleSlack(_ id: ObjectID, _ t: Transform, at place: Vec3) -> Float {
+        max(9 * camera.worldPerPoint(at: place, viewport), 0.55 * reach(id, t, along: Vec3(1, 0, 0)))
+    }
+
     /// The middle plane holds on to a mirrored shape that comes near it.
     private func centerIfClose(_ t: inout Transform, _ m: inout LiveMove) {
         guard m.before[m.object]?.mirrors == true else { return }
-        let slack = 9 * camera.worldPerPoint(at: m.pivot, viewport)
+        // An arrow is for small, careful moves, so it is held only when nearly there.
+        let slack = m.handle != nil ? 9 * camera.worldPerPoint(at: m.pivot, viewport)
+            : middleSlack(m.object, t, at: m.pivot)
         let isClose = abs(t.position.x) < slack
         if isClose { t.position.x = 0 }
         note("middle", isClose ? "" : nil, &m)
@@ -421,6 +433,13 @@ extension SculptSession {
         let half = halfSize(m.object, m.start.scale)
         let up = m.start.rotation.rotate(Vec3(0, 1, 0))
         let worldUp = m.isTwin ? up.mirroredX : up
+        if document.scene.floor != nil {
+            // In a place, things keep the way they face and are carried by what they rest on.
+            m.isStuck = true
+            let foot = Vec3(m.pivot.x, bottom(m.object, m.start), m.pivot.z)
+            m.reach = (camera.project(foot, viewport) ?? finger) - finger
+            return
+        }
         // Already standing on something? Then carry it by its foot.
         let down = Ray(origin: m.pivot, direction: worldUp * -1)
         if let under = sceneHit(down, skipping: m.object),
@@ -445,11 +464,11 @@ extension SculptSession {
         func offset(_ q: Quat) -> Vec3 {
             q.rotate((document.meshes[m.object]?.bounds.center ?? .zero) * m.start.scale)
         }
-        if sticks, let hit = sceneHit(camera.ray(through: point, viewport), skipping: m.object) {
+        if sticks, let hit = supportHit(camera.ray(through: point, viewport), skipping: m.object) {
             var position = hit.position, normal = steadyNormal(around: point, hit, skipping: m.object)
             if m.isTwin { position = position.mirroredX; normal = normal.mirroredX }
             if m.before[m.object]?.mirrors == true {
-                let slack = 9 * camera.worldPerPoint(at: hit.position, viewport)
+                let slack = middleSlack(m.object, t, at: hit.position)
                 let isClose = abs(position.x) < slack
                 if isClose { position.x = 0; normal = Vec3(0, normal.y, normal.z).normalized() }
                 note("middle", isClose ? "" : nil, &m)
@@ -463,9 +482,14 @@ extension SculptSession {
             } else {
                 // Keep the way it was turned, and set its nearest side against the surface.
                 let q = t.rotation
-                let extent = abs(q.rotate(Vec3(half.x, 0, 0)).dot(normal))
-                    + abs(q.rotate(Vec3(0, half.y, 0)).dot(normal)) + abs(q.rotate(Vec3(0, 0, half.z)).dot(normal))
-                t.position = position + normal * (extent * 0.6) - offset(q)
+                let extent = reach(m.object, t, along: normal * -1)
+                // Clay parts sink in a little, to be joined. Furniture doesn't.
+                let isPlace = m.before.floor != nil
+                t.position = position + normal * (extent * (isPlace ? 1 : 0.6)) - offset(q)
+                // Against a wall, it still stands on the floor if the finger points low.
+                if isPlace, let floor = m.before.floor, abs(normal.y) < 0.5 {
+                    t.position.y = max(t.position.y, t.position.y + floor - bottom(m.object, t))
+                }
             }
             if position.x == 0, normal.x == 0 { t.position.x = 0 }
             if !m.isStuck { note("stuck", "", &m) }
@@ -485,9 +509,44 @@ extension SculptSession {
         centerIfClose(&t, &m)
     }
 
+    /// The nearest thing that could hold a shape up: another shape, or the floor.
+    private func supportHit(_ ray: Ray, skipping id: ObjectID) -> SceneHit? {
+        let object = sceneHit(ray, skipping: id)
+        guard let floor = document.scene.floor, ray.direction.y < -1e-4, ray.origin.y > floor else { return object }
+        let distance = (floor - ray.origin.y) / ray.direction.y
+        // Near the horizon the floor runs off to nowhere useful.
+        guard distance < object?.distance ?? .infinity, distance < camera.distance * 3 else { return object }
+        let place = ray.at(distance), up = Vec3(0, 1, 0)
+        return SceneHit(
+            object: Self.floorID, isTwin: false, local: .init(position: place, normal: up, distance: distance),
+            position: place, normal: up, distance: distance)
+    }
+
+    /// Stands for the floor where an object is expected. Never in a scene.
+    private static let floorID = ObjectID()
+
+    /// How far a shape reaches from its middle in one direction, as it is turned and sized.
+    private func reach(_ id: ObjectID, _ t: Transform, along way: Vec3) -> Float {
+        document.meshes[id].map { Self.reach($0, t, along: way) } ?? 0
+    }
+
+    private static func reach(_ mesh: SculptMesh, _ t: Transform, along way: Vec3) -> Float {
+        // Turning the direction once is cheaper than turning every point.
+        let local = t.rotation.inverse.rotate(way) * t.scale
+        let middle = mesh.bounds.center
+        return mesh.positions.reduce(0) { max($0, ($1 - middle).dot(local)) }
+    }
+
+    /// The height of a shape's lowest point.
+    private func bottom(_ id: ObjectID, _ t: Transform) -> Float {
+        guard let mesh = document.meshes[id] else { return t.position.y }
+        return t.matrix.transformPoint(mesh.bounds.center).y - reach(id, t, along: Vec3(0, -1, 0))
+    }
+
     /// The general direction of a surface, so a shape doesn't wobble over small bumps.
     private func steadyNormal(around point: Vec2, _ hit: SceneHit, skipping id: ObjectID) -> Vec3 {
         var sum = hit.normal * 2
+        guard hit.object != Self.floorID else { return hit.normal }
         for step in [Vec2(14, 0), Vec2(-14, 0), Vec2(0, 14), Vec2(0, -14)] {
             guard let other = sceneHit(camera.ray(through: point + step, viewport), skipping: id),
                 other.object == hit.object, other.normal.dot(hit.normal) > 0.3
@@ -506,7 +565,10 @@ extension SculptSession {
         joining = nil
         let box = sceneBounds
         var object = SceneObject(name: document.scene.freeName(shape.rawValue.capitalized), content: .mesh)
-        if !box.isEmpty {
+        if let floor = document.scene.floor {
+            object.mirrors = false
+            object.transform.position = freeSpot(for: mesh.bounds, on: floor)
+        } else if !box.isEmpty {
             let size = max(box.radius * 0.28, 0.02)
             object.transform.scale = Vec3(repeating: size)
             let half = mesh.bounds.size * size * 0.5
@@ -523,7 +585,93 @@ extension SculptSession {
         activeID = object.id
         isOnTwin = false
         isPicked = true
+        // A place is laid out from one view. Only move it if the new shape is out of sight.
+        if document.scene.floor != nil, let spot = camera.project(object.transform.position, viewport),
+            spot.x > 40, spot.x < viewport.size.x - 40, spot.y > viewport.topInset,
+            spot.y < viewport.size.y - viewport.bottomInset
+        { return }
         frameAll(animated: true)
+    }
+
+    /// Where a new shape can stand on the floor: in the middle of the view, or beside what is
+    /// already there.
+    private func freeSpot(for shape: Bounds, on floor: Float) -> Vec3 {
+        let ray = camera.ray(through: viewport.center, viewport)
+        var middle = Vec3.zero
+        if ray.direction.y < -0.05, ray.origin.y > floor {
+            let p = ray.at((floor - ray.origin.y) / ray.direction.y)
+            if p.length < 60 { middle = p }
+        }
+        let half = shape.size * 0.5
+        let taken = document.scene.objects.filter(\.isVisible).map { object in bounds { $0 == object.id } }
+        func isFree(_ p: Vec3) -> Bool {
+            !taken.contains { b in
+                // Something thin and flat underneath, such as a rug or a floor, is no obstacle.
+                b.max.y - floor > 0.25 && abs(p.x - b.center.x) < half.x + b.size.x / 2
+                    && abs(p.z - b.center.z) < half.z + b.size.z / 2
+            }
+        }
+        let rise = half.y - shape.center.y
+        for ring in 0..<12 {
+            for turn in 0..<(ring == 0 ? 1 : ring * 6) {
+                let a = Float(turn) / Float(max(ring * 6, 1)) * 2 * .pi, r = Float(ring) * 0.8
+                let p = Vec3(middle.x + cos(a) * r, 0, middle.z + sin(a) * r)
+                guard isFree(p) else { continue }
+                // On top of a rug or a floor slab, if there is one.
+                let down = sceneHit(Ray(origin: Vec3(p.x, floor + 0.3, p.z), direction: Vec3(0, -1, 0)))
+                return Vec3(p.x, (down?.position.y ?? floor) + rise, p.z)
+            }
+        }
+        return Vec3(middle.x, floor + rise, middle.z)
+    }
+
+    /// Adds a whole piece made elsewhere as one object, at the size it was made.
+    public func place(_ mesh: SculptMesh, name: String, from piece: UUID) {
+        finishStroke()
+        cancelMove()
+        joining = nil
+        var object = SceneObject(
+            name: document.scene.freeName(name), mirrors: document.scene.floor == nil, content: .mesh)
+        object.source = piece
+        if let floor = document.scene.floor {
+            object.transform.position = freeSpot(for: mesh.bounds, on: floor)
+        } else if !sceneBounds.isEmpty {
+            object.transform.position.y = sceneBounds.max.y - mesh.bounds.min.y
+        }
+        var scene = document.scene
+        scene.objects.append(object)
+        document.perform(.group([.mesh(object.id, mesh), .scene(scene)]))
+        mode = .shapes
+        tool = .move
+        activeID = object.id
+        isOnTwin = false
+        isPicked = true
+        frameAll(animated: true)
+    }
+
+    /// The piece the active object was copied from.
+    public var activeSource: UUID? { activeObject?.source }
+
+    /// Swaps in the newest version of every object copied from a piece. Each stays where it
+    /// stands, turned and sized as it was.
+    public func update(from piece: UUID, with mesh: () -> SculptMesh) {
+        finishStroke()
+        cancelMove()
+        var scene = document.scene, changes: [ArtDocument.Change] = []
+        for object in scene.objects where object.source == piece {
+            let new = mesh()
+            var t = object.transform
+            // Keep its feet where they were, if it stood on the floor.
+            if let floor = scene.floor, abs(bottom(object.id, t) - floor) < 0.01 {
+                let low = t.matrix.transformPoint(new.bounds.center).y
+                    - Self.reach(new, t, along: Vec3(0, -1, 0))
+                t.position.y += floor - low
+            }
+            scene[object.id]?.transform = t
+            changes.append(.mesh(object.id, new))
+        }
+        guard !changes.isEmpty else { return }
+        document.perform(.group(changes + [.scene(scene)]))
     }
 
     public var canCopy: Bool { mode == .shapes && isPicked && mesh != nil }
@@ -536,8 +684,10 @@ extension SculptSession {
         var object = SceneObject(
             name: document.scene.freeName(original.name), parent: original.parent,
             transform: original.transform, mirrors: original.mirrors, content: .mesh)
+        object.source = original.source
         let size = mesh.bounds.transformed(by: original.transform.matrix).size
-        object.transform.position += original.mirrors && !document.scene.isPair(id)
+        object.transform.position += document.scene.floor != nil
+            ? Vec3(size.x * 1.1, 0, 0) : original.mirrors && !document.scene.isPair(id)
             ? Vec3(0, size.y * 0.6, 0) : Vec3(0, 0, size.z * 0.6)
         var scene = document.scene
         scene.objects.append(object)
@@ -645,7 +795,7 @@ extension SculptSession {
         // and it stays its own twin.
         let object = SceneObject(
             name: first.name,
-            mirrors: plan.objects.allSatisfy { document.scene[$0]?.mirrors == true }, content: .mesh)
+            mirrors: document.scene.floor == nil && plan.objects.allSatisfy { document.scene[$0]?.mirrors == true }, content: .mesh)
         var scene = document.scene
         let gone = Set(plan.objects)
         let place = scene.objects.firstIndex { gone.contains($0.id) } ?? scene.objects.count

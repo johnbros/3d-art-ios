@@ -389,10 +389,13 @@ public final class SculptSession {
 
     public func frameAll(animated: Bool) {
         guard viewport.size != .zero else { return }
-        let box = sceneBounds
+        var box = sceneBounds
+        let isPlace = document.scene.floor != nil
+        // An empty floor is shown with room for the first few things on it.
+        if isPlace, box.isEmpty { box = Bounds(min: Vec3(-2.5, 0, -2.5), max: Vec3(2.5, 1.5, 2.5)) }
         guard !box.isEmpty else { return }
         hasFramed = true
-        let destination = camera.framing(box, viewport)
+        let destination = camera.framing(box, viewport, isWide: isPlace)
         if animated { fly(to: destination) } else { camera = destination }
     }
 
@@ -407,6 +410,9 @@ public final class SculptSession {
         }
         return box
     }
+
+    /// The object under a place on screen, for tests and for describing the picture.
+    public func object(at point: Vec2) -> ObjectID? { sceneHit(point)?.object }
 
     public func undo() {
         finishStroke()

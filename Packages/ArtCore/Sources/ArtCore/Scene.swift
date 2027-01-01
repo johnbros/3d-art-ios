@@ -15,6 +15,9 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
     /// Keeps left and right alike. An object off to one side gets a live twin on the other.
     /// One standing in the middle is its own twin, and brushes work on both its sides.
     public var mirrors: Bool
+    /// The piece this was copied from, when it was made elsewhere and placed here. The copy
+    /// stays as it is until someone asks for the newer version.
+    public var source: UUID?
     public var content: Content
 
     public enum Content: Equatable, Codable, Sendable {
@@ -47,6 +50,7 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
         isVisible = try c.decode(Bool.self, forKey: .isVisible)
         isLocked = try c.decode(Bool.self, forKey: .isLocked)
         mirrors = try c.decodeIfPresent(Bool.self, forKey: .mirrors) ?? true
+        source = try c.decodeIfPresent(UUID.self, forKey: .source)
         content = try c.decode(Content.self, forKey: .content)
     }
 }
@@ -104,9 +108,20 @@ public struct Lens: Equatable, Codable, Sendable {
 public struct Scene: Equatable, Codable, Sendable {
     public var objects: [SceneObject]
     public var motion: Motion
+    /// How high the floor is, in a piece that is a place rather than a single thing. Shapes
+    /// rest on it, and nothing is mirrored unless asked, because rooms aren't.
+    public var floor: Float?
 
-    public init(objects: [SceneObject] = [], motion: Motion = Motion()) {
-        self.objects = objects; self.motion = motion
+    public init(objects: [SceneObject] = [], motion: Motion = Motion(), floor: Float? = nil) {
+        self.objects = objects; self.motion = motion; self.floor = floor
+    }
+
+    /// Anything added after the first version of the file has a value to fall back on.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        objects = try c.decode([SceneObject].self, forKey: .objects)
+        motion = try c.decode(Motion.self, forKey: .motion)
+        floor = try c.decodeIfPresent(Float.self, forKey: .floor)
     }
 
     public subscript(id: ObjectID) -> SceneObject? {

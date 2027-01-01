@@ -73,7 +73,9 @@ import Testing
     @Test func everyShapeSurvivesAtSeveralSizes() throws {
         for shape in StartingShape.allCases {
             let source = Fuse.Source(mesh: shape.makeMesh(detail: 16))
-            for cell: Float in [0.13, 0.071, 0.05] {
+            // A board is too thin for the coarsest grid to measure well.
+            let isThin = shape == .slab || shape == .wall
+            for cell: Float in isThin ? [0.05, 0.03] : [0.13, 0.071, 0.05] {
                 let mesh = try #require(Fuse.fuse([source], cell: cell))
                 let report = mesh.edgeReport
                 #expect(report.borders == 0 && report.crowded == 0 && report.flipped == 0, "\(shape) \(cell)")

@@ -9,6 +9,10 @@ import Glibc
 /// them.
 public enum StartingShape: String, CaseIterable, Codable, Sendable {
     case ball, egg, block, tube, cone, ring
+    /// Thin and lying down, for floors, tables and shelves.
+    case slab
+    /// Thin and standing up.
+    case wall
 
     /// - Parameter detail: faces along one edge of the cube the shape is folded from.
     public func makeMesh(detail: Int = 64) -> Mesh {
@@ -37,6 +41,10 @@ public enum StartingShape: String, CaseIterable, Codable, Sendable {
             return Self.foldedCube(n) { Self.turned($0, topRadius: 0.12) }
         case .ring:
             return Self.ring(around: n * 4, across: max(8, n * 3 / 2))
+        case .slab:
+            return Self.board(SIMD3(n, max(2, n / 10), n), half: Vec3(1, 0.1, 1))
+        case .wall:
+            return Self.board(SIMD3(n, n, max(2, n / 10)), half: Vec3(1, 1, 0.1))
         }
     }
 
@@ -102,6 +110,45 @@ public enum StartingShape: String, CaseIterable, Codable, Sendable {
                             k[axis] = side * Int32(n)
                             k[(axis + 1) % 3] = Int32(2 * (u + du) - n)
                             k[(axis + 2) % 3] = Int32(2 * (v + dv) - n)
+                            return k
+                        }
+                        let q = [point(key(0, 0)), point(key(1, 0)), point(key(1, 1)), point(key(0, 1))]
+                        corners += side > 0 ? q : q.reversed()
+                    }
+                }
+            }
+        }
+        let faces = corners.count / 4
+        return Mesh(
+            positions: positions, faceOffsets: (0...faces).map { UInt32($0 * 4) }, corners: corners)
+    }
+
+    /// A flat box with softened edges, and faces of even size on every side.
+    private static func board(_ count: SIMD3<Int>, half: Vec3) -> Mesh {
+        var index: [SIMD3<Int>: UInt32] = [:]
+        var positions: [Vec3] = [], corners: [UInt32] = []
+        let round: Float = 0.03
+        func point(_ k: SIMD3<Int>) -> UInt32 {
+            if let i = index[k] { return i }
+            let i = UInt32(positions.count)
+            index[k] = i
+            // Whole numbers up to here, so opposite points are exact negatives.
+            let share = Vec3(
+                Float(2 * k.x - count.x) / Float(count.x), Float(2 * k.y - count.y) / Float(count.y),
+                Float(2 * k.z - count.z) / Float(count.z))
+            let p = share * half
+            let inner = pointwiseMin(pointwiseMax(p, Vec3(repeating: round) - half), half - round)
+            positions.append(inner + (p - inner).normalized(or: .zero) * round)
+            return i
+        }
+        for axis in 0..<3 {
+            let a = (axis + 1) % 3, b = (axis + 2) % 3
+            for side in [0, count[axis]] {
+                for v in 0..<count[b] {
+                    for u in 0..<count[a] {
+                        func key(_ du: Int, _ dv: Int) -> SIMD3<Int> {
+                            var k = SIMD3<Int>()
+                            k[axis] = side; k[a] = u + du; k[b] = v + dv
                             return k
                         }
                         let q = [point(key(0, 0)), point(key(1, 0)), point(key(1, 1)), point(key(0, 1))]
