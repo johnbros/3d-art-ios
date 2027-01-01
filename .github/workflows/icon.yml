@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency:
   group: icon
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   looks:
     runs-on: xcode-27
@@ -16,8 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: |
-          tool=$(find "$DEVELOPER_DIR" -name ictool | head -1); echo "$tool"
-          "$tool" --help || true
+          tool="$DEVELOPER_DIR/Contents/Applications/Icon Composer.app/Contents/Executables/ictool"
+          [ -x "$tool" ] || tool=$(find "$DEVELOPER_DIR/Contents" -path "*Icon Composer*" -name ictool | head -1)
+          echo "using $tool"; "$tool" --help || true
           mkdir -p out
           for r in Default Dark ClearLight ClearDark TintedLight TintedDark; do
             "$tool" App/AppIcon.icon --export-image --output-file out/$r.png --platform iOS --rendition $r --width 512 --height 512 --scale 1 || echo "failed $r"
@@ -27,24 +28,3 @@ jobs:
           mkdir -p compiled
           xcrun actool App/AppIcon.icon --compile compiled --platform iphoneos --minimum-deployment-target 27.0 --app-icon AppIcon --output-partial-info-plist compiled/p.plist --errors --warnings --notices || true
           ls -l compiled; cat compiled/p.plist || true
-  home:
-    runs-on: xcode-27
-    timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app
-    steps:
-      - uses: actions/checkout@v7
-      - run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
-      - run: |
-          set -o pipefail
-          xcodebuild build-for-testing -project Art3D.xcodeproj -scheme Art3D -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet
-          find build/Build/Products -maxdepth 3 -name '*.app' -exec ls {} \;
-      - run: |
-          xcrun simctl boot 'iPhone 18 Pro' || true
-          xcrun simctl bootstatus 'iPhone 18 Pro' -b
-          for look in light dark; do
-            xcrun simctl ui 'iPhone 18 Pro' appearance $look; sleep 3
-            xcodebuild test-without-building -project Art3D.xcodeproj -scheme Art3D -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' -derivedDataPath build -resultBundlePath build/$look.xcresult -only-testing:Art3DUITests/IconUITests || true
-            xcrun simctl io 'iPhone 18 Pro' screenshot home-$look.png
-            echo "picture home-$look.png $(base64 -i home-$look.png)"
-          done

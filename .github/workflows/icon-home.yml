@@ -1,0 +1,29 @@
+name: Icon on the Home Screen
+on:
+  push:
+    branches: [claude/app-icon-2p4hnf]
+    paths: [.github/workflows/icon-home.yml, App/AppIcon.icon/**]
+permissions:
+  contents: read
+jobs:
+  home:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    steps:
+      - uses: actions/checkout@v7
+      - run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Art3D.xcodeproj -scheme Art3D -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet
+          find build/Build/Products -maxdepth 3 -name '*.app' -exec ls {} \;
+      - run: |
+          xcrun simctl boot 'iPhone 18 Pro' || true
+          xcrun simctl bootstatus 'iPhone 18 Pro' -b
+          for look in light dark; do
+            xcrun simctl ui 'iPhone 18 Pro' appearance $look; sleep 3
+            xcodebuild test-without-building -project Art3D.xcodeproj -scheme Art3D -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' -derivedDataPath build -resultBundlePath build/$look.xcresult -only-testing:Art3DUITests/IconUITests || true
+            xcrun simctl io 'iPhone 18 Pro' screenshot home-$look.png
+            echo "picture home-$look.png $(base64 -i home-$look.png)"
+          done
