@@ -18,9 +18,9 @@ enum Lesson: String, CaseIterable {
     var text: String {
         switch self {
         case .sculpt: "Drag on the clay to shape it"
-        case .turn: "Drag beside the clay to turn it"
+        case .turn: "Drag beside the clay to turn it, or use the Turn dial"
         case .moveView: "Pinch to get closer. Drag with two fingers to slide."
-        case .size: "Drag the Size dial up or down to change the brush"
+        case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"
         case .undo: "Tap with two fingers, or tap the arrow, to undo"
         }
@@ -87,7 +87,7 @@ struct LessonCard: View {
         }
         .padding(.leading, 16)
         .padding(.trailing, 10)
-        .padding(.vertical, 5)
+        .padding(.vertical, 9)
         .glassEffect(.regular, in: .capsule)
         .id(lesson)
         .transition(.blurReplace)

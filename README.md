@@ -27,14 +27,18 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | To do this | Do that |
 | --- | --- |
 | Sculpt | Drag on the model |
-| Turn the model | Drag beside it, or drag the globe dial |
+| Turn the model | Drag beside it, or drag the Turn dial |
 | Slide and zoom | Two fingers |
 | Move in on a spot | Double tap it |
-| See the whole model | Double tap beside it, or tap the globe dial |
+| See the whole model | Double tap beside it, or tap the Turn dial |
 | Undo, redo | Two-finger tap, three-finger tap, or the buttons |
-| Brush size | Drag the brush dial up or down |
-| Brush strength | Drag the brush dial sideways |
-| Add or dig | Tap the brush dial |
+| Brush size | Drag the Size dial up or down |
+| Brush strength | Drag the Size dial sideways |
+| Add or dig | Tap the Size dial |
+| Make room for finer marks | Finer |
+
+The app teaches these one at a time the first time you open it. To see that again, choose
+Show me how in the More menu.
 
 While you sculpt, a bubble above your finger shows what the finger covers.
 

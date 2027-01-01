@@ -28,8 +28,13 @@ final class Studio {
     }
 
     var kind: BrushKind = .build {
-        didSet { session.kind = kind }
+        didSet {
+            session.kind = kind
+            if explained.insert(kind).inserted { tell(kind.explanation) }
+        }
     }
+    /// Brushes that have already said what they do since the app opened.
+    @ObservationIgnored private var explained: Set<BrushKind> = [.build]
     /// The brush in hand.
     var brush: Brush {
         get {
