@@ -210,28 +210,4 @@ final class ShapesUITests: XCTestCase {
         sleep(1)
         keepPicture("r11 back in the room")
     }
-
-    // MARK: Hands
-
-    @MainActor private func addShape(_ name: String, _ app: XCUIApplication) {
-        app.buttons["add"].tap()
-        XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
-        app.buttons[name].tap()
-        sleep(2)
-    }
-
-    @MainActor private func use(_ tool: String, _ app: XCUIApplication) { app.buttons["tool-\(tool)"].tap() }
-
-    /// Colors the picked shape, then taps outside the swatches to put them away.
-    @MainActor private func color(_ name: String, _ app: XCUIApplication, _ finger: Finger, keeping picture: String? = nil) {
-        app.buttons["color"].tap()
-        let swatch = app.buttons["color-\(name)"]
-        XCTAssertTrue(swatch.waitForExistence(timeout: 5))
-        swatch.tap()
-        sleep(1)
-        if let picture { keepPicture(picture) }
-        finger.place(0.5, 0.23).tap()
-        sleep(1)
-        XCTAssertFalse(swatch.exists)
-    }
 }

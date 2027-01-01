@@ -47,6 +47,8 @@ struct StudioScreen: View {
         .sheet(isPresented: $studio.isChoosingPiece) { Gallery(studio: studio, choose: studio.place) }
         .sheet(item: $studio.outgoing) { ShareSheet(url: $0.url).presentationDetents([.medium, .large]).ignoresSafeArea() }
         .quickLookPreview($studio.preview)
+        .sheet(isPresented: $studio.showsBlender) { BlenderSheet(studio: studio) }
+        .sheet(item: $studio.merging) { MergeSheet(studio: studio, merging: $0).interactiveDismissDisabled() }
         .alert(
             "Something went wrong",
             isPresented: Binding(get: { studio.message != nil }, set: { if !$0 { studio.message = nil } })
@@ -101,6 +103,7 @@ struct StudioScreen: View {
                     Menu {
                         Button("3D model", systemImage: "rotate.3d", action: studio.sendModel)
                         Button("Picture", systemImage: "photo", action: studio.sendPicture)
+                        Button("Blender", systemImage: "desktopcomputer") { studio.showsBlender = true }
                         Divider()
                         Button("See it in real life", systemImage: "arkit", action: studio.showInRoom)
                     } label: {

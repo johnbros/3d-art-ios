@@ -49,6 +49,8 @@ final class Studio {
     var showsGallery = false
     /// Choosing something already made, to put in this piece.
     var isChoosingPiece = false
+    var merging: Merging?
+    var showsBlender = false
 
     struct Readout: Equatable {
         var framesPerSecond: Int
@@ -627,6 +629,91 @@ final class Studio {
         }
     }
 
+    /// Saves the piece as a file for Blender. Its add-on updates what is already there.
+    func fileForBlender() async -> URL? {
+        session.finishTouch()
+        let document = session.document
+        let objects = document.scene.objects.filter(\.isVisible).compactMap { object in
+            document.meshes[object.id].map { (object: object, mesh: $0.snapshot()) }
+        }
+        do {
+            return try await Sending.exchange(
+                piece: pieceID, title: library.title(of: pieceID), floor: document.scene.floor, objects: objects)
+        } catch {
+            message = "The file couldn't be made: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    /// A file arrived, from Blender or from someone else's phone.
+    func receive(_ url: URL) async {
+        // Opening the app with a file can come before the first piece is on screen.
+        while !isOpen { try? await Task.sleep(for: .milliseconds(50)) }
+        await working?.value
+        let mayRead = url.startAccessingSecurityScopedResource()
+        defer { if mayRead { url.stopAccessingSecurityScopedResource() } }
+        let arrived: Exchange
+        do { arrived = try await Self.read(url) } catch {
+            message = switch error as? ArtStore.Failure {
+            case .tooNew: "That file comes from a newer version of the app. Update this one to open it."
+            default: "That file couldn't be opened. It may be damaged, or not a 3D Art piece."
+            }
+            return
+        }
+        showsGallery = false
+        showsBlender = false
+        if library.shelf.piece(arrived.piece)?.deleted != nil { library.change { $0.restore(piece: arrived.piece) } }
+        guard library.shelf.piece(arrived.piece) != nil else {
+            // Nothing here to match it with, so it becomes a piece of its own.
+            await change { await self.load(arrived) }
+            return
+        }
+        if pieceID != arrived.piece { await open(arrived.piece) }
+        // It stays closed if the piece on screen couldn't be saved first.
+        guard isOpen, pieceID == arrived.piece else { return }
+        let plan = session.document.planMerge(arrived)
+        if plan.isEmpty { return tell("\(arrived.title) is already up to date.", for: 4) }
+        if plan.conflicts.isEmpty { finishMerge(plan) } else { merging = Merging(plan: plan, title: arrived.title) }
+    }
+
+    /// Blender's changes and this phone's, with questions about shapes changed in both.
+    struct Merging: Identifiable {
+        let id = UUID()
+        var plan: MergePlan
+        var title: String
+    }
+
+    func finishMerge(_ plan: MergePlan) {
+        merging = nil
+        guard command({ session in
+            session.finishTouch()
+            session.document.merge(plan)
+            session.refreshAfterMerge()
+        }) else { return }
+        let changed = plan.changedCount + plan.conflicts.count { $0.keep != .phone }
+        let parts = [
+            changed > 0 ? "\(changed) updated" : nil, plan.added.isEmpty ? nil : "\(plan.added.count) new",
+            plan.removed.isEmpty ? nil : "\(plan.removed.count) removed",
+        ].compactMap(\.self)
+        tell(parts.isEmpty ? "Kept this phone's version" : "From Blender: " + parts.joined(separator: ", ") + ". Undo takes it back.", for: 5)
+    }
+
+    private func load(_ arrived: Exchange) async {
+        library.change { $0.addPiece(arrived.piece, title: arrived.title) }
+        let document = ArtDocument(scene: ArtCore.Scene(floor: arrived.floor))
+        document.merge(document.planMerge(arrived.asNew))
+        use(SculptSession(document: document), as: arrived.piece,
+            savedIn: ArtStore(folder: library.shelf.place(of: arrived.piece)))
+        mode = .shapes
+        savedRevision = -1
+        save()
+        tell("\(arrived.title) is in My art", for: 4)
+    }
+
+    @concurrent nonisolated private static func read(_ url: URL) async throws -> Exchange {
+        try Exchange(reading: Data(contentsOf: url))
+    }
+
     func sendPicture() {
         session.finishTouch()
         guard let image = takePicture(1500, 1500) else { return tell("There is nothing to send yet.") }
@@ -634,6 +721,8 @@ final class Studio {
             message = "The picture couldn't be made: \(error.localizedDescription)"
         }
     }
+
+    var title: String { library.title(of: pieceID) }
 
     var canAddDetail: Bool { triangleCount > 0 && triangleCount * 4 <= SculptSession.triangleLimit }
 

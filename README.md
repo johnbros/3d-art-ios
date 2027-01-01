@@ -52,10 +52,19 @@ Show me how in the More menu.
 
 While you sculpt, a bubble above your finger shows what the finger covers.
 
+## Blender
+
+Send, Blender lists the three steps: put the add-on in Blender (it comes inside the app), send a
+piece, and bring it back. In Blender the add-on adds 3D Art piece to File, Import and to File,
+Export, and a 3D Art tab beside the 3D view. Sending a piece again updates the shapes already
+there and keeps their modifiers, rigs and weights. Made for Blender 4.2 and later, and tested on
+5.3.
+
 ## What is where
 
 - `Packages/ArtCore`: the shared 3D core. No Apple frameworks, so its tests run anywhere:
   `swift test --package-path Packages/ArtCore`. To time it:
   `swift run -c release --package-path Packages/ArtCore ArtBench`.
+- `Blender`: the add-on, and tests that run it in real Blender.
 - `App`: the screen, the controls, and the Metal renderer.
 - `UITests`: uses the app like a finger would, in the simulator, and keeps pictures.

@@ -1,0 +1,70 @@
+import ArtCore
+import Foundation
+
+// The phone's half of the Blender round trip, for Blender/tests/round_trip.py.
+//
+//   ArtExchange make FILE           writes a sample piece, always the same one
+//   ArtExchange merge FILE          opens FILE as the phone would, over the sample, and says
+//                                   what came of it, as JSON
+
+func sample() -> (ArtDocument, piece: UUID) {
+    func id(_ n: Int) -> UUID { UUID(uuidString: "00000000-0000-4000-8000-00000000000\(n)")! }
+    let head = SceneObject(id: id(1), name: "Head", content: .mesh)
+    let horn = SceneObject(
+        id: id(2), name: "Horn",
+        transform: Transform(
+            position: Vec3(0.55, 1.05, 0.1), rotation: Quat(angle: -0.5, axis: Vec3(0.2, 0.1, 1)),
+            scale: Vec3(0.2, 0.45, 0.22)),
+        content: .mesh)
+    let hat = SceneObject(
+        id: id(3), name: "Hat", transform: Transform(position: Vec3(0, 1.4, -0.2), scale: Vec3(0.5, 0.3, 0.5)),
+        mirrors: false, content: .mesh)
+    var mesh = StartingShape.ball.makeMesh(detail: 20)
+    // Every kind of data, different on every point, so nothing can be mixed up unnoticed.
+    for i in mesh.positions.indices {
+        mesh.positions[i] += mesh.positions[i] * (0.05 * sin(Float(i)))
+        mesh.colors[i] = PointColor(UInt8(i % 256), UInt8(i * 7 % 256), UInt8(i * 13 % 256), 255)
+        mesh.surfaces[i] = PointSurface(
+            roughness: UInt8(i * 3 % 256), metallic: UInt8(i * 5 % 256), mask: UInt8(i * 11 % 256),
+            clearness: UInt8(i * 17 % 256))
+    }
+    return (
+        ArtDocument(
+            scene: Scene(objects: [head, horn, hat]),
+            meshes: [
+                head.id: SculptMesh(mesh), horn.id: SculptMesh(StartingShape.cone.makeMesh(detail: 10)),
+                hat.id: SculptMesh(StartingShape.tube.makeMesh(detail: 10)),
+            ]),
+        id(9))
+}
+
+let arguments = CommandLine.arguments
+guard arguments.count == 3 else {
+    print("Use: ArtExchange make FILE, or ArtExchange merge FILE")
+    exit(2)
+}
+let url = URL(fileURLWithPath: arguments[2])
+let (document, piece) = sample()
+if arguments[1] == "make" {
+    try Exchange.file(
+        piece: piece, title: "Sample",
+        objects: document.scene.objects.map { ($0, document.meshes[$0.id]!.snapshot()) }
+    ).write(to: url)
+} else {
+    let exchange = try Exchange(reading: Data(contentsOf: url))
+    let plan = document.planMerge(exchange)
+    document.merge(plan)
+    let objects = document.scene.objects.map { object -> [String: Any] in
+        let b = document.meshes[object.id]!.bounds, p = object.transform.position
+        return [
+            "id": object.id.uuidString, "name": object.name, "mirrors": object.mirrors,
+            "points": document.meshes[object.id]!.pointCount, "position": [p.x, p.y, p.z].map(Double.init),
+            "top": Double(b.max.y), "fingerprint": Int(Exchange.fingerprint(document.meshes[object.id]!.makeMesh())),
+        ]
+    }
+    let report: [String: Any] = [
+        "samePiece": exchange.piece == piece, "changed": plan.changedCount, "added": plan.added.count,
+        "removed": plan.removed.count, "conflicts": plan.conflicts.count, "objects": objects,
+    ]
+    print(String(decoding: try JSONSerialization.data(withJSONObject: report, options: .sortedKeys), as: UTF8.self))
+}

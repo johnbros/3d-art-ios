@@ -11,6 +11,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "ArtCore"),
+        .executableTarget(name: "ArtExchange", dependencies: ["ArtCore"]),
         .executableTarget(name: "ArtBench", dependencies: ["ArtCore"]),
         .testTarget(name: "ArtCoreTests", dependencies: ["ArtCore"]),
     ]
