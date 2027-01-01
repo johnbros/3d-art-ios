@@ -13,6 +13,12 @@ import Testing
 
     private func content(_ d: ArtDocument) -> [ObjectID: Mesh] { d.meshes.mapValues { $0.makeMesh() } }
 
+    @Test func aCopyOfACopyCountsOn() {
+        var scene = Scene()
+        for _ in 0..<3 { scene.objects.append(SceneObject(name: scene.freeName(scene.objects.last?.name ?? "Ball"), content: .mesh)) }
+        #expect(scene.objects.map(\.name) == ["Ball", "Ball 2", "Ball 3"])
+    }
+
     @Test func undoAndRedoWalkThroughEveryState() {
         let document = ArtDocument(shape: .ball, detail: 20)
         let id = document.scene.objects[0].id

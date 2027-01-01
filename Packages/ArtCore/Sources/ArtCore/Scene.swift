@@ -201,6 +201,9 @@ extension Scene {
     public func freeName(_ base: String) -> String {
         let taken = Set(objects.map(\.name))
         if !taken.contains(base) { return base }
+        // A copy of "Ball 2" is "Ball 3", not "Ball 2 2".
+        let words = base.split(separator: " ")
+        let base = words.count > 1 && words.last!.allSatisfy(\.isNumber) ? words.dropLast().joined(separator: " ") : base
         return (2...).lazy.map { "\(base) \($0)" }.first { !taken.contains($0) }!
     }
 }

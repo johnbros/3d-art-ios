@@ -37,7 +37,7 @@ extension Color {
 extension PointColor {
     init(_ color: Color) {
         let c = color.resolve(in: EnvironmentValues())
-        func byte(_ v: Float) -> UInt8 { UInt8(min(max(v, 0), 1) * 255 + 0.5) }
+        func byte(_ v: Float) -> UInt8 { UInt8(Swift.min(Swift.max(v, 0), 1) * 255 + 0.5) }
         self.init(byte(c.red), byte(c.green), byte(c.blue), 255)
     }
 }
