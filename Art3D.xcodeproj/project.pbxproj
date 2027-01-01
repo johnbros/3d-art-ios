@@ -168,6 +168,7 @@
 			buildSettings = {
 				PRODUCT_BUNDLE_IDENTIFIER = "app.art3d.dev$(DEVELOPMENT_TEAM).uitests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
 				TEST_TARGET_NAME = Art3D;
 			};
 			name = Debug;
@@ -177,6 +178,7 @@
 			buildSettings = {
 				PRODUCT_BUNDLE_IDENTIFIER = "app.art3d.dev$(DEVELOPMENT_TEAM).uitests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
 				TEST_TARGET_NAME = Art3D;
 			};
 			name = Release;
