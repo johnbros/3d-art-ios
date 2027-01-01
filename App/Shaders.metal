@@ -20,7 +20,9 @@ struct FrameUniforms {
     float4 circle;  // center and radius in pixels; radius 0 draws everywhere
     float4 look;    // x: how far to fade into the background, y: outline width, zw: picture size in pixels
     float4 tint;    // outline color
-    float4 floor;   // x: height, y: spacing of the lines, z: how far they reach
+    float4 floor;   // x: height, y: spacing of the lines, z: how far they reach, w: 1 for a solid floor
+    float4x4 sunFromWorld;
+    float4 sun;     // xyz: the way to the light, w: size of one sample of its shadows, 0 for none
 };
 
 struct RingUniforms {
@@ -59,6 +61,36 @@ vertex ModelPoint modelVertex(
     return out;
 }
 
+// MARK: Shadows
+
+// What the sun sees. Drawn first, to know later what is in the way of it.
+vertex float4 sunVertex(
+    uint id [[vertex_id]],
+    device const PackedVertex *points [[buffer(0)]],
+    constant FrameUniforms &frame [[buffer(1)]])
+{
+    return frame.sunFromWorld * (frame.worldFromObject * float4(float3(points[id].position), 1));
+}
+
+// How much of the sun reaches a place, from 0 to 1, with a soft edge.
+static float sunlight(float3 world, float3 normal, constant FrameUniforms &frame, depth2d<float> shadows)
+{
+    if (frame.sun.w <= 0) { return 1; }
+    constexpr sampler nearer(filter::linear, address::clamp_to_edge, compare_func::less_equal);
+    // A step off the surface, so it doesn't shade itself.
+    float4 p = frame.sunFromWorld * float4(world + normal * frame.sun.w * 2.5, 1);
+    float2 place = float2(p.x, -p.y) * 0.5 + 0.5;
+    float2 pixel = 1.0 / float2(shadows.get_width(), shadows.get_height());
+    float sum = 0;
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) {
+            sum += shadows.sample_compare(nearer, place + (float2(x, y) - 1.5) * 1.8 * pixel, p.z - 0.0005);
+        }
+    }
+    // Sides that face away from the sun are in their own shade.
+    return min(sum / 16, smoothstep(-0.02, 0.22, dot(normal, frame.sun.xyz)));
+}
+
 static void clipToCircle(float2 pixel, float4 circle)
 {
     if (circle.z > 0 && distance(pixel, circle.xy) > circle.z) { discard_fragment(); }
@@ -66,7 +98,9 @@ static void clipToCircle(float2 pixel, float4 circle)
 
 // Studio light that stays with the viewer, so a form always reads the same way however the
 // model is turned.
-fragment float4 modelFragment(ModelPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]])
+fragment float4 modelFragment(
+    ModelPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]],
+    depth2d<float> shadows [[texture(0)]])
 {
     clipToCircle(in.position.xy, frame.circle);
     float3 n = normalize(in.normal);
@@ -77,6 +111,10 @@ fragment float4 modelFragment(ModelPoint in [[stage_in]], constant FrameUniforms
     float key = saturate((dot(n, l) + 0.15) / 1.15);
     float sky = dot(n, frame.up.xyz) * 0.5 + 0.5;
     float3 fill = mix(float3(0.10, 0.085, 0.08), float3(0.26, 0.30, 0.38), sky);
+    // In a place, a sun that stays put throws shadows, to show what stands on what.
+    float sun = sunlight(in.world, n, frame, shadows);
+    key *= mix(0.42, 1.0, sun);
+    fill *= mix(0.72, 1.0, sun);
     float3 light = float3(1.0, 0.95, 0.88) * key * 1.05 + fill;
 
     float roughness = clamp(in.surface.x, 0.08, 1.0);
@@ -110,6 +148,8 @@ vertex float4 outlineVertex(
     out *= frame.look.zw;
     float size = length(out);
     if (size > 1e-6) { place.xy += out / size * frame.look.y * 2 / frame.look.zw * place.w; }
+    // A touch nearer, so the floor or wall it rests against doesn't hide the line.
+    place.z *= 1.004;
     return place;
 }
 
@@ -137,7 +177,9 @@ vertex FloorPoint floorVertex(uint id [[vertex_id]], constant FrameUniforms &fra
 
 // Faint squares to stand on, so near and far can be told apart. They fade with distance and
 // when seen from below.
-fragment float4 floorFragment(FloorPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]])
+fragment float4 floorFragment(
+    FloorPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]],
+    depth2d<float> shadows [[texture(0)]])
 {
     clipToCircle(in.position.xy, frame.circle);
     float2 place = in.world.xz / frame.floor.y;
@@ -154,7 +196,8 @@ fragment float4 floorFragment(FloorPoint in [[stage_in]], constant FrameUniforms
         // A real floor: a soft surface, and no mirror line, since a room has no middle.
         float ground = 0.55 * fade;
         float3 surface = mix(float3(0.075, 0.08, 0.10), float3(0.30, 0.33, 0.40), line * 0.5);
-        return float4(surface, ground);
+        float shade = (1 - sunlight(in.world, float3(0, 1, 0), frame, shadows)) * saturate(sight.y * 4);
+        return float4(mix(surface, float3(0.012, 0.013, 0.018), shade), max(ground, shade * 0.6));
     }
     return float4(color, max(line * 0.20, middle * 0.55) * fade);
 }

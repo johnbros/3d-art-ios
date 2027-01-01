@@ -4,14 +4,16 @@ import SwiftUI
 /// The few things worth knowing, one at a time. Each goes away by being done, so nobody has
 /// to read a page of instructions or remember it.
 enum Lesson: String, CaseIterable {
-    case sculpt, turn, moveView, size, dig, undo
-    case addShape, moveShape, turnAndSize, join
+    case sculpt, addShape, moveShape
+    case turn, moveView, size, dig, undo
+    case turnAndSize, join
 
     /// Where it is taught.
-    var mode: SculptSession.Mode {
+    var modes: [SculptSession.Mode] {
         switch self {
-        case .sculpt, .turn, .moveView, .size, .dig, .undo: .sculpt
-        case .addShape, .moveShape, .turnAndSize, .join: .shapes
+        case .turn: [.shapes, .sculpt]
+        case .sculpt, .moveView, .size, .dig, .undo: [.sculpt]
+        case .addShape, .moveShape, .turnAndSize, .join: [.shapes]
         }
     }
 
@@ -28,15 +30,15 @@ enum Lesson: String, CaseIterable {
     var text: String {
         switch self {
         case .sculpt: "Drag on the clay to shape it"
-        case .turn: "Drag beside the clay to turn it, or use the View dial"
+        case .turn: "Drag an empty spot, or the View dial, to look from another side"
         case .moveView: "Pinch to get closer. Drag with two fingers to slide."
         case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"
         case .undo: "Tap with two fingers, or tap the arrow, to undo"
-        case .addShape: "Tap Add to bring in a shape, or something you made"
+        case .addShape: "Tap Add to bring in another shape"
         case .moveShape: "Drag a shape where you want it. It settles on what it touches."
-        case .turnAndSize: "Tap Turn or Size, then drag the shape or its handles"
-        case .join: "Tap Join to make shapes that touch one piece of clay"
+        case .turnAndSize: "Tap Turn or Size. Drag the shape itself, or a handle for one direction."
+        case .join: "Like how it looks? Tap Join to make it one piece of clay."
         }
     }
 
@@ -82,7 +84,7 @@ struct LessonCard: View {
                 .foregroundStyle(.orange)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 5) {
-                Text(lesson == .addShape && studio.isScene ? "Tap Add to bring in a room, a shape, or something you made" : lesson.text)
+                Text(lesson == .addShape && studio.isScene ? "Tap Add for a room, a shape, or something from My art" : lesson.text)
                     .font(.subheadline.weight(.medium))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("lesson")

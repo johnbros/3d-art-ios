@@ -32,6 +32,7 @@ final class Studio {
     private(set) var measure: SculptSession.Measure?
     private(set) var snapCount = 0
     private(set) var mirror = true
+    private(set) var color = Mesh.clayColor
     private(set) var isScene = false
     /// Whether the picked shape is one that fingers leave where it is.
     private(set) var isKeptStill = false
@@ -64,6 +65,7 @@ final class Studio {
     }
     /// Brushes that have already said what they do since the app opened.
     @ObservationIgnored private var explained: Set<BrushKind> = [.build]
+    @ObservationIgnored private var hasExplainedTwins = false
     /// The brush in hand.
     var brush: Brush {
         get {
@@ -404,11 +406,17 @@ final class Studio {
         update(\.joinCount, session.joining?.count)
         update(\.activeName, session.activeObject?.name ?? "")
         update(\.mirror, session.mirror)
+        update(\.color, session.color)
         update(\.isKeptStill, session.isPicked && session.mode == .shapes && session.isKeptStill)
         update(\.isScene, session.document.scene.floor != nil)
         update(\.activeSource, session.activeObject.flatMap { object in
             object.source.map { Source(id: $0, changed: object.sourceChanged ?? .distantPast) }
         })
+        // The first time one shape turns into two, say why.
+        if !hasExplainedTwins, mode == .shapes, !session.isMoving, session.canUndo, session.document.scene.isPair(session.activeID) {
+            hasExplainedTwins = true
+            tell("Mirror made one for the other side too. Tap Mirror for just one.", for: 5)
+        }
         update(\.measure, session.measure)
         update(\.snapCount, session.snapCount)
         update(\.handles, session.isMoving && session.heldHandle == nil ? [] : session.handles)
@@ -443,8 +451,8 @@ final class Studio {
         return lessons.first { !learned.contains($0) }
     }
 
-    /// The ones for what is being done now.
-    var lessons: [Lesson] { Lesson.allCases.filter { $0.mode == mode } }
+    /// The ones for what is being done now. Joining is for building one thing, not for furniture.
+    var lessons: [Lesson] { Lesson.allCases.filter { $0.modes.contains(mode) && !(isScene && $0 == .join) } }
 
     func learn(_ lesson: Lesson) {
         guard !learned.contains(lesson) else { return }
@@ -524,6 +532,8 @@ final class Studio {
             self.tell("The room stays put. Tap Add again for furniture.", for: 4)
         }
     }
+
+    func paint(_ color: PointColor) { command { $0.color = color } }
 
     func keepStill(_ isOn: Bool) {
         guard command({ $0.isKeptStill = isOn }) else { return }

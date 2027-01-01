@@ -23,6 +23,8 @@ public final class ArtDocument {
 
     public enum Change {
         case sculpt(ObjectID, SculptDelta)
+        /// Gives every point of an object's mesh its color.
+        case color(ObjectID, [PointColor])
         /// Gives an object a whole new mesh, or takes its mesh away.
         case mesh(ObjectID, SculptMesh?)
         case scene(Scene)
@@ -32,6 +34,7 @@ public final class ArtDocument {
         var byteCount: Int {
             switch self {
             case .sculpt(_, let delta): delta.byteCount
+            case .color(_, let colors): colors.count * 4
             case .mesh(_, let mesh): mesh?.approximateByteCount ?? 0
             case .scene(let scene): scene.objects.count * 512
             case .group(let changes): changes.reduce(0) { $0 + $1.byteCount }
@@ -105,6 +108,11 @@ public final class ArtDocument {
         case .sculpt(let id, let delta):
             guard let mesh = meshes[id] else { return change }
             return .sculpt(id, SculptDelta(pieces: mesh.exchange(delta.pieces)))
+        case .color(let id, let colors):
+            guard let mesh = meshes[id], mesh.pointCount == colors.count else { return change }
+            let old = mesh.colors
+            mesh.recolor(colors)
+            return .color(id, old)
         case .mesh(let id, let mesh):
             let old = meshes[id]
             meshes[id] = mesh

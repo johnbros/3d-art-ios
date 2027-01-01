@@ -38,8 +38,9 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Add or dig | Tap the Size dial |
 | Make room for finer marks | Finer |
 | Add a shape, or something you made | Shapes, then Add |
-| Start a room, with a floor and two walls | My art, New, Empty scene, then Add, Room |
+| Start a room, with a floor and two walls | My art, New, Room or scene, then Add, Room |
 | Move, turn or size a shape | Pick the tool, then drag the shape or a handle |
+| Color a shape | Color |
 | Stop a shape from being moved by accident | More, Keep this shape still |
 | Make touching shapes one piece of clay | Join |
 | Start a new piece or scene, or a project | My art |

@@ -65,13 +65,29 @@ public enum USDWriter {
         var names = Names()
         var materials: [PointColor: String] = [:]
         for (part, mesh) in baked {
-            let color = mesh.colors.first ?? Mesh.clayColor
-            let material = materials[color] ?? "Surface\(materials.count + 1)"
-            materials[color] = material
+            let (palette, owner) = mesh.palette()
+            for color in palette where materials[color] == nil { materials[color] = "Surface\(materials.count + 1)" }
             out.add("    def Mesh \"\(names.make(part.name + (part.isTwin ? " mirrored" : "")))\" (\n")
             out.add("        prepend apiSchemas = [\"MaterialBindingAPI\"]\n        displayName = \(quoted(part.name))\n    )\n    {\n")
             write(mesh, movedBy: foot * -1, to: &out)
-            out.add("        rel material:binding = </Art/Materials/\(material)>\n    }\n\n")
+            if palette.count == 1 {
+                out.add("        rel material:binding = </Art/Materials/\(materials[palette[0]]!)>\n")
+            } else {
+                // One surface for each color, and a list of the faces it covers.
+                out.add("        uniform token subsetFamily:materialBind:familyType = \"partition\"\n")
+                for (i, color) in palette.enumerated() {
+                    out.add("        def GeomSubset \"Color\(i + 1)\" (\n            prepend apiSchemas = [\"MaterialBindingAPI\"]\n        )\n        {\n")
+                    out.add("            uniform token elementType = \"face\"\n            uniform token familyName = \"materialBind\"\n            int[] indices = [")
+                    var isFirst = true
+                    for (f, o) in owner.enumerated() where Int(o) == i {
+                        if !isFirst { out.add(",") }
+                        isFirst = false
+                        out.add(f)
+                    }
+                    out.add("]\n            rel material:binding = </Art/Materials/\(materials[color]!)>\n        }\n")
+                }
+            }
+            out.add("    }\n\n")
         }
         out.add("    def Scope \"Materials\"\n    {\n")
         for (color, material) in materials.sorted(by: { $0.value < $1.value }) {
@@ -200,6 +216,30 @@ public enum USDWriter {
 }
 
 extension Mesh {
+    /// The few colors a mesh is mostly made of, and which of them each face is nearest to.
+    /// Colors made by blending along a seam go to the closer side.
+    func palette() -> (colors: [PointColor], owner: [UInt8]) {
+        var counts: [PointColor: Int] = [:]
+        for c in colors { counts[c, default: 0] += 1 }
+        let most = counts.sorted { ($0.value, $0.key.x, $0.key.y, $0.key.z) > ($1.value, $1.key.x, $1.key.y, $1.key.z) }
+        let main = most.prefix(64).filter { $0.value * 300 >= colors.count }.map(\.key)
+        guard main.count > 1 else { return ([most.first?.key ?? Self.clayColor], [UInt8](repeating: 0, count: faceCount)) }
+        func wide(_ c: PointColor) -> SIMD4<Int32> { SIMD4(truncatingIfNeeded: c) }
+        var nearest: [PointColor: UInt8] = [:]
+        for c in counts.keys {
+            nearest[c] = UInt8(main.indices.min { a, b in
+                let p = wide(main[a]) &- wide(c), q = wide(main[b]) &- wide(c)
+                return (p &* p).wrappedSum() < (q &* q).wrappedSum()
+            }!)
+        }
+        let owner = (0..<faceCount).map { nearest[colors[Int(face($0).first!)]]! }
+        // Only the ones some face really has, or a list of faces could be empty.
+        let used = Set(owner)
+        let kept = main.indices.filter { used.contains(UInt8($0)) }
+        let place = Dictionary(uniqueKeysWithValues: kept.enumerated().map { (UInt8($1), UInt8($0)) })
+        return (kept.map { main[$0] }, owner.map { place[$0]! })
+    }
+
     public func smoothNormals() -> [Vec3] {
         var sums = [Vec3](repeating: .zero, count: positions.count)
         for f in 0..<faceCount {

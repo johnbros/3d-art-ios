@@ -7,6 +7,7 @@ import SwiftUI
 struct StudioScreen: View {
     @Bindable var studio: Studio
     @Namespace private var choice
+    @State private var isColoring = false
 
     private static let barHeight: CGFloat = 64
     private static let dockHeight: CGFloat = 216
@@ -101,7 +102,7 @@ struct StudioScreen: View {
                         Button("3D model", systemImage: "rotate.3d", action: studio.sendModel)
                         Button("Picture", systemImage: "photo", action: studio.sendPicture)
                         Divider()
-                        Button("See it in your room", systemImage: "arkit", action: studio.showInRoom)
+                        Button("See it in real life", systemImage: "arkit", action: studio.showInRoom)
                     } label: {
                         RoundLabel(symbol: "square.and.arrow.up", title: "Send", isOn: studio.hasArt)
                     }
@@ -191,7 +192,16 @@ struct StudioScreen: View {
                 studio.keepStill(false)
             }
         } else if let piece = studio.newerOriginal {
-            card("\(piece.title) has changed since you placed it", button: "Update", studio.updateFromOriginal)
+            card("You changed \(piece.title). Use the new version here?", button: "Update", studio.updateFromOriginal)
+        } else if studio.isScene, !studio.hasArt, studio.lesson == nil {
+            Text("An empty floor. Tap Add for a room, a shape, or something from My art.")
+                .font(.subheadline.weight(.medium))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .glassEffect(.regular, in: .capsule)
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
         } else if let lesson = studio.lesson {
             LessonCard(studio: studio, lesson: lesson)
                 .padding(.horizontal, 16)
@@ -232,7 +242,7 @@ struct StudioScreen: View {
         case .angle(let a): "\(Int((a * 180 / .pi).rounded()))°"
         case .size(let s): "\(Int((s * 100).rounded()))%"
         case .middle: "In the middle"
-        case .stuck: "Stuck on"
+        case .stuck: studio.isScene ? "Resting here" : "Attached"
         case nil: nil
         }
     }
@@ -323,7 +333,7 @@ struct StudioScreen: View {
 
     private var addButton: some View {
         Menu {
-            Button("One of mine", systemImage: "square.grid.2x2") { studio.isChoosingPiece = true }
+            Button("From My art", systemImage: "square.grid.2x2") { studio.isChoosingPiece = true }
             if studio.isScene {
                 Button("Room", systemImage: "house", action: studio.addRoom)
             }
@@ -349,18 +359,23 @@ struct StudioScreen: View {
     private var shapeTools: some View {
         HStack(spacing: 0) {
             ForEach(MoveTool.allCases, id: \.self) { tool in
-                let isChosen = studio.tool == tool
+                // Nothing to move, or nothing that may be moved.
+                let isOn = studio.isPicked && !studio.isKeptStill
+                let isChosen = isOn && studio.tool == tool
                 Button {
                     withAnimation(.snappy(duration: 0.25)) { studio.tool = tool }
                 } label: {
-                    ToolLabel(title: tool.title, isChosen: isChosen, isOn: studio.isPicked, choice: choice) {
+                    ToolLabel(title: tool.title, isChosen: isChosen, isOn: isOn, choice: choice) {
                         Image(systemName: tool.symbol).font(.system(size: 18, weight: .medium))
                     }
                 }
+                .disabled(!isOn)
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
                 .accessibilityIdentifier("tool-\(tool.rawValue)")
             }
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
+            action("Color", "paintpalette", isOn: studio.isPicked) { isColoring = true }
+                .popover(isPresented: $isColoring, arrowEdge: .bottom) { SwatchGrid(studio: studio) }
             action("Copy", "plus.square.on.square", isOn: studio.isPicked, studio.copyActive)
             action("Join", "link", isOn: studio.canJoin, studio.beginJoining)
             action("Delete", "trash", isOn: studio.isPicked, studio.deleteActive)
@@ -387,13 +402,13 @@ struct StudioScreen: View {
                 .foregroundStyle(.white.opacity(0.8))
                 .frame(height: 58)
                 .padding(.horizontal, 16)
-            Text(studio.joinCount == 0 ? "Tap shapes to join to \(studio.activeName)" : "Tap shapes to add or leave out")
+            Text(studio.joinCount == 0 ? "Tap shapes to join to \(studio.activeName)" : "Tap a shape to leave it out. You can undo this.")
                 .font(.footnote)
                 .foregroundStyle(.white.opacity(0.75))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
             Button(action: studio.join) {
-                Text("Join \((studio.joinCount ?? 0) + 1)")
+                Text("Join")
                     .fontWeight(.semibold)
                     .foregroundStyle(.black)
                     .padding(.horizontal, 18)

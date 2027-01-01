@@ -74,7 +74,10 @@ private struct ShelfPage: View {
 
     var body: some View {
         let shelf = library.shelf
-        let folders = shelf.folders(in: folder)
+        // Nothing to choose in an empty folder.
+        let folders = shelf.folders(in: folder).filter { f in
+            choose == nil || shelf.allPieces(in: f.id).contains { $0.id != studio.pieceID }
+        }
         let pieces = shelf.pieces(in: folder).filter { choose == nil || $0.id != studio.pieceID }
         ScrollView {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible())], spacing: 20) {
@@ -198,12 +201,12 @@ private struct ShelfPage: View {
     /// Two ways to begin: a thing, or a place.
     private var newPiece: some View {
         Menu {
-            Button("Ball of clay", systemImage: "circle.fill") { open { await studio.openNew(in: folder) } }
-            Button("Empty scene", systemImage: "square.3.layers.3d.down.left") {
+            Button("Character or object", systemImage: "circle.fill") { open { await studio.openNew(in: folder) } }
+            Button("Room or scene", systemImage: "square.3.layers.3d.down.left") {
                 open { await studio.openNew(isScene: true, in: folder) }
             }
         } label: {
-            Tile(title: "New", detail: "Clay, or a scene") {
+            Tile(title: "New", detail: "A character, or a place") {
                 ZStack {
                     RoundedRectangle(cornerRadius: 22)
                         .strokeBorder(.orange.opacity(0.8), style: StrokeStyle(lineWidth: 2, dash: [7, 6]))
@@ -408,7 +411,7 @@ private struct FolderArt: View {
 
 private struct OpenMark: View {
     var body: some View {
-        Text("Open")
+        Text("Editing")
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.black)
             .padding(.horizontal, 9)

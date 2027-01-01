@@ -16,6 +16,10 @@ final class Renderer {
     private let ringPipeline: any MTLRenderPipelineState
     private let outlinePipeline: any MTLRenderPipelineState
     private let floorPipeline: any MTLRenderPipelineState
+    private let sunPipeline: any MTLRenderPipelineState
+    /// How far everything is from the sun, for shadows.
+    private let shadows: any MTLTexture
+    private let lower: any MTLDepthStencilState
     private let nearer: any MTLDepthStencilState
     private let peek: any MTLDepthStencilState
     private let overwrite: any MTLDepthStencilState
@@ -49,6 +53,8 @@ final class Renderer {
         var look = Vec4.zero
         var tint = Vec4.zero
         var floor = Vec4.zero
+        var sunFromWorld = Mat4.identity
+        var sun = Vec4.zero
     }
 
     /// One object in one place, ready to draw.
@@ -151,11 +157,21 @@ final class Renderer {
             d.isDepthWriteEnabled = writes
             return device.makeDepthStencilState(descriptor: d)
         }
+        let sunOnly = MTLRenderPipelineDescriptor()
+        sunOnly.vertexFunction = library.makeFunction(name: "sunVertex")
+        sunOnly.depthAttachmentPixelFormat = .depth32Float
+        let shadowMap = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .depth32Float, width: 2048, height: 2048, mipmapped: false)
+        shadowMap.usage = [.renderTarget, .shaderRead]
+        shadowMap.storageMode = .private
         guard let model = pipeline("modelVertex", "modelFragment", blends: false),
             let background = pipeline("backgroundVertex", "backgroundFragment", blends: false),
             let ring = pipeline("ringVertex", "ringFragment", blends: true),
             let outline = pipeline("outlineVertex", "outlineFragment", blends: false),
             let floor = pipeline("floorVertex", "floorFragment", blends: true),
+            let sun = try? device.makeRenderPipelineState(descriptor: sunOnly),
+            let shadows = device.makeTexture(descriptor: shadowMap),
+            let lower = depth(.less, writes: true),
             let nearer = depth(.greater, writes: true),
             let peek = depth(.greater, writes: false),
             let overwrite = depth(.always, writes: true),
@@ -166,6 +182,9 @@ final class Renderer {
         ringPipeline = ring
         outlinePipeline = outline
         floorPipeline = floor
+        sunPipeline = sun
+        self.shadows = shadows
+        self.lower = lower
         self.nearer = nearer
         self.peek = peek
         self.overwrite = overwrite
@@ -178,8 +197,12 @@ final class Renderer {
         let slot = frame % Self.framesInFlight
         let items = gather(session, slot, isPlain: false)
 
+        let camera = session.camera, viewport = session.viewport
+        let size = Vec2(Float(view.drawableSize.width), Float(view.drawableSize.height))
+        var uniforms = Self.uniforms(camera, viewport, size)
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
             let commands = queue.makeCommandBuffer(),
+            drawShadows(&uniforms, session, items, commands),
             let encoder = commands.makeRenderCommandEncoder(descriptor: pass)
         else {
             inFlight.signal()
@@ -188,10 +211,7 @@ final class Renderer {
         // Only now, so a frame that couldn't be drawn doesn't use up a turn.
         frame += 1
 
-        let camera = session.camera, viewport = session.viewport
-        let size = Vec2(Float(view.drawableSize.width), Float(view.drawableSize.height))
         let pixels = size.x / viewport.size.x
-        var uniforms = Self.uniforms(camera, viewport, size)
         uniforms.look.y = 2.5 * pixels
         if session.mode == .shapes || session.document.scene.floor != nil { uniforms.floor = floor(session) }
         drawPicture(uniforms, session: session, items: items, lineScale: 1, encoder)
@@ -259,10 +279,11 @@ final class Renderer {
         frame += 1
         defer { inFlight.signal() }
         let items = gather(session, slot, isPlain: true)
+        var uniforms = Self.uniforms(camera, viewport, viewport.size)
         guard let commands = queue.makeCommandBuffer(),
+            drawShadows(&uniforms, session, items, commands),
             let encoder = commands.makeRenderCommandEncoder(descriptor: pass)
         else { return nil }
-        var uniforms = Self.uniforms(camera, viewport, viewport.size)
         if isPlace { uniforms.floor = floor(session) }
         drawPicture(
             uniforms, session: nil, items: items, lineScale: 1, encoder)
@@ -327,6 +348,44 @@ final class Renderer {
         return lastFloor
     }
 
+    /// Draws everything as the sun sees it. Only a place has a sun: a form being sculpted reads
+    /// best in light that never changes. Returns false if it couldn't be drawn.
+    private func drawShadows(
+        _ frame: inout FrameUniforms, _ session: SculptSession, _ items: [Item], _ commands: any MTLCommandBuffer
+    ) -> Bool {
+        let box = session.sceneBounds
+        guard session.document.scene.floor != nil, !box.isEmpty else { return true }
+        let radius = max(box.radius * 1.02, 0.01), middle = box.center
+        let way = Vec3(0.5, 1, 0.35).normalized()
+        let across = Vec3(0, 0, -1).cross(way).normalized(), upward = way.cross(across)
+        let a = across / radius, u = upward / radius, w = way * (-0.5 / radius)
+        frame.sunFromWorld = Mat4(
+            Vec4(a.x, u.x, w.x, 0), Vec4(a.y, u.y, w.y, 0), Vec4(a.z, u.z, w.z, 0),
+            Vec4(-a.dot(middle), -u.dot(middle), 0.5 - w.dot(middle), 1))
+        frame.sun = Vec4(way, radius * 2 / Float(shadows.width))
+
+        let pass = MTLRenderPassDescriptor()
+        pass.depthAttachment.texture = shadows
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 1
+        pass.depthAttachment.storeAction = .store
+        guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        encoder.setRenderPipelineState(sunPipeline)
+        encoder.setDepthStencilState(lower)
+        encoder.setCullMode(.none)
+        for item in items {
+            frame.worldFromObject = item.matrix
+            encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+            encoder.setVertexBuffer(item.points, offset: 0, index: 0)
+            encoder.drawIndexedPrimitives(
+                type: .triangle, indexCount: item.mesh.source.triangleCount * 3, indexType: .uint32,
+                indexBuffer: item.mesh.indices, indexBufferOffset: 0)
+        }
+        encoder.endEncoding()
+        frame.worldFromObject = .identity
+        return true
+    }
+
     private static func uniforms(_ camera: OrbitCamera, _ viewport: Viewport, _ pixels: Vec2) -> FrameUniforms {
         FrameUniforms(
             clipFromWorld: camera.projectionMatrix(viewport) * camera.viewMatrix,
@@ -348,6 +407,7 @@ final class Renderer {
             encoder.setFragmentBytes(&frame, length: size, index: 1)
         }
         send()
+        encoder.setFragmentTexture(shadows, index: 0)
         encoder.setRenderPipelineState(backgroundPipeline)
         encoder.setDepthStencilState(overwrite)
         encoder.setCullMode(.none)

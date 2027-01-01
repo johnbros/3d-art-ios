@@ -110,6 +110,16 @@ extension SculptSession {
         }
     }
 
+    /// The color most of the active object has. Setting it colors all of it, and can be undone.
+    public var color: PointColor {
+        get { mesh?.colors.first ?? Mesh.clayColor }
+        set {
+            finishTouch()
+            guard let mesh, mesh.colors.contains(where: { $0 != newValue }) else { return }
+            document.perform(.color(activeID, Array(repeating: newValue, count: mesh.pointCount)))
+        }
+    }
+
     // MARK: Picking
 
     func pick(at point: Vec2) {
@@ -327,6 +337,8 @@ extension SculptSession {
         moveStart = nil
         measure = nil
         document.keepPreview(since: m.before)
+        // Let go of something half behind the controls, and the view backs up to show it.
+        if document.scene.floor == nil, document.scene != m.before, isCovered(m.object) { frameAll(animated: true) }
         if document.scene != m.before { practiced.insert(.moveShape) }
     }
 
@@ -643,7 +655,7 @@ extension SculptSession {
             object.mirrors = false
             object.transform.position = freeSpot(for: mesh.bounds, on: floor)
         } else if !box.isEmpty {
-            let size = max(box.radius * 0.28, 0.02)
+            let size = max(box.radius * 0.22, 0.02)
             object.transform.scale = Vec3(repeating: size)
             let half = mesh.bounds.size * size * 0.5
             let above = Ray(
@@ -671,6 +683,16 @@ extension SculptSession {
         return middle.x > 50 && middle.x < viewport.size.x - 50
             && middle.y - half > viewport.topInset + Self.handleRoom
             && middle.y < viewport.size.y - viewport.bottomInset
+    }
+
+    /// Whether a shape is partly off the screen or behind the controls, though it would fit.
+    private func isCovered(_ id: ObjectID) -> Bool {
+        let box = bounds { $0 == id }
+        guard !box.isEmpty, let middle = camera.project(box.center, viewport) else { return true }
+        let half = box.radius * 0.7 / camera.worldPerPoint(at: box.center, viewport)
+        let low = viewport.size.y - viewport.bottomInset
+        guard half * 2 < low - viewport.topInset else { return false }
+        return middle.y + half > low || middle.x - half < 0 || middle.x + half > viewport.size.x
     }
 
     /// Space above a shape for the handle that lifts it, in points.

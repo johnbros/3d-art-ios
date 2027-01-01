@@ -89,6 +89,13 @@ faces where the result crosses zero. Parts hidden inside are gone, so a brush ca
 seam. Six parts take about half a second on a 4-core Linux machine. Remeshing in stage 5 is
 the same step with one shape.
 
+### Color
+
+Color lives on the points, so sculpting carries it along and joining keeps it. For now Color
+fills a whole shape from a small set of colors. Brushes that paint come in stage 6. A sent model
+gets one plain surface for each color and a list of the faces it covers, because that is what
+every viewer draws the same way.
+
 ### Scenes, and using one piece in another
 
 A piece is either a thing or a place. A place has a floor: shapes arrive standing on it, slide
@@ -98,6 +105,10 @@ Add has a **Room** in a place: a floor and two walls, as three ordinary shapes t
 still. A finger that lands on something kept still turns the view, so furniture can be moved
 about without pulling a wall along, and a tap on a wall offers to let it move. Things slid up to
 a wall stop there. With Stick off they go anywhere, through walls too.
+
+A place has a sun that stays put and throws soft shadows, because without them nobody can tell
+what stands where. A form on its own has light that follows the viewer, and no shadows, so it
+always reads the same way while it is sculpted. Placing lights comes in stage 7.
 
 Any piece can be put in any other, whichever project it is in. It arrives as a **copy that
 remembers its original**, not as a live link. When the original changes, picking the copy

@@ -288,6 +288,30 @@ import Testing
         #expect(s.document.scene.objects.count == 3)
     }
 
+    @Test func aShapeTakesAColorAndKeepsItWhenJoined() throws {
+        let s = session(), red = PointColor(210, 60, 50, 255), blue = PointColor(50, 90, 200, 255)
+        s.add(.ball, mesh: mesh())
+        let revision = s.mesh!.revision
+        s.color = red
+        #expect(s.color == red && s.mesh!.revision > revision && s.mesh!.colors.allSatisfy { $0 == red })
+        s.undo()
+        #expect(s.color == Mesh.clayColor)
+        s.redo()
+        s.pick(at: screen(s, Vec3(0, -0.3, 1)))
+        s.color = blue
+        s.beginJoining()
+        let plan = try #require(s.planJoin()), joined = try #require(plan.build())
+        #expect(s.finishJoin(plan, with: joined))
+        let (colors, owner) = joined.makeMesh().palette()
+        #expect(Set(colors) == [red, blue] && Set(owner).count == 2)
+        // The top ball is the red one.
+        let m = joined.makeMesh(), top = m.positions.indices.max { m.positions[$0].y < m.positions[$1].y }!
+        #expect(m.colors[top] == red)
+        let text = String(decoding: USDWriter.model(USDWriter.parts(of: s.document), name: "x"), as: UTF8.self)
+        #expect(text.components(separatedBy: "def GeomSubset").count == 3)
+        #expect(text.components(separatedBy: "def Material ").count == 3)
+    }
+
     @Test func joiningStartsWithTheWholeCharacter() {
         let s = session()
         s.add(.ball, mesh: mesh())
