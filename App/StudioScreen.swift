@@ -103,7 +103,7 @@ struct StudioScreen: View {
                     Menu {
                         Button("3D model", systemImage: "rotate.3d", action: studio.sendModel)
                         Button("Picture", systemImage: "photo", action: studio.sendPicture)
-                        Button("Blender", systemImage: "desktopcomputer") { studio.showsBlender = true }
+                        Button("Edit in Blender", systemImage: "desktopcomputer") { studio.showsBlender = true }
                         Divider()
                         Button("See it in real life", systemImage: "arkit", action: studio.showInRoom)
                     } label: {

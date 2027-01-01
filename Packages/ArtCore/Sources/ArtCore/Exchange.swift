@@ -2,12 +2,15 @@ import Foundation
 
 /// A piece on its way to Blender, or on its way back.
 ///
-/// The file carries each object under the ID it keeps for life, along with fingerprints of
-/// every version that has gone across so far. Coming back, those tell which side changed what,
-/// so an edit on one side never silently replaces an edit on the other.
+/// The file carries each object under the ID it keeps for life. Every version of its shape and
+/// of its place has a name of its own and lists the versions it was made from. A version can be
+/// replaced only by one that was made from it, so an edit on one side never silently replaces
+/// an edit on the other, however the files cross.
 public struct Exchange: Sendable {
     public static let formatName = "art3d-exchange"
     public static let formatVersion = 1
+    /// For a whole file. One shape has a limit of its own.
+    static let triangleLimit = 8_000_000
 
     public struct Item: Sendable {
         public var id: ObjectID
@@ -15,8 +18,8 @@ public struct Exchange: Sendable {
         public var transform: Transform
         public var mirrors: Bool
         public var mesh: Mesh
-        /// What the sender knows has gone across before. Nil for something new.
-        public var seen: Seen?
+        public var meshVersion = Version()
+        public var placeVersion = Version()
 
         var place: Place { Place(transform: transform, mirrors: mirrors) }
     }
@@ -29,41 +32,93 @@ public struct Exchange: Sendable {
         public init(transform: Transform, mirrors: Bool) { self.transform = transform; self.mirrors = mirrors }
     }
 
-    /// The versions of one object that have gone across, in either direction, latest last.
-    /// A shape or a place that is in here is known to the other side, so nothing is lost by
-    /// replacing it. One that isn't is work only this side has.
-    public struct Seen: Equatable, Sendable {
-        public private(set) var meshes: [UInt32] = []
-        public private(set) var places: [Place] = []
-        private static let limit = 24
+    /// The name of one version of something, and of the ones it was made from.
+    public struct Version: Equatable, Codable, Sendable {
+        public private(set) var id: String
+        /// Latest last. The oldest are forgotten after a long time, which can lead to a
+        /// question too many but never to one too few.
+        public private(set) var seen: [String] = []
+        private static let limit = 200
 
-        public init(mesh: UInt32, place: Place) { note(mesh: mesh, place: place) }
+        public init(id: String = Self.newName()) { self.id = id }
 
-        init(meshes: [UInt32], places: [Place]) { self.meshes = meshes; self.places = places }
+        public static func newName() -> String {
+            String(UInt64.random(in: 0...UInt64.max), radix: 36)
+        }
 
-        public mutating func note(mesh: UInt32, place: Place) {
-            meshes.removeAll { $0 == mesh }
-            meshes.append(mesh)
-            places.removeAll { $0 == place }
-            places.append(place)
-            meshes.removeFirst(max(0, meshes.count - Self.limit))
-            places.removeFirst(max(0, places.count - Self.limit))
+        func includes(_ other: String) -> Bool { id == other || seen.contains(other) }
+
+        /// Call after a change.
+        public mutating func advance() {
+            let old = id
+            id = Self.newName()
+            add([old])
+        }
+
+        /// From here on this counts as made from the other, too.
+        mutating func join(_ other: Version) { add(other.seen + [other.id]) }
+
+        mutating func add(_ names: [String]) {
+            let new = Set(names)
+            seen = seen.filter { !new.contains($0) } + names.filter { $0 != id }
+            seen.removeFirst(max(0, seen.count - Self.limit))
         }
     }
 
-    /// What has gone across for every object of a piece. Each side keeps its own, outside of
-    /// undo, because undoing something here doesn't unsend it.
+    /// One shape as it was when it last went across or was last compared, in either direction.
+    public struct Known: Equatable, Sendable {
+        public internal(set) var mesh: Version
+        public internal(set) var place: Version
+        var print: UInt32
+        var spot: Place
+        /// The name of its deletion, once it is gone from here.
+        var gone: String?
+
+        init(mesh: Version = Version(), place: Version = Version(), print: UInt32, spot: Place) {
+            self.mesh = mesh; self.place = place; self.print = print; self.spot = spot
+        }
+
+        init(_ item: Item, print: UInt32) {
+            self.init(mesh: item.meshVersion, place: item.placeVersion, print: print, spot: item.place)
+        }
+
+        /// Gives what changed since a new name.
+        mutating func update(print new: UInt32, spot newSpot: Place) {
+            if new != print { mesh.advance(); print = new }
+            if newSpot != spot { place.advance(); spot = newSpot }
+            // It was deleted and came back.
+            if let gone { mesh.add([gone]); place.add([gone]) }
+            gone = nil
+        }
+
+        mutating func join(_ other: (mesh: Version, place: Version)) { mesh.join(other.mesh); place.join(other.place) }
+    }
+
+    /// What this side knows about every shape of a piece that ever went across.
     public struct Ledger: Equatable, Sendable {
-        public internal(set) var shapes: [ObjectID: Seen] = [:]
+        public internal(set) var shapes: [ObjectID: Known] = [:]
 
         public init() {}
 
-        mutating func note(_ id: ObjectID, mesh: UInt32, place: Place) {
-            if shapes[id] == nil {
-                shapes[id] = Seen(mesh: mesh, place: place)
-            } else {
-                shapes[id]!.note(mesh: mesh, place: place)
-            }
+        /// Starts from a version with a name of one's own, for tests.
+        public mutating func begin(_ id: ObjectID, mesh: Mesh, place: Place, version: String) {
+            shapes[id] = Known(
+                mesh: Version(id: version), place: Version(id: version), print: Exchange.fingerprint(mesh), spot: place)
+        }
+
+        mutating func update(_ id: ObjectID, print: UInt32, spot: Place) -> Known {
+            if shapes[id] == nil { shapes[id] = Known(print: print, spot: spot) } else { shapes[id]!.update(print: print, spot: spot) }
+            return shapes[id]!
+        }
+    }
+
+    /// A shape the sender deleted, and the last it knew of it.
+    public struct Removal: Codable, Sendable {
+        public var mesh, place: Version
+        public var gone: String
+
+        public init(mesh: Version, place: Version, gone: String = Version.newName()) {
+            self.mesh = mesh; self.place = place; self.gone = gone
         }
     }
 
@@ -73,7 +128,7 @@ public struct Exchange: Sendable {
     public var floor: Float?
     public var items: [Item]
     /// Known to the sender and since deleted there.
-    public var removed: [ObjectID: Seen]
+    public var removed: [ObjectID: Removal]
 
     private struct Index: Codable {
         struct Entry: Codable {
@@ -83,7 +138,7 @@ public struct Exchange: Sendable {
             var position, rotation, scale: [Float]
             var mirrors: Bool
             var mesh: String
-            var seen: Ledger.Entry?
+            var meshVersion, placeVersion: Version
         }
         var format: String
         var version: Int
@@ -91,7 +146,7 @@ public struct Exchange: Sendable {
         var title: String
         var floor: Float?
         var objects: [Entry]
-        var removed: [String: Ledger.Entry]?
+        var removed: [String: Removal]?
     }
 
     /// A piece nobody here has yet, ready to use. There is nothing to undo in it.
@@ -102,7 +157,7 @@ public struct Exchange: Sendable {
                 id: item.id, name: scene.freeName(item.name), transform: item.transform, mirrors: item.mirrors,
                 content: .mesh))
             meshes[item.id] = SculptMesh(item.mesh)
-            ledger.note(item.id, mesh: Self.fingerprint(item.mesh), place: item.place)
+            ledger.shapes[item.id] = Known(item, print: Self.fingerprint(item.mesh))
         }
         let document = ArtDocument(scene: scene, meshes: meshes)
         document.ledger = ledger
@@ -114,7 +169,7 @@ public struct Exchange: Sendable {
 
     /// Everything that shows, as a file for the Blender add-on.
     ///
-    /// - Parameter ledger: what went across before. What goes now is added to it.
+    /// - Parameter ledger: what went across before. Whatever changed since gets a new name in it.
     public static func file(
         piece: UUID, title: String, floor: Float? = nil,
         objects: [(object: SceneObject, mesh: SculptMesh.Snapshot)], ledger: inout Ledger
@@ -124,12 +179,11 @@ public struct Exchange: Sendable {
         for (object, snapshot) in objects {
             let data = MeshFile.encode(snapshot.makeMesh()), name = "meshes/\(object.id.uuidString).mesh"
             files.append((name, data))
-            let seen = ledger.shapes[object.id].map(Ledger.Entry.init)
             let place = Place(transform: object.transform, mirrors: object.mirrors), flat = Ledger.Entry.Spot(place)
+            let known = ledger.update(object.id, print: Checksum.crc32(data), spot: place)
             entries.append(Index.Entry(
                 id: object.id.uuidString, name: object.name, position: flat.position, rotation: flat.rotation,
-                scale: flat.scale, mirrors: object.mirrors, mesh: name, seen: seen))
-            ledger.note(object.id, mesh: Checksum.crc32(data), place: place)
+                scale: flat.scale, mirrors: object.mirrors, mesh: name, meshVersion: known.mesh, placeVersion: known.place))
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -152,19 +206,23 @@ public struct Exchange: Sendable {
         self.piece = piece
         title = index.title
         floor = index.floor
-        var seen = Set<ObjectID>()
+        var seen = Set<ObjectID>(), used = Set<String>(), triangles = 0
         items = try index.objects.map { entry in
-            guard let id = UUID(uuidString: entry.id), seen.insert(id).inserted, let file = files[entry.mesh]
+            guard let id = UUID(uuidString: entry.id), seen.insert(id).inserted, used.insert(entry.mesh).inserted,
+                let file = files[entry.mesh]
             else { throw ArtStore.Failure.damaged("object list") }
+            let mesh = try MeshFile.decode(file)
+            triangles += mesh.triangleCount
+            guard triangles <= Self.triangleLimit else { throw ArtStore.Failure.tooBig }
             return Item(
                 id: id, name: entry.name,
                 transform: try Self.transform(entry.position, entry.rotation, entry.scale),
-                mirrors: entry.mirrors, mesh: try MeshFile.decode(file), seen: try entry.seen?.value)
+                mirrors: entry.mirrors, mesh: mesh, meshVersion: entry.meshVersion, placeVersion: entry.placeVersion)
         }
         removed = [:]
         for (key, entry) in index.removed ?? [:] {
             guard let id = UUID(uuidString: key) else { throw ArtStore.Failure.damaged("object list") }
-            removed[id] = try entry.value
+            removed[id] = entry
         }
     }
 
@@ -195,8 +253,10 @@ public struct MergePlan: Sendable {
     }
 
     var exchange: Exchange
-    /// How each shape in the file is, to note once the plan is carried out.
-    var versions: [ObjectID: UInt32] = [:]
+    /// What will be known once the plan is carried out, apart from the conflicts.
+    var ledger: Exchange.Ledger
+    /// How each shape in the file is.
+    var prints: [ObjectID: UInt32] = [:]
     /// Ready to use, since making them is slow.
     var built: [ObjectID: SculptMesh] = [:]
     /// Objects where only Blender's mesh changed.
@@ -212,79 +272,106 @@ public struct MergePlan: Sendable {
 
     private enum Outcome { case same, take, ask }
 
-    /// What to do about one thing both sides may have changed.
-    ///
-    /// - Parameters:
-    ///   - mine: how it is here. Nil when it is gone.
-    ///   - known: versions this side has sent or received, latest last.
-    ///   - told: the same as the other side had it when it made the file.
-    private static func compare<V: Equatable>(_ mine: V?, _ theirs: V, known: [V], told: [V]) -> Outcome {
-        if mine == theirs { return .same }
-        // They still have what this side gave them.
-        if theirs == told.last, known.contains(theirs) { return .same }
-        if let mine, known.contains(mine) || told.contains(mine) { return .take }
-        // They still have what they gave this side.
-        if theirs == known.last { return .same }
-        return .ask
+    private static func compare(_ mine: Exchange.Version, _ theirs: Exchange.Version, isSame: Bool) -> Outcome {
+        if isSame { return .same }
+        switch (theirs.includes(mine.id), mine.includes(theirs.id)) {
+        case (true, false): return .take
+        // Theirs is older.
+        case (false, true): return .same
+        default: return .ask
+        }
     }
 
     /// Works it all out. Slow for big shapes, so it takes nothing tied to one thread.
     public static func make(
         _ exchange: Exchange, scene: Scene, meshes: [ObjectID: SculptMesh.Snapshot], ledger: Exchange.Ledger
     ) -> MergePlan {
-        var plan = MergePlan(exchange: exchange)
+        var plan = MergePlan(exchange: exchange, ledger: ledger)
         for item in exchange.items {
-            let version = Exchange.fingerprint(item.mesh)
-            plan.versions[item.id] = version
-            let known = ledger.shapes[item.id], told = item.seen
-            guard let object = scene[item.id], let mesh = meshes[item.id] else {
-                // Blender may have saved it before, in a file that never got here.
-                guard let known else {
-                    plan.added.append(item.id)
-                    plan.built[item.id] = SculptMesh(item.mesh)
-                    continue
+            let id = item.id, print = Exchange.fingerprint(item.mesh)
+            plan.prints[id] = print
+            guard let object = scene[id], let mesh = meshes[id] else {
+                if var known = ledger.shapes[id] {
+                    // It was here once, and someone took it away.
+                    let gone = known.gone ?? Exchange.Version.newName()
+                    known.gone = gone
+                    plan.ledger.shapes[id] = known
+                    if !item.meshVersion.includes(gone), !item.placeVersion.includes(gone) {
+                        if known.mesh.includes(item.meshVersion.id), known.place.includes(item.placeVersion.id) { continue }
+                        plan.conflicts.append(.init(
+                            id: id, name: item.name, isGoneOnPhone: true, isGoneInBlender: false, keep: .blender))
+                        plan.built[id] = SculptMesh(item.mesh)
+                        continue
+                    }
                 }
-                // It was here once, and someone took it away.
-                let outcomes = [
-                    compare(nil, version, known: known.meshes, told: told?.meshes ?? []),
-                    compare(nil, item.place, known: known.places, told: told?.places ?? []),
-                ]
-                guard outcomes.contains(.ask) else { continue }
-                plan.conflicts.append(.init(
-                    id: item.id, name: item.name, isGoneOnPhone: true, isGoneInBlender: false, keep: .blender))
-                plan.built[item.id] = SculptMesh(item.mesh)
+                plan.added.append(id)
+                plan.built[id] = SculptMesh(item.mesh)
+                plan.ledger.shapes[id] = Exchange.Known(item, print: print)
                 continue
             }
-            let shape = compare(
-                Exchange.fingerprint(mesh.makeMesh()), version, known: known?.meshes ?? [], told: told?.meshes ?? [])
-            let place = compare(
-                Exchange.Place(transform: object.transform, mirrors: object.mirrors), item.place,
-                known: known?.places ?? [], told: told?.places ?? [])
-            guard shape != .same || place != .same else { continue }
-            if shape != .same || place == .ask { plan.built[item.id] = SculptMesh(item.mesh) }
+            let mine = plan.ledger.update(
+                id, print: Exchange.fingerprint(mesh.makeMesh()),
+                spot: Exchange.Place(transform: object.transform, mirrors: object.mirrors))
+            let shape = compare(mine.mesh, item.meshVersion, isSame: mine.print == print)
+            let place = compare(mine.place, item.placeVersion, isSame: mine.spot == item.place)
             if shape == .ask || place == .ask {
+                plan.built[id] = SculptMesh(item.mesh)
                 plan.conflicts.append(.init(
-                    id: item.id, name: object.name, isGoneOnPhone: false, isGoneInBlender: false, keep: .both))
+                    id: id, name: object.name, isGoneOnPhone: false, isGoneInBlender: false, keep: .both))
                 continue
             }
-            if shape == .take { plan.newMeshes.insert(item.id) }
-            if place == .take { plan.newPlaces.insert(item.id) }
+            if shape == .take {
+                plan.newMeshes.insert(id)
+                plan.built[id] = SculptMesh(item.mesh)
+            }
+            if place == .take { plan.newPlaces.insert(id) }
+            plan.settle(item, takesMesh: shape == .take, takesPlace: place == .take)
         }
-        for (id, told) in exchange.removed {
+        for (id, theirs) in exchange.removed {
             guard let object = scene[id], let mesh = meshes[id] else { continue }
-            let known = ledger.shapes[id]
-            let place = Exchange.Place(transform: object.transform, mirrors: object.mirrors)
-            let version = Exchange.fingerprint(mesh.makeMesh())
-            if (known?.meshes ?? []).contains(version) || told.meshes.contains(version),
-                (known?.places ?? []).contains(place) || told.places.contains(place)
-            {
+            let mine = plan.ledger.update(
+                id, print: Exchange.fingerprint(mesh.makeMesh()),
+                spot: Exchange.Place(transform: object.transform, mirrors: object.mirrors))
+            // Kept on purpose, after that.
+            if mine.mesh.includes(theirs.gone) || mine.place.includes(theirs.gone) { continue }
+            if theirs.mesh.includes(mine.mesh.id), theirs.place.includes(mine.place.id) {
                 plan.removed.append(id)
+                plan.ledger.shapes[id]!.gone = theirs.gone
             } else {
                 plan.conflicts.append(.init(
                     id: id, name: object.name, isGoneOnPhone: false, isGoneInBlender: true, keep: .phone))
             }
         }
         return plan
+    }
+
+    /// Writes down what was made of one shape, so nobody has to be asked about it again.
+    fileprivate mutating func settle(_ item: Exchange.Item, takesMesh: Bool, takesPlace: Bool) {
+        guard let mine = ledger.shapes[item.id] else { return }
+        var new = mine
+        if takesMesh { new.mesh = item.meshVersion; new.print = prints[item.id]! }
+        if takesPlace { new.place = item.placeVersion; new.spot = item.place }
+        new.join(takesMesh ? (mine.mesh, takesPlace ? mine.place : item.placeVersion)
+            : (item.meshVersion, takesPlace ? mine.place : item.placeVersion))
+        if let gone = new.gone, takesMesh { new.mesh.add([gone]); new.place.add([gone]); new.gone = nil }
+        ledger.shapes[item.id] = new
+    }
+
+    /// The same for the questions, once they are answered.
+    fileprivate mutating func settleConflicts(_ items: [ObjectID: Exchange.Item]) {
+        for conflict in conflicts {
+            if let item = items[conflict.id] {
+                let takes = conflict.keep == .blender || conflict.isGoneOnPhone && conflict.keep == .both
+                settle(item, takesMesh: takes, takesPlace: takes)
+            } else if let theirs = exchange.removed[conflict.id] {
+                ledger.shapes[conflict.id]?.join((theirs.mesh, theirs.place))
+                if conflict.keep == .blender {
+                    ledger.shapes[conflict.id]?.gone = theirs.gone
+                } else {
+                    ledger.shapes[conflict.id]?.mesh.add([theirs.gone])
+                }
+            }
+        }
     }
 }
 
@@ -295,7 +382,9 @@ extension ArtDocument {
 
     /// Carries out a plan as one change, which one undo takes back.
     public func merge(_ plan: MergePlan) {
-        for item in plan.exchange.items { ledger.note(item.id, mesh: plan.versions[item.id]!, place: item.place) }
+        var plan = plan
+        let items = Dictionary(uniqueKeysWithValues: plan.exchange.items.map { ($0.id, $0) })
+        plan.settleConflicts(items)
         var scene = scene
         var changes: [Change] = []
         func put(_ item: Exchange.Item, as id: ObjectID, name: String) {
@@ -310,7 +399,6 @@ extension ArtDocument {
             for i in scene.objects.indices where scene.objects[i].parent == id { scene.objects[i].parent = nil }
             changes.append(.mesh(id, nil))
         }
-        let items = Dictionary(uniqueKeysWithValues: plan.exchange.items.map { ($0.id, $0) })
         for id in plan.newMeshes where scene[id] != nil {
             changes.append(.mesh(id, plan.built[id]!))
             // Whatever it was before, what comes back is points and faces.
@@ -336,15 +424,18 @@ extension ArtDocument {
             case (.both, nil): break
             }
         }
-        guard !changes.isEmpty || scene != self.scene else { return }
-        perform(.group(changes + [.scene(scene)]))
+        guard !changes.isEmpty || scene != self.scene else {
+            ledger = plan.ledger
+            return
+        }
+        // Undone together, so that opening the same file again brings it all in again.
+        perform(.group(changes + [.scene(scene), .ledger(plan.ledger)]))
     }
 }
 
 // MARK: The ledger in files
 
 extension Exchange.Ledger: Codable {
-    /// One shape's history, in the form both the exchange file and the saved piece use.
     struct Entry: Codable {
         struct Spot: Codable {
             /// Three numbers each, and four for the rotation: x, y, z, w.
@@ -359,20 +450,22 @@ extension Exchange.Ledger: Codable {
                 mirrors = p.mirrors
             }
         }
-        var meshes: [UInt32]
-        var places: [Spot]
+        var mesh, place: Exchange.Version
+        var print: UInt32
+        var spot: Spot
+        var gone: String?
 
-        init(_ seen: Exchange.Seen) {
-            meshes = seen.meshes
-            places = seen.places.map(Spot.init)
+        init(_ known: Exchange.Known) {
+            mesh = known.mesh; place = known.place; print = known.print; gone = known.gone
+            spot = Spot(known.spot)
         }
 
-        var value: Exchange.Seen {
+        var value: Exchange.Known {
             get throws {
-                Exchange.Seen(meshes: meshes, places: try places.map {
-                    Exchange.Place(
-                        transform: try Exchange.transform($0.position, $0.rotation, $0.scale), mirrors: $0.mirrors)
-                })
+                var known = Exchange.Known(mesh: mesh, place: place, print: print, spot: Exchange.Place(
+                    transform: try Exchange.transform(spot.position, spot.rotation, spot.scale), mirrors: spot.mirrors))
+                known.gone = gone
+                return known
             }
         }
     }

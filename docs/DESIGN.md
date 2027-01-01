@@ -205,10 +205,10 @@ The file, `.art3d`, is the app's own: a zip with the meshes exactly as the app s
 a short list that says what was sent. USD can carry a model one way, but not the IDs, the
 exact numbers and the record of what was sent, and those are what make the way back safe.
 
-Each side keeps a short history for every shape: fingerprints of the versions that have crossed,
-in either direction. A shape that matches one of them is known to both sides, so it can be replaced.
-One that doesn't is work only one side has. So a change on one side simply comes across, on the
-first trip and on the tenth. A change on both is a question, with keeping both as the answer
+Every version of a shape, and of its place, has a name of its own and lists the versions it was
+made from. A version may be replaced only by one that was made from it. So a change on one side
+simply comes across, on the first trip and on the tenth, and it doesn't matter if files cross, get
+lost, or are opened late. A change on both sides is a question, with keeping both as the answer
 unless someone chooses otherwise, and the whole merge is one step to undo. In Blender, where
 there is no good place to ask, the phone's version comes in and Blender's is kept beside it,
 hidden. The same goes for shape keys and UV maps when the phone gives a shape new faces.

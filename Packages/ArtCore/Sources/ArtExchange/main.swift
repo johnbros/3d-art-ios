@@ -36,14 +36,18 @@ func sample() -> (ArtDocument, piece: UUID) {
             roughness: UInt8(i * 3 % 256), metallic: UInt8(i * 5 % 256), mask: UInt8(i * 11 % 256),
             clearness: UInt8(i * 17 % 256))
     }
-    return (
-        ArtDocument(
-            scene: Scene(objects: [head, horn, hat]),
-            meshes: [
-                head.id: SculptMesh(mesh), horn.id: SculptMesh(StartingShape.cone.makeMesh(detail: 10)),
-                hat.id: SculptMesh(StartingShape.tube.makeMesh(detail: 10)),
-            ]),
-        id(9))
+    let meshes = [
+        head.id: mesh, horn.id: StartingShape.cone.makeMesh(detail: 10), hat.id: StartingShape.tube.makeMesh(detail: 10),
+    ]
+    let document = ArtDocument(scene: Scene(objects: [head, horn, hat]), meshes: meshes.mapValues { SculptMesh($0) })
+    // Versions have random names. The sample's are always the same, so that a file made from
+    // it earlier still fits.
+    for object in [head, horn, hat] {
+        document.ledger.begin(
+            object.id, mesh: meshes[object.id]!,
+            place: .init(transform: object.transform, mirrors: object.mirrors), version: "sample")
+    }
+    return (document, id(9))
 }
 
 func files(_ document: ArtDocument) -> [(object: SceneObject, mesh: SculptMesh.Snapshot)] {

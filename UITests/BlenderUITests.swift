@@ -21,10 +21,10 @@ final class BlenderUITests: XCTestCase {
         color("Gold", app, finger)
 
         app.buttons["send"].tap()
-        XCTAssertTrue(app.buttons["Blender"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Edit in Blender"].waitForExistence(timeout: 5))
         sleep(1)
         keepPicture("b1 send menu")
-        app.buttons["Blender"].tap()
+        app.buttons["Edit in Blender"].tap()
         sleep(2)
         keepPicture("b2 blender steps")
         app.buttons["Send the add-on"].tap()

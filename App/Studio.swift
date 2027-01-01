@@ -124,6 +124,7 @@ final class Studio {
     @ObservationIgnored var wake: () -> Void = {}
 
     /// Set by the canvas: makes a finished picture of the piece.
+    @ObservationIgnored private var receiving: Task<Void, Never>?
     @ObservationIgnored var takePicture: (_ width: Int, _ height: Int) -> CGImage? = { _, _ in nil }
 
     let library: Library
@@ -650,7 +651,19 @@ final class Studio {
     }
 
     /// A file arrived, from Blender or from someone else's phone.
+    ///
+    /// Files that arrive together take turns.
     func receive(_ url: URL) async {
+        let before = receiving
+        let now = Task {
+            await before?.value
+            await bringIn(url)
+        }
+        receiving = now
+        await now.value
+    }
+
+    private func bringIn(_ url: URL) async {
         // Opening the app with a file can come before the first piece is on screen.
         while !isOpen { try? await Task.sleep(for: .milliseconds(50)) }
         await working?.value
@@ -680,6 +693,8 @@ final class Studio {
         if pieceID != arrived.piece { await open(arrived.piece) }
         // It stays closed if the piece on screen couldn't be saved first.
         guard isOpen, pieceID == arrived.piece else { return }
+        // Something else may have started meanwhile.
+        while isWorking { await working?.value }
         session.finishTouch()
         let document = session.document, revision = document.revision
         work {
@@ -693,7 +708,7 @@ final class Studio {
                 self.carryOut(plan)
                 if plan.isEmpty { self.tell("\(arrived.title) is already up to date.", for: 4) }
             } else {
-                self.merging = Merging(piece: arrived.piece, plan: plan, title: arrived.title)
+                self.merging = Merging(piece: arrived.piece, plan: plan, title: arrived.title, revision: revision)
             }
         }
         await working?.value
@@ -711,14 +726,16 @@ final class Studio {
         var piece: UUID
         var plan: MergePlan
         var title: String
+        /// How the document was when the plan was made.
+        var revision: Int
     }
 
     /// Carries out what was chosen in the merge sheet.
     func finishMerge(_ plan: MergePlan) {
         guard !isWorking, let merging else { return }
         self.merging = nil
-        guard merging.piece == pieceID else {
-            message = "That file was for \(merging.title), which isn't open any more. Open the file once more."
+        guard merging.piece == pieceID, merging.revision == session.document.revision else {
+            message = "\(merging.title) changed meanwhile. Open the file once more."
             return
         }
         carryOut(plan)
@@ -731,12 +748,13 @@ final class Studio {
         refresh()
         wake()
         guard !plan.isEmpty else { return }
+        mode = .shapes
+        func count(_ n: Int, _ what: String) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? "shape" : "shapes") \(what)" }
         let changed = plan.changedCount + plan.conflicts.count { $0.keep != .phone }
         let parts = [
-            changed > 0 ? "\(changed) updated" : nil, plan.added.isEmpty ? nil : "\(plan.added.count) new",
-            plan.removed.isEmpty ? nil : "\(plan.removed.count) removed",
+            count(plan.added.count, "added"), count(changed, "updated"), count(plan.removed.count, "removed"),
         ].compactMap(\.self)
-        tell(parts.isEmpty ? "Kept this phone's version" : "From Blender: " + parts.joined(separator: ", ") + ". Undo takes it back.", for: 5)
+        tell(parts.isEmpty ? "Kept this phone's version" : "From Blender: " + parts.joined(separator: ", ") + ". Undo takes it back.", for: 7)
     }
 
     private func load(_ arrived: Exchange) async {

@@ -14,12 +14,12 @@ struct BlenderSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                step(1, "Get Blender ready", "Once for each computer. Send the add-on there. In Blender, open Edit, Preferences, Add-ons. In the small arrow menu at the top right, choose Install from Disk and pick the file. Make sure the box beside 3D Art is ticked.") {
+                step(1, "Get Blender ready", "Once for each computer. Send this small file there: AirDrop it to a Mac, or email it to yourself. In Blender, open Edit, Preferences, Add-ons. The arrow at the top right has Install from Disk. Pick the file, and tick the box beside 3D Art.") {
                     Button("Send the add-on", systemImage: "puzzlepiece.extension") {
                         do { outgoing = Outgoing(url: try Sending.addOn()) } catch { problem = error.localizedDescription }
                     }
                 }
-                step(2, "Send this piece", "In Blender, open File, Import, 3D Art piece. Sending it again later updates it there, and keeps what you added in Blender.") {
+                step(2, "Send this piece", "Send it to the computer the same way. In Blender, open File, Import, 3D Art piece. Sending it again later updates it there, and keeps what you added.") {
                     Button("Send \(studio.title)", systemImage: "square.and.arrow.up") {
                         isMakingFile = true
                         Task {
@@ -29,7 +29,7 @@ struct BlenderSheet: View {
                     }
                     .disabled(!studio.hasArt || isMakingFile)
                 }
-                step(3, "Bring it back", "In Blender, open File, Export, 3D Art piece to save a file. Send that file to this phone and tap it, or find it here.") {
+                step(3, "Bring it back", "In Blender, open File, Export, 3D Art piece. AirDrop or email the file it saves to this phone and tap it. If it is already on the phone, open it here.") {
                     Button("Open a file", systemImage: "folder") { isOpening = true }
                 }
             }

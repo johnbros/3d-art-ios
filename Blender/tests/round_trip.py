@@ -61,10 +61,16 @@ def rewrite(name, change):
     """The sample as the phone might send it later, after more work there."""
     index, meshes = link.read_piece(SAMPLE)
     arrays = {key: {k: v.copy() for k, v in value[0].items()} for key, value in meshes.items()}
-    for entry in index["objects"]:
-        entry["seen"] = {"meshes": [meshes[entry["id"]][1]], "places": [
-            {k: entry[k] for k in ("position", "rotation", "scale", "mirrors")}]}
+    before = {e["id"]: json.loads(json.dumps(e)) for e in index["objects"]}
     change(index, arrays)
+    for entry in index["objects"]:
+        old = before.get(entry["id"])
+        if old is None:
+            continue
+        if link.zlib.crc32(link.encode_mesh(arrays[entry["id"]])) != meshes[entry["id"]][1]:
+            link.advance(entry["meshVersion"])
+        if not link.same_place(entry, old):
+            link.advance(entry["placeVersion"])
     import zipfile
     with zipfile.ZipFile(path(name), "w", zipfile.ZIP_STORED) as archive:
         for entry in index["objects"]:
@@ -298,6 +304,99 @@ def deleted_on_the_phone_stays_deleted():
     assert report["added"] == report["conflicts"] == 0 and len(report["objects"]) == 3, report
 
 
+def files_that_cross_lose_nothing():
+    act, to_blender, to_phone = trip()
+    act("push", HEAD)
+    act("make", path("crossed.art3d"))
+    objects()[HEAD].data.vertices[5].co.z += 0.4
+    report = to_phone()
+    assert report["conflicts"] == 1, report
+    bpy.ops.art3d.open(filepath=path("crossed.art3d"))
+    assert hidden() == ["Head (Blender version)"]
+
+
+def a_move_survives_news_about_something_else():
+    act, to_blender, to_phone = trip()
+    objects()[HAT].location.x += 3
+    bpy.ops.art3d.send(filepath=path("never_opened.art3d"))
+    act("push", HEAD)
+    to_blender()
+    report = by_id(to_phone())
+    assert abs(report[HAT]["position"][0] - 3) < 1e-4, report[HAT]
+
+
+def a_failed_save_forgets_nothing():
+    act, to_blender, to_phone = trip()
+    objects()[HAT].location.x += 3
+    try:
+        bpy.ops.art3d.send(filepath=path("no such folder/x.art3d"))
+    except RuntimeError:
+        pass
+    assert abs(by_id(to_phone())[HAT]["position"][0] - 3) < 1e-4
+
+
+def going_back_to_an_earlier_shape_goes_across():
+    act, to_blender, to_phone = trip()
+    point = objects()[HEAD].data.vertices[5]
+    was = point.co.copy()
+    start = by_id(act("merge", SAMPLE))[HEAD]["fingerprint"]
+    point.co.z += 0.4
+    assert by_id(to_phone())[HEAD]["fingerprint"] != start
+    objects()[HEAD].data.vertices[5].co = was
+    bpy.ops.art3d.send(filepath=path("never_opened.art3d"))
+    report = to_phone()
+    assert by_id(report)[HEAD]["fingerprint"] == start, (report["changed"], report["conflicts"], start, by_id(report)[HEAD])
+    to_blender()
+    assert hidden() == [] and (objects()[HEAD].data.vertices[5].co - was).length == 0
+
+
+def closing_without_saving_cannot_replace_what_was_sent():
+    act, to_blender, to_phone = trip()
+    blend = path("unsaved.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=blend)
+    objects()[HEAD].data.vertices[5].co.z += 0.4
+    bpy.ops.mesh.primitive_cube_add(size=0.4)
+    assert to_phone()["added"] == 1
+    bpy.ops.wm.open_mainfile(filepath=blend)
+    for n in (7, 8):
+        objects()[HEAD].data.vertices[n].co.z += 0.4
+        bpy.ops.art3d.send(filepath=path("never_opened.art3d"))
+    bpy.ops.mesh.primitive_cube_add(size=0.4)
+    report = to_phone()
+    assert report["conflicts"] == 1 and report["added"] == 0, report
+
+
+def work_on_something_deleted_here_brings_it_back():
+    act, to_blender, to_phone = trip()
+    bpy.data.objects.remove(objects()[HAT])
+    act("push", HAT)
+    to_blender()
+    assert HAT in objects()
+    report = to_phone()
+    assert report["removed"] == report["conflicts"] == 0
+
+
+def far_from_the_middle():
+    act, to_blender, to_phone = trip()
+    objects()[HAT].location.x = 1000.1
+    to_phone()
+    to_blender()
+    objects()[HAT].location.x += 1
+    act("push", HEAD)
+    to_blender()
+    assert hidden() == [] and objects()[HAT].location.x > 1001
+
+
+def a_piece_switched_off_in_this_view():
+    act, to_blender, to_phone = trip()
+    piece = link.active_piece(bpy.context)
+    objects()[HEAD].data.vertices[5].co.z += 0.4
+    act("push", HEAD)
+    link.find_layer(bpy.context.view_layer.layer_collection, piece).exclude = True
+    to_blender()
+    assert bpy.data.objects["Head (Blender version)"].hide_viewport
+
+
 def what_is_added_the_usual_way_goes_along():
     bpy.ops.wm.read_factory_settings()  # With the cube, light and camera everyone starts with.
     assert bpy.ops.art3d.open(filepath=SAMPLE) == {"FINISHED"}
@@ -336,7 +435,7 @@ def a_shape_from_another_piece_is_new():
     bpy.context.view_layer.objects.active = copy
     link.send_piece(bpy.context, other, path("other.art3d"))
     index, _ = link.read_piece(path("other.art3d"))
-    assert len(index["objects"]) == 1 and index["objects"][0]["id"] != HORN and "seen" not in index["objects"][0]
+    assert len(index["objects"]) == 1 and index["objects"][0]["id"] != HORN and not index["objects"][0]["meshVersion"]["seen"]
 
 
 def new_faces_keep_the_old_shape_keys_aside():
@@ -398,6 +497,9 @@ for body in (
     the_twin_is_there_and_is_not_sent_twice, new_copied_and_deleted_shapes_follow,
     hiding_something_does_not_delete_it, changes_survive_saving_the_blend_file, strange_files_are_refused_kindly,
     only_blender_changes_again_and_again, a_shape_made_in_blender_goes_back_and_forth, both_moved_it,
+    files_that_cross_lose_nothing, a_move_survives_news_about_something_else, a_failed_save_forgets_nothing,
+    going_back_to_an_earlier_shape_goes_across, closing_without_saving_cannot_replace_what_was_sent,
+    work_on_something_deleted_here_brings_it_back, far_from_the_middle, a_piece_switched_off_in_this_view,
     deleted_in_blender_stays_deleted, deleted_on_the_phone_stays_deleted, what_is_added_the_usual_way_goes_along,
     a_copy_never_stands_in_for_its_original, a_shape_from_another_piece_is_new,
     new_faces_keep_the_old_shape_keys_aside, applying_the_mirror_leaves_one_shape, broken_meshes_are_refused,

@@ -54,7 +54,7 @@ While you sculpt, a bubble above your finger shows what the finger covers.
 
 ## Blender
 
-Send, Blender lists the three steps: put the add-on in Blender (it comes inside the app), send a
+Send, Edit in Blender lists the three steps: put the add-on in Blender (it comes inside the app), send a
 piece, and bring it back. In Blender the add-on adds 3D Art piece to File, Import and to File,
 Export, and a 3D Art tab beside the 3D view. Sending a piece again updates the shapes already
 there and keeps their modifiers, rigs and weights. Made for Blender 4.2 and later, and tested on
