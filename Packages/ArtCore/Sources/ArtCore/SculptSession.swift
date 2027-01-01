@@ -235,9 +235,13 @@ public final class SculptSession {
     /// The nearest thing a line of sight meets.
     ///
     /// - Parameter throughLines: look past anything drawn.
-    func sceneHit(_ ray: Ray, skipping skipped: ObjectID? = nil, throughLines: Bool = false) -> SceneHit? {
+    /// - Parameter onlyLocked: look past anything that isn't kept still.
+    func sceneHit(
+        _ ray: Ray, skipping skipped: ObjectID? = nil, throughLines: Bool = false, onlyLocked: Bool = false
+    ) -> SceneHit? {
         var best: SceneHit?
         for object in document.scene.objects where object.isVisible && object.id != skipped {
+            if onlyLocked, !object.isLocked { continue }
             if throughLines, case .drawing = object.content { continue }
             guard let mesh = document.meshes[object.id] else { continue }
             for (i, matrix) in document.scene.places(of: object.id).enumerated() {

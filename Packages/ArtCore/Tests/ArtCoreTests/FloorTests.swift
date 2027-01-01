@@ -199,6 +199,18 @@ import Testing
         }
         try pull()
         #expect(abs(box(s).min.z + 3.3) < 0.02, "\(box(s))")
+        // Something small in between doesn't open the wall.
+        s.undo()
+        let block = s.activeID
+        s.add(.ball, mesh: mesh(.ball))
+        s.document.preview({
+            var scene = s.document.scene
+            scene[s.activeID]?.transform = Transform(position: Vec3(box(s, block).center.x, 0.86, -2.4), scale: Vec3(0.2, 0.2, 0.2))
+            return scene
+        }())
+        s.activeID = block
+        try pull()
+        #expect(abs(box(s).min.z + 3.3) < 0.02, "\(box(s))")
         // Without Stick it goes anywhere.
         s.sticks = false
         try pull()

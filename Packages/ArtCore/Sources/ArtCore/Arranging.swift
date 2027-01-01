@@ -632,8 +632,8 @@ extension SculptSession {
             let bounds = document.meshes[m.object]?.bounds
         else { return offset }
         let way = offset.normalized(), middle = m.before.worldMatrix(of: m.object).transformPoint(bounds.center)
-        guard let hit = sceneHit(Ray(origin: middle, direction: way), skipping: m.object),
-            m.before[hit.object]?.isLocked == true, hit.normal.dot(way) < -0.7
+        guard let hit = sceneHit(Ray(origin: middle, direction: way), skipping: m.object, onlyLocked: true),
+            hit.normal.dot(way) < -0.7
         else { return offset }
         return way * min(offset.length, max(0, hit.distance - reach(m.object, m.start, along: way)))
     }

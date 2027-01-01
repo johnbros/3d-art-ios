@@ -69,6 +69,38 @@ import Testing
         for p in points { #expect(p.position.length > 0.98) }
     }
 
+    @Test func aLineOverTheEdgeAndBackHasNoSpike() {
+        let s = session()
+        let out = screen(s, Vec3(0.3, 0, 0.95)), far = phone.center + Vec2(175, 0), back = screen(s, Vec3(0.3, 0.4, 0.85))
+        draw(s, line(out, far) + line(far, back))
+        let points = lines(s)[0].points
+        #expect(abs(points.last!.position.length - 1) < 0.05)
+        for (a, b) in zip(points, points.dropFirst()) {
+            let way = b.position - a.position, across = Vec3(way.x, way.y, 0).length
+            #expect(abs(way.z) < max(across, 0.02) * 3, "\(a.position) \(b.position)")
+        }
+    }
+
+    @Test func aLineOnAFlatTopStaysOnItUpToTheEdge() {
+        let s = session(.block)
+        s.camera = OrbitCamera(distance: 7, yaw: 0, pitch: 0.35)
+        let box = s.sceneBounds, top = box.max.y
+        let from = screen(s, Vec3(0.1, top, box.max.z * 0.7)), to = screen(s, Vec3(0.1, top, box.min.z * 0.85))
+        draw(s, line(from, to + Vec2(0, -30)))
+        let flat = lines(s)[0].points.filter { abs($0.position.y - top) < 0.03 }
+        #expect(flat.first!.position.z > 0.5 && flat.last!.position.z < -0.6, "\(flat.last!.position)")
+    }
+
+    @Test func aLineOnTheFloorStaysFlatToItsFarEnd() {
+        let s = SculptSession(document: ArtDocument(scene: Scene(floor: 0)), camera: OrbitCamera(distance: 12, yaw: 0, pitch: 0.42))
+        s.viewport = phone
+        s.mirror = false
+        s.mode = .draw
+        draw(s, line(Vec2(200, 600), Vec2(200, 120)))
+        let near = lines(s)[0].points.filter { $0.position.z > -10 }
+        #expect(!near.isEmpty && near.allSatisfy { $0.position.y < 0.05 })
+    }
+
     @Test func aLineOverTheEdgeDoesNotDiveToTheFloorFarBehind() {
         let s = SculptSession(
             document: ArtDocument(scene: Scene(objects: [], floor: 0)), camera: OrbitCamera(distance: 9, yaw: 0, pitch: 0.35))

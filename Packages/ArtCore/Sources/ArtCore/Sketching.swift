@@ -30,8 +30,18 @@ struct LiveLine {
     var places: [Drawing.Point] = []
     /// Started on a surface, and follows it.
     var followsSurface: Bool
-    /// Went over the edge of what it was on, and hasn't come back.
-    var isOffTheEdge = false
+    /// A place where it touches a surface: in the world, on screen, and how much the surface
+    /// faces the viewer there, from 1 to 0 at the edge.
+    struct Touch {
+        var position: Vec3
+        var at: Vec2
+        var facing: Float
+    }
+    /// The places since it last came onto a surface. Empty while it is in the air.
+    var touches: [Touch] = []
+    var lastTouch: Touch?
+    /// Coming down on a surface: from how high, and how far along it is.
+    var drop: (height: Float, along: Float)?
     var anchor: Vec3
     var radius: Float
     var needsMesh = true
@@ -39,6 +49,7 @@ struct LiveLine {
     var rest: (since: Double, at: Vec2)?
     /// The finger rested at the end, so the line was pulled straight.
     var isStraight = false
+    var needsStraightening = false
 
     // Erasing.
     var before: Scene
@@ -107,43 +118,68 @@ extension SculptSession {
     /// The place in the world for a place on screen, for a line under way.
     private func place(_ point: Vec2, _ line: LiveLine) -> Vec3? {
         if let sheet { return onSheet(point, sheet) }
-        if line.followsSurface, let p = onSurface(point, line) { return p }
-        // Off the edge, or never on anything: as far away as the line already is.
-        return camera.unproject(point, facingPlaneThrough: line.places.last?.position ?? line.anchor, viewport)
+        if line.followsSurface, let touch = onSurface(point, line) { return landed(touch.position, at: point, line) }
+        return inTheAir(point, line)
     }
 
-    private func onSurface(_ point: Vec2, _ line: LiveLine) -> Vec3? {
+    /// Off the edge, or never on anything: as far away as the line already is.
+    private func inTheAir(_ point: Vec2, _ line: LiveLine) -> Vec3 {
+        camera.unproject(point, facingPlaneThrough: line.places.last?.position ?? line.anchor, viewport)
+    }
+
+    private func onSurface(_ point: Vec2, _ line: LiveLine) -> LiveLine.Touch? {
         guard let hit = paper(under: point) else { return nil }
         // Half sunk in, so it lies on the surface and doesn't float.
         let p = hit.position + hit.normal * (line.radius * 0.35)
         // What shows up far behind an edge is something else: a line doesn't dive down to it.
-        if let last = line.places.last?.position, let from = line.trail.last {
-            let step = max(1.5, (point - from).length) * camera.worldPerPoint(at: last, viewport)
-            guard (last - p).dot(camera.back) < step * 25 else { return nil }
+        if let last = line.lastTouch {
+            let step = max(1.5, (point - last.at).length) * camera.worldPerPoint(at: last.position, viewport)
+            guard (last.position - p).dot(camera.back) < step * 25 else { return nil }
         }
-        return p
+        return .init(position: p, at: point, facing: hit.normal.dot(camera.back))
     }
 
-    /// A line that goes over the edge of something has just followed it steeply away. Seen from
-    /// the side that is a kink, so the last stretch is eased to come off the surface gently.
+    /// How many points of screen a line takes to come down on a surface again.
+    private static let landing: Float = 24
+
+    /// A line that was in the air comes down over a short way, not straight down.
+    private func landed(_ p: Vec3, at point: Vec2, _ line: LiveLine) -> Vec3 {
+        guard let drop = line.drop, let from = line.trail.last else { return p }
+        let left = 1 - (drop.along + (point - from).length) / Self.landing
+        return left > 0 ? p + camera.back * (drop.height * left * left) : p
+    }
+
+    /// A line that goes over the edge of something has just followed it as it curves away. Seen
+    /// from the side that is a kink, so the last stretch is eased to come off gently.
     private func easeOffTheEdge() {
-        guard let l = line, l.trail.count > 3 else { return }
-        let scale = camera.worldPerPoint(at: l.places.last!.position, viewport)
-        let depths = l.places.map { -$0.position.dot(camera.back) }
-        let steps = zip(l.trail, l.trail.dropFirst()).map { max(1e-4, ($1 - $0).length * scale) }
-        func slope(_ i: Int) -> Float { (depths[i] - depths[i - 1]) / steps[i - 1] }
-        var start = l.places.count - 1
-        while start > 1, slope(start) > 0.6 { start -= 1 }
-        let length = steps[start...].reduce(0, +)
-        guard length > 0 else { return }
-        let first = max(0, slope(start))
+        guard let l = line, l.touches.count > 3 else { return }
+        let points = l.touches, count = points.count, offset = l.places.count - count
+        var start = count - 1, earlier = count - 1, length: Float = 0, window: Float = 0
+        // Back to where it begins to curve away. Flat ground seen from low down is steep as
+        // well, but doesn't curve, and stays as it is.
+        while start > 0, points[start].facing < 0.78, length < 60 {
+            while earlier > 0, window < 10 {
+                window += (points[earlier].at - points[earlier - 1].at).length
+                earlier -= 1
+            }
+            guard points[earlier].facing > points[start].facing + 0.03 else { break }
+            let step = (points[start].at - points[start - 1].at).length
+            length += step
+            window -= step
+            start -= 1
+        }
+        guard start < count - 1, length > 0 else { return }
+        func depth(_ i: Int) -> Float { -points[i].position.dot(camera.back) }
+        let before = max(0, start - 1), gap = (points[start].at - points[before].at).length
+        let slope = gap > 0 ? max(0, (depth(start) - depth(before)) / gap) : 0
         var along: Float = 0
-        for i in (start + 1)..<l.places.count {
-            along += steps[i - 1]
-            let eased = depths[start] + first * (along - along * along / (2 * length))
-            guard eased < depths[i] else { continue }
-            let level = l.places[i].position + camera.back * (depths[i] - eased)
-            line!.places[i].position = camera.unproject(l.trail[i], facingPlaneThrough: level, viewport)
+        for i in (start + 1)..<count {
+            along += (points[i].at - points[i - 1].at).length
+            let eased = depth(start) + slope * (along - along * along / (2 * length)), now = points[i].position
+            // Along its own line of sight, so that from here nothing moves.
+            guard eased < depth(i), let at = camera.project(now, viewport) else { continue }
+            line!.places[offset + i].position = camera.unproject(
+                at, facingPlaneThrough: now + camera.back * (depth(i) - eased), viewport)
         }
         line!.settled = []
         line!.settledCount = 0
@@ -181,8 +217,9 @@ extension SculptSession {
             return
         }
         if l.isStraight {
+            l.needsStraightening = true
             line = l
-            return straighten()
+            return
         }
         let steps = l.path.move(to: finger)
         line = l
@@ -191,12 +228,23 @@ extension SculptSession {
 
     private func extend(to points: [Vec2]) {
         for point in points {
-            if line!.followsSurface, sheet == nil, !line!.places.isEmpty {
-                let isOff = onSurface(point, line!) == nil
-                if isOff, !line!.isOffTheEdge { easeOffTheEdge() }
-                line!.isOffTheEdge = isOff
+            let p: Vec3?
+            if sheet == nil, line!.followsSurface, let touch = onSurface(point, line!) {
+                if line!.touches.isEmpty, let last = line!.places.last {
+                    line!.drop = (max(0, (last.position - touch.position).dot(camera.back)), 0)
+                }
+                p = landed(touch.position, at: point, line!)
+                if let from = line!.trail.last { line!.drop?.along += (point - from).length }
+                line!.touches.append(touch)
+                line!.lastTouch = touch
+            } else if sheet == nil {
+                if !line!.touches.isEmpty { easeOffTheEdge() }
+                line!.touches = []
+                p = inTheAir(point, line!)
+            } else {
+                p = place(point, line!)
             }
-            guard let p = place(point, line!) else { continue }
+            guard let p else { continue }
             line!.trail.append(point)
             line!.places.append(.init(position: p, radius: line!.radius))
         }
@@ -208,9 +256,12 @@ extension SculptSession {
     private func straighten() {
         guard let l = line else { return }
         let way = l.finger - l.start, count = max(2, Int(way.length / 4))
+        line!.needsStraightening = false
         line!.trail = []
         line!.places = []
-        line!.isOffTheEdge = false
+        line!.touches = []
+        line!.lastTouch = nil
+        line!.drop = nil
         line!.settled = []
         line!.settledCount = 0
         extend(to: (0...count).map { l.start + way * (Float($0) / Float(count)) })
@@ -231,6 +282,10 @@ extension SculptSession {
             document.keepPreview(since: l.before, meshes: l.erased)
             keepActiveObject()
             return
+        }
+        if l.needsStraightening {
+            straighten()
+            l = line!
         }
         if !l.isStraight {
             let steps = l.path.finish()
@@ -370,6 +425,7 @@ extension SculptSession {
     func workOnLine(time: Double) {
         guard let l = line else { return }
         if l.pen == .erase { return erase() }
+        if l.needsStraightening { straighten() }
         if l.pen == .line, !l.isStraight, (l.finger - l.start).length > 40 {
             if let rest = l.rest {
                 if time - rest.since > Self.restTime {
