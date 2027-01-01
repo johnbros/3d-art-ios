@@ -45,6 +45,7 @@ final class SculptingUITests: XCTestCase {
         askForPicture("held-size")
         drag(app.buttons["brush"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
             app.buttons["brush"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.4)), stay: 12)
+        XCTAssertFalse(app.buttons["redo"].isEnabled, "Nothing has been undone yet")
         keepPicture("3 zoomed in")
         app.buttons["turn"].tap()
         sleep(1)

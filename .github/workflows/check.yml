@@ -1,7 +1,8 @@
 name: Check
 
-# One run per pull request push. The core's tests are quick and run on Linux; the Mac job
-# proves the app builds, uses it in the simulator, and keeps the pictures.
+# Three jobs side by side on GitHub's standard runners, which are free for public
+# repositories: the core's tests on Linux, the same tests and timings on Apple silicon, and
+# the app itself, built and used in the simulator.
 on:
   pull_request:
   workflow_dispatch:
@@ -22,6 +23,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: swift test --package-path Packages/ArtCore
+
+  mac-core:
+    name: Core tests and timings on a Mac
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test --package-path Packages/ArtCore
+      - run: swift run -c release --package-path Packages/ArtCore ArtBench
 
   app:
     name: App in the simulator
@@ -68,7 +80,6 @@ jobs:
         if: always()
         working-directory: build/pictures
         run: |
-          cat /tmp/art3d-trace || true
           for f in *.png; do
             sips -s format jpeg -s formatOptions 45 --resampleWidth 402 "$f" --out small.jpg > /dev/null
             echo "picture $f $(base64 -i small.jpg)"

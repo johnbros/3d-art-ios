@@ -115,7 +115,6 @@ final class CanvasView: MTKView, MTKViewDelegate {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        trace("TRACE began \(touches.count) of \(event?.allTouches?.count ?? 0) at \(touches.first!.location(in: self)) t=\(touches.first!.timestamp) now=\(CACurrentMediaTime())")
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
             studio.session.touchBegan(sample(touch, id: touch))
         }
@@ -133,7 +132,6 @@ final class CanvasView: MTKView, MTKViewDelegate {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        trace("TRACE ended \(touches.count) at \(touches.first!.location(in: self)) t=\(touches.first!.timestamp) now=\(CACurrentMediaTime())")
         for touch in touches { studio.session.touchEnded(sample(touch, id: touch)) }
         wakeUp()
     }

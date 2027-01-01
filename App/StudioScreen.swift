@@ -84,14 +84,17 @@ struct StudioScreen: View {
                     Button {
                         studio.mirror.toggle()
                     } label: {
-                        RoundLabel(symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-                            .foregroundStyle(studio.mirror ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.7)))
+                        RoundLabel(
+                            symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right",
+                            tint: studio.mirror ? .orange : .white.opacity(0.7))
                     }
                     .accessibilityLabel("Mirror")
                     .accessibilityValue(studio.mirror ? "On" : "Off")
                     .accessibilityIdentifier("mirror")
 
-                    Button(action: studio.addDetail) { RoundLabel(symbol: "circle.hexagongrid") }
+                    Button(action: studio.addDetail) {
+                        RoundLabel(symbol: "circle.hexagongrid", isOn: studio.canAddDetail)
+                    }
                         .disabled(!studio.canAddDetail)
                         .accessibilityLabel("More detail")
                         .accessibilityIdentifier("detail")
@@ -147,11 +150,15 @@ struct StudioScreen: View {
                     TurnDial(studio: studio)
                     Spacer()
                     HStack(spacing: 2) {
-                        Button(action: studio.undo) { RoundLabel(symbol: "arrow.uturn.backward") }
+                        Button(action: studio.undo) {
+                            RoundLabel(symbol: "arrow.uturn.backward", isOn: studio.canUndo)
+                        }
                             .disabled(!studio.canUndo)
                             .accessibilityLabel("Undo")
                             .accessibilityIdentifier("undo")
-                        Button(action: studio.redo) { RoundLabel(symbol: "arrow.uturn.forward") }
+                        Button(action: studio.redo) {
+                            RoundLabel(symbol: "arrow.uturn.forward", isOn: studio.canRedo)
+                        }
                             .disabled(!studio.canRedo)
                             .accessibilityLabel("Redo")
                             .accessibilityIdentifier("redo")
@@ -207,13 +214,16 @@ struct StudioScreen: View {
 
 private struct RoundLabel: View {
     let symbol: String
-    @Environment(\.isEnabled) private var isEnabled
+    /// Dimmed when off. Passed in, because reading `isEnabled` here once left a disabled
+    /// button looking live inside the glass.
+    var isOn = true
+    var tint = Color.white
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 18, weight: .medium))
             .frame(width: 48, height: 48)
-            .opacity(isEnabled ? 1 : 0.3)
+            .foregroundStyle(tint.opacity(isOn ? 1 : 0.3))
             .contentShape(.circle)
     }
 }
