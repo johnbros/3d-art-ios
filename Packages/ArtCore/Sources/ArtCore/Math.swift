@@ -98,6 +98,21 @@ public struct Quat: Equatable, Sendable, Codable {
         self.init(x: a.x * s, y: a.y * s, z: a.z * s, w: cos(angle / 2))
     }
 
+    /// The shortest turn that points `a` where `b` points. Both are unit vectors.
+    public init(from a: Vec3, to b: Vec3) {
+        let d = a.dot(b)
+        if d < -0.99999 {
+            // Straight back: half a turn around anything sideways.
+            let side = a.cross(abs(a.x) < 0.9 ? Vec3(1, 0, 0) : Vec3(0, 1, 0))
+            self.init(angle: .pi, axis: side)
+            return
+        }
+        let c = a.cross(b)
+        self = Quat(x: c.x, y: c.y, z: c.z, w: 1 + d).normalized
+    }
+
+    public var inverse: Quat { Quat(x: -x, y: -y, z: -z, w: w) }
+
     public static func * (a: Quat, b: Quat) -> Quat {
         Quat(
             x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
@@ -177,6 +192,17 @@ public struct Bounds: Equatable, Sendable {
     @inlinable public mutating func add(_ b: Bounds) {
         min = pointwiseMin(min, b.min)
         max = pointwiseMax(max, b.max)
+    }
+
+    /// The bounds of this box after a move, which may be a little larger than what was in it.
+    public func transformed(by m: Mat4) -> Bounds {
+        var b = Bounds.empty
+        guard !isEmpty else { return b }
+        for i in 0..<8 {
+            b.add(m.transformPoint(Vec3(
+                i & 1 == 0 ? min.x : max.x, i & 2 == 0 ? min.y : max.y, i & 4 == 0 ? min.z : max.z)))
+        }
+        return b
     }
 
     @inlinable public func distanceSquared(to p: Vec3) -> Float {

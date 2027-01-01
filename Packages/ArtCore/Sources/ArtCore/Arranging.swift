@@ -1,0 +1,684 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+/// What dragging a shape does.
+public enum MoveTool: String, CaseIterable, Sendable { case move, turn, size }
+
+/// Something to drag, drawn around the picked shape.
+public struct Handle: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// Moves along one direction only.
+        case arrow
+        /// Turns around one direction.
+        case ring
+        /// Stretches along one direction.
+        case stretch
+    }
+    public var kind: Kind
+    /// 0, 1 or 2 for x, y and z.
+    public var axis: Int
+    /// The line to draw on screen. A ring's last point meets its first.
+    public var line: [Vec2]
+    /// For a ring, which of its points are on the near side.
+    public var isNear: [Bool]
+    /// The part to take hold of. Nil for rings, which can be held anywhere.
+    public var knob: Vec2?
+}
+
+/// A move, turn or change of size that a finger is in the middle of.
+struct LiveMove {
+    var object: ObjectID
+    var isTwin: Bool
+    var tool: MoveTool
+    var handle: (kind: Handle.Kind, axis: Int)?
+    var before: Scene
+    var start: Transform
+    var finger: Vec2
+    var hasMoved = false
+
+    /// The middle of the shape when the finger landed.
+    var pivot: Vec3
+    /// Along the handle, in the world.
+    var direction = Vec3.zero
+    /// How the handle's direction looks on screen, for each unit in the world.
+    var screenDirection = Vec2.zero
+    /// Added up from the finger's moves around a ring.
+    var turned: Float = 0
+
+    // Sticking.
+    /// From the finger to where the shape touches, and to its middle, on screen.
+    var reach = Vec2.zero
+    var reachToMiddle = Vec2.zero
+    /// Whether the shape may be turned to stand on what it touches.
+    var mayStand = false
+    /// The way the shape is turned relative to standing straight up.
+    var lean = Quat.identity
+    var isStuck = false
+    var snaps: Set<String> = []
+}
+
+extension SculptSession {
+    /// What a move in progress has come to, for showing next to the finger.
+    public enum Measure: Equatable, Sendable {
+        case angle(Float)
+        case size(Float)
+        case middle
+        case stuck
+    }
+
+    /// The name of the object being worked on.
+    public var activeObject: SceneObject? { document.scene[activeID] }
+
+    /// Keeps left and right alike for the active object. Changing it can be undone.
+    public var mirror: Bool {
+        get { activeObject?.mirrors ?? true }
+        set {
+            finishStroke()
+            guard var object = activeObject, object.mirrors != newValue else { return }
+            // Keep the one that was touched.
+            if !newValue, isOnTwin, document.scene.isPair(activeID) {
+                reflect(activeID)
+                guard let flipped = activeObject else { return }
+                object = flipped
+            }
+            object.mirrors = newValue
+            var scene = document.scene
+            scene[activeID] = object
+            document.perform(.scene(scene))
+            isOnTwin = false
+        }
+    }
+
+    /// Swaps an object with its twin, so the twin's side becomes the real one.
+    private func reflect(_ id: ObjectID) {
+        guard let mesh = document.meshes[id], var object = document.scene[id] else { return }
+        // A mirrored turn can't be undone by turning alone, so the points are mirrored too.
+        let t = object.transform
+        object.transform.position.x = -t.position.x
+        object.transform.rotation = Quat(x: t.rotation.x, y: -t.rotation.y, z: -t.rotation.z, w: t.rotation.w)
+        var scene = document.scene
+        scene[id] = object
+        document.perform(.group([
+            .mesh(id, SculptMesh(mesh.makeMesh().transformed(by: .mirrorX))), .scene(scene),
+        ]))
+    }
+
+    // MARK: Picking
+
+    func pick(at point: Vec2) {
+        let hit = sceneHit(point)
+        if joining != nil {
+            guard let hit, hit.object != activeID else { return }
+            if joining!.remove(hit.object) == nil { joining!.insert(hit.object) }
+            return
+        }
+        guard let hit else {
+            isPicked = false
+            return
+        }
+        activeID = hit.object
+        isOnTwin = hit.isTwin
+        isPicked = true
+    }
+
+    // MARK: Handles
+
+    /// The middle of the active shape, on the side that was touched.
+    var pivot: Vec3 {
+        guard let b = mesh?.bounds else { return .zero }
+        return activeMatrix.transformPoint(b.center)
+    }
+
+    /// The handles to draw, and to catch fingers with.
+    public var handles: [Handle] {
+        guard mode == .shapes, isPicked, joining == nil, let mesh, viewport.size != .zero,
+            camera.project(pivot, viewport) != nil
+        else { return [] }
+        let matrix = activeMatrix, middle = pivot
+        let point = camera.worldPerPoint(at: middle, viewport)
+        let center = camera.project(middle, viewport)!
+        let box = mesh.bounds.transformed(by: matrix)
+
+        func straight(_ kind: Handle.Kind, _ axis: Int, _ direction: Vec3, _ half: Float) -> Handle? {
+            guard let ahead = camera.project(middle + direction * (point * 40), viewport) else { return nil }
+            // Pointing almost straight at the viewer, there is nothing to drag along.
+            guard (ahead - center).length > 9 else { return nil }
+            let length = max(half + 34 * point, 70 * point)
+            guard var knob = camera.project(middle + direction * length, viewport) else { return nil }
+            // Close up, the end would be off the screen. Bring it back along its own line.
+            let way = knob - center, margin: Float = 30
+            var share: Float = 1
+            func fit(_ w: Float, _ from: Float, _ lo: Float, _ hi: Float) {
+                if w > 0 { share = min(share, max(0, hi - from) / w) }
+                if w < 0 { share = min(share, max(0, from - lo) / -w) }
+            }
+            fit(way.x, center.x, margin, viewport.size.x - margin)
+            fit(way.y, center.y, viewport.topInset + margin, viewport.size.y - viewport.bottomInset - margin)
+            knob = center + way * share
+            guard (knob - center).length > 24 else { return nil }
+            return Handle(kind: kind, axis: axis, line: [center, knob], isNear: [true, true], knob: knob)
+        }
+
+        switch tool {
+        case .move:
+            return (0..<3).compactMap { axis in
+                straight(.arrow, axis, arrowDirection(axis), box.size[axis] / 2)
+            }
+        case .size:
+            return (0..<3).compactMap { axis in
+                let column = [matrix.c0, matrix.c1, matrix.c2][axis]
+                let long = Vec3(column.x, column.y, column.z)
+                var direction = long.normalized()
+                if axis != 1, direction.dot(camera.back) < 0 { direction = direction * -1 }
+                return straight(.stretch, axis, direction, mesh.bounds.size[axis] / 2 * long.length)
+            }
+        case .turn:
+            let radius = clamp(box.radius * 0.8, 62 * point, 150 * point)
+            return (0..<3).map { axis in
+                let u = Self.axis((axis + 1) % 3), v = Self.axis((axis + 2) % 3)
+                var line: [Vec2] = [], near: [Bool] = []
+                for i in 0...64 {
+                    let a = Float(i) / 64 * 2 * .pi
+                    let way = u * cos(a) + v * sin(a)
+                    line.append(camera.project(middle + way * radius, viewport) ?? center)
+                    near.append(way.dot(camera.back) >= -0.05)
+                }
+                return Handle(kind: .ring, axis: axis, line: line, isNear: near, knob: nil)
+            }
+        }
+    }
+
+    static func axis(_ i: Int) -> Vec3 { Vec3(i == 0 ? 1 : 0, i == 1 ? 1 : 0, i == 2 ? 1 : 0) }
+
+    /// Up always points up. The other two point at the viewer's side, where they are easier
+    /// to reach.
+    private func arrowDirection(_ axis: Int) -> Vec3 {
+        let a = Self.axis(axis)
+        return axis != 1 && a.dot(camera.back) < 0 ? a * -1 : a
+    }
+
+    /// The handle under a finger.
+    func handle(at point: Vec2) -> Handle? {
+        var best: (handle: Handle, distance: Float)?
+        for handle in handles {
+            var distance = Float.infinity
+            if let knob = handle.knob {
+                distance = (knob - point).length - 26
+            } else {
+                for i in 1..<handle.line.count where handle.isNear[i] {
+                    distance = min(distance, Self.distance(point, handle.line[i - 1], handle.line[i]) - 16)
+                }
+                // Where two rings cross, the one seen more face on is the one meant.
+                distance = min(distance, 16) + 6 * (1 - abs(Self.axis(handle.axis).dot(camera.back)))
+            }
+            if distance < 0, distance < best?.distance ?? .infinity { best = (handle, distance) }
+        }
+        return best?.handle
+    }
+
+    private static func distance(_ p: Vec2, _ a: Vec2, _ b: Vec2) -> Float {
+        let ab = b - a, l = ab.dot(ab)
+        let t = l > 0 ? clamp((p - a).dot(ab) / l, 0, 1) : 0
+        return (a + ab * t - p).length
+    }
+
+    // MARK: Dragging
+
+    func beginMove(_ finger: Vec2) {
+        guard joining == nil else { return pick(at: finger) }
+        moveStart = finger
+        let held = handle(at: finger)
+        if held == nil {
+            guard let hit = sceneHit(finger) else { return }
+            activeID = hit.object
+            isOnTwin = hit.isTwin
+            isPicked = true
+        }
+        guard let object = activeObject, !object.isLocked else { return }
+        let isTwin = isOnTwin && document.scene.isPair(activeID)
+        var new = LiveMove(
+            object: activeID, isTwin: isTwin, tool: tool, handle: held.map { ($0.kind, $0.axis) },
+            before: document.scene, start: object.transform, finger: finger, pivot: pivot)
+        if let held, held.kind != .ring {
+            let column = [activeMatrix.c0, activeMatrix.c1, activeMatrix.c2][held.axis]
+            new.direction = held.kind == .arrow ? arrowDirection(held.axis)
+                : Vec3(column.x, column.y, column.z).normalized()
+            if held.kind == .stretch, held.axis != 1, new.direction.dot(camera.back) < 0 {
+                new.direction = new.direction * -1
+            }
+            let unit = camera.worldPerPoint(at: new.pivot, viewport) * 40
+            let from = camera.project(new.pivot, viewport)!
+            new.screenDirection = (camera.project(new.pivot + new.direction * unit, viewport)! - from) / unit
+        } else if held == nil, tool == .move {
+            prepareToStick(&new, finger)
+        }
+        move = new
+    }
+
+    func continueMove(_ finger: Vec2) {
+        guard var m = move else { return }
+        let last = m.finger
+        m.hasMoved = true
+        var next = m.start
+        let landed = moveStart ?? finger
+        let drag = finger - landed
+        switch (m.tool, m.handle?.kind) {
+        case (.move, .arrow?):
+            let along = drag.dot(m.screenDirection) / max(m.screenDirection.dot(m.screenDirection), 1e-12)
+            var offset = m.direction * along
+            if m.isTwin { offset = offset.mirroredX }
+            next.position += offset
+            centerIfClose(&next, &m)
+        case (.move, _):
+            place(&next, &m, finger)
+        case (.turn, .ring?):
+            m.turned += turn(from: last, to: finger, m)
+            let angle = settle(m.turned, every: .pi / 12, within: 0.045, &m)
+            next = spun(m.start, by: Quat(angle: angle, axis: Self.axis(m.handle!.axis)), m)
+            measure = .angle(angle)
+        case (.turn, _):
+            // Roll it like a ball under the finger.
+            let q = Quat(angle: drag.x * 0.01, axis: camera.up) * Quat(angle: drag.y * 0.01, axis: camera.right)
+            next = spun(m.start, by: q, m)
+        case (.size, .stretch?):
+            let half = (mesh?.bounds.size[m.handle!.axis] ?? 1) / 2 * m.start.scale[m.handle!.axis]
+            let along = drag.dot(m.screenDirection) / max(m.screenDirection.dot(m.screenDirection), 1e-12)
+            let share = settle(max(0.05, 1 + along / max(half, 1e-6)), to: 1, within: 0.03, &m)
+            var scale = Vec3.one
+            scale[m.handle!.axis] = share
+            next = scaled(m.start, by: scale, m)
+            measure = .size(share)
+        case (.size, _):
+            // Away from the middle is bigger. From the middle itself, up is bigger.
+            let center = camera.project(m.pivot, viewport) ?? landed
+            let out = landed - center
+            let way = out.length > 36 ? out / out.length : Vec2(0, -1)
+            let share = settle(exp(drag.dot(way) / 130), to: 1, within: 0.03, &m)
+            next = scaled(m.start, by: Vec3(repeating: share), m)
+            measure = .size(share)
+        }
+        m.finger = finger
+        move = m
+        var scene = m.before
+        scene[m.object]?.transform = next
+        document.preview(scene)
+        // Crossing the middle swaps which side is the twin's, but not what is in hand.
+        isOnTwin = m.isTwin && scene.isPair(m.object)
+    }
+
+    func endMove() {
+        guard let m = move else { return }
+        move = nil
+        moveStart = nil
+        measure = nil
+        document.keepPreview(since: m.before)
+        if document.scene != m.before { practiced.insert(.moveShape) }
+    }
+
+    func cancelMove() {
+        guard let m = move else { return }
+        document.preview(m.before)
+        move = nil
+        moveStart = nil
+        measure = nil
+    }
+
+    /// Spins an object about its middle, in the world.
+    private func spun(_ t: Transform, by q: Quat, _ m: LiveMove) -> Transform {
+        // The twin turns the other way.
+        let q = m.isTwin ? Quat(x: q.x, y: -q.y, z: -q.z, w: q.w) : q
+        let middle = m.isTwin ? m.pivot.mirroredX : m.pivot
+        var out = t
+        out.rotation = (q * t.rotation).normalized
+        out.position = middle + q.rotate(t.position - middle)
+        if abs(t.position.x) <= Scene.middle { out.position.x = t.position.x }
+        return out
+    }
+
+    private func scaled(_ t: Transform, by s: Vec3, _ m: LiveMove) -> Transform {
+        let middle = m.isTwin ? m.pivot.mirroredX : m.pivot
+        var out = t
+        out.scale = t.scale * s
+        // Keep the middle where it was.
+        let local = t.rotation.inverse.rotate(t.position - middle)
+        out.position = middle + t.rotation.rotate(local * s)
+        if abs(t.position.x) <= Scene.middle { out.position.x = t.position.x }
+        return out
+    }
+
+    /// How far a finger went around a ring, seen from where the ring is.
+    private func turn(from a: Vec2, to b: Vec2, _ m: LiveMove) -> Float {
+        let axis = Self.axis(m.handle!.axis)
+        let center = camera.project(m.pivot, viewport) ?? a
+        let facing = axis.dot(camera.back)
+        if abs(facing) > 0.35 {
+            // Face on: follow the angle around the middle.
+            let u = a - center, v = b - center
+            guard u.length > 4, v.length > 4 else { return 0 }
+            let angle = atan2(u.x * v.y - u.y * v.x, u.dot(v))
+            return facing > 0 ? -angle : angle
+        }
+        // Edge on: the near side slides past like the rim of a wheel.
+        let rim = axis.cross(camera.back).normalized()
+        let point = camera.worldPerPoint(at: m.pivot, viewport)
+        let way = (camera.project(m.pivot + rim * (point * 40), viewport) ?? center) - center
+        return (b - a).dot(way / max(way.length, 1e-3)) / 90
+    }
+
+    // MARK: Settling
+
+    /// Pulls a value to the nearest step once it is close, so straight is easy to hit.
+    private func settle(_ v: Float, every step: Float, within slack: Float, _ m: inout LiveMove) -> Float {
+        let nearest = (v / step).rounded() * step
+        let isClose = abs(v - nearest) < slack
+        // Leaving zero should not feel sticky.
+        note("step", isClose && nearest != 0 ? "\(nearest)" : nil, &m)
+        return isClose && m.hasMoved ? nearest : v
+    }
+
+    private func settle(_ v: Float, to target: Float, within slack: Float, _ m: inout LiveMove) -> Float {
+        abs(v - target) < slack ? target : v
+    }
+
+    /// Counts moments worth a tap on the fingertip.
+    private func note(_ kind: String, _ value: String?, _ m: inout LiveMove) {
+        let tag = value.map { kind + $0 }
+        m.snaps = m.snaps.filter { !$0.hasPrefix(kind) || $0 == tag }
+        if let tag, m.snaps.insert(tag).inserted { snapCount += 1 }
+    }
+
+    /// The middle plane holds on to a mirrored shape that comes near it.
+    private func centerIfClose(_ t: inout Transform, _ m: inout LiveMove) {
+        guard m.before[m.object]?.mirrors == true else { return }
+        let slack = 9 * camera.worldPerPoint(at: m.pivot, viewport)
+        let isClose = abs(t.position.x) < slack
+        if isClose { t.position.x = 0 }
+        note("middle", isClose ? "" : nil, &m)
+        measure = isClose ? .middle : nil
+    }
+
+    // MARK: Sticking
+
+    /// Half the shape's height and width in the world, when it stands up straight.
+    private func halfSize(_ id: ObjectID, _ scale: Vec3) -> Vec3 {
+        (document.meshes[id]?.bounds.size ?? .one) * scale * 0.5
+    }
+
+    /// How far the middle of a shape sits from what it stands on. A little is sunk in, so
+    /// the two always overlap.
+    private func standoff(_ half: Vec3) -> Float { half.y - 0.35 * min(half.y, min(half.x, half.z)) }
+
+    private func prepareToStick(_ m: inout LiveMove, _ finger: Vec2) {
+        m.reachToMiddle = (camera.project(m.pivot, viewport) ?? finger) - finger
+        let half = halfSize(m.object, m.start.scale)
+        let up = m.start.rotation.rotate(Vec3(0, 1, 0))
+        let worldUp = m.isTwin ? up.mirroredX : up
+        // Already standing on something? Then carry it by its foot.
+        let down = Ray(origin: m.pivot, direction: worldUp * -1)
+        if let under = sceneHit(down, skipping: m.object),
+            abs(under.distance - standoff(half)) < standoff(half) * 0.35, under.normal.dot(worldUp) > 0.7
+        {
+            m.mayStand = true
+            m.isStuck = true
+            m.reach = (camera.project(under.position, viewport) ?? finger) - finger
+            m.lean = Quat(from: under.normal, to: worldUp)
+        } else {
+            m.mayStand = m.start.rotation == .identity
+            m.reach = m.reachToMiddle
+        }
+    }
+
+    /// Puts a shape where the finger points: on the surface there, or level with where it
+    /// was.
+    private func place(_ t: inout Transform, _ m: inout LiveMove, _ finger: Vec2) {
+        let point = finger + m.reach
+        let half = halfSize(m.object, m.start.scale)
+        // From the object's own origin to its middle, which differ once it has been sculpted.
+        func offset(_ q: Quat) -> Vec3 {
+            q.rotate((document.meshes[m.object]?.bounds.center ?? .zero) * m.start.scale)
+        }
+        if sticks, let hit = sceneHit(camera.ray(through: point, viewport), skipping: m.object) {
+            var position = hit.position, normal = steadyNormal(around: point, hit, skipping: m.object)
+            if m.isTwin { position = position.mirroredX; normal = normal.mirroredX }
+            if m.before[m.object]?.mirrors == true {
+                let slack = 9 * camera.worldPerPoint(at: hit.position, viewport)
+                let isClose = abs(position.x) < slack
+                if isClose { position.x = 0; normal = Vec3(0, normal.y, normal.z).normalized() }
+                note("middle", isClose ? "" : nil, &m)
+                measure = isClose ? .middle : .stuck
+            } else {
+                measure = .stuck
+            }
+            if m.mayStand {
+                t.rotation = (m.lean * Quat(from: Vec3(0, 1, 0), to: normal)).normalized
+                t.position = position + normal * standoff(half) - offset(t.rotation)
+            } else {
+                // Keep the way it was turned, and set its nearest side against the surface.
+                let q = t.rotation
+                let extent = abs(q.rotate(Vec3(half.x, 0, 0)).dot(normal))
+                    + abs(q.rotate(Vec3(0, half.y, 0)).dot(normal)) + abs(q.rotate(Vec3(0, 0, half.z)).dot(normal))
+                t.position = position + normal * (extent * 0.6) - offset(q)
+            }
+            if position.x == 0, normal.x == 0 { t.position.x = 0 }
+            if !m.isStuck { note("stuck", "", &m) }
+            m.isStuck = true
+            return
+        }
+        // Over nothing. Stay as far from the viewer as it is now.
+        if m.isStuck { note("stuck", nil, &m) }
+        m.isStuck = false
+        let now = document.scene[m.object]?.transform ?? t
+        t.rotation = now.rotation
+        let middleNow = now.position + offset(now.rotation)
+        let anchor = m.isTwin ? middleNow.mirroredX : middleNow
+        var middle = camera.unproject(finger + m.reachToMiddle, facingPlaneThrough: anchor, viewport)
+        if m.isTwin { middle = middle.mirroredX }
+        t.position = middle - offset(t.rotation)
+        centerIfClose(&t, &m)
+    }
+
+    /// The general direction of a surface, so a shape doesn't wobble over small bumps.
+    private func steadyNormal(around point: Vec2, _ hit: SceneHit, skipping id: ObjectID) -> Vec3 {
+        var sum = hit.normal * 2
+        for step in [Vec2(14, 0), Vec2(-14, 0), Vec2(0, 14), Vec2(0, -14)] {
+            guard let other = sceneHit(camera.ray(through: point + step, viewport), skipping: id),
+                other.object == hit.object, other.normal.dot(hit.normal) > 0.3
+            else { continue }
+            sum += other.normal
+        }
+        return sum.normalized(or: hit.normal)
+    }
+
+    // MARK: Adding and taking away
+
+    /// Adds a shape standing on top of what is there, ready to be dragged into place.
+    public func add(_ shape: StartingShape, mesh: SculptMesh) {
+        finishStroke()
+        cancelMove()
+        joining = nil
+        let box = sceneBounds
+        var object = SceneObject(name: document.scene.freeName(shape.rawValue.capitalized), content: .mesh)
+        if !box.isEmpty {
+            let size = max(box.radius * 0.28, 0.02)
+            object.transform.scale = Vec3(repeating: size)
+            let half = mesh.bounds.size * size * 0.5
+            let above = Ray(
+                origin: Vec3(0, box.max.y + 1, box.center.z), direction: Vec3(0, -1, 0))
+            let top = sceneHit(above)?.position.y ?? box.max.y
+            object.transform.position = Vec3(0, top + standoff(half), box.center.z)
+        }
+        var scene = document.scene
+        scene.objects.append(object)
+        document.perform(.group([.mesh(object.id, mesh), .scene(scene)]))
+        mode = .shapes
+        tool = .move
+        activeID = object.id
+        isOnTwin = false
+        isPicked = true
+        frameAll(animated: true)
+    }
+
+    public var canCopy: Bool { mode == .shapes && isPicked && mesh != nil }
+
+    /// Adds a second one of the active shape, a step to the side. `mesh` is a copy of its
+    /// mesh, which can take a while to make.
+    public func addCopy(of id: ObjectID, mesh: SculptMesh) {
+        finishStroke()
+        guard let original = document.scene[id] else { return }
+        var object = SceneObject(
+            name: document.scene.freeName(original.name), parent: original.parent,
+            transform: original.transform, mirrors: original.mirrors, content: .mesh)
+        let size = mesh.bounds.transformed(by: original.transform.matrix).size
+        object.transform.position += original.mirrors && !document.scene.isPair(id)
+            ? Vec3(0, size.y * 0.6, 0) : Vec3(0, 0, size.z * 0.6)
+        var scene = document.scene
+        scene.objects.append(object)
+        document.perform(.group([.mesh(object.id, mesh), .scene(scene)]))
+        activeID = object.id
+        isPicked = true
+        isOnTwin = false
+    }
+
+    /// Takes the active shape away, twin and all.
+    public func deleteActive() {
+        finishStroke()
+        cancelMove()
+        guard document.scene[activeID] != nil else { return }
+        var scene = document.scene
+        scene[activeID] = nil
+        for i in scene.objects.indices where scene.objects[i].parent == activeID { scene.objects[i].parent = nil }
+        document.perform(.group([.mesh(activeID, nil), .scene(scene)]))
+        isPicked = false
+        isOnTwin = false
+        if let other = scene.objects.last(where: { document.meshes[$0.id] != nil }) { activeID = other.id }
+    }
+
+    // MARK: Joining
+
+    public var canJoin: Bool {
+        guard mode == .shapes, isPicked, mesh != nil else { return false }
+        return document.scene.objects.filter { $0.isVisible && document.meshes[$0.id] != nil }.count > 1
+    }
+
+    /// Starts choosing what to join the active shape with. Shapes it touches are chosen to
+    /// begin with, because those are nearly always the ones meant.
+    public func beginJoining() {
+        guard canJoin else { return }
+        joining = Set(document.scene.objects.map(\.id).filter { $0 != activeID && touches($0, activeID) })
+    }
+
+    public func cancelJoining() { joining = nil }
+
+    /// Whether any part of one object is inside or right against another's box of space.
+    private func touches(_ a: ObjectID, _ b: ObjectID) -> Bool {
+        guard let first = document.meshes[a], let second = document.meshes[b],
+            document.scene[a]?.isVisible == true
+        else { return false }
+        let places = document.scene.places(of: b)
+        for m in document.scene.places(of: a) {
+            for n in places {
+                let toOther = n.affineInverse * m
+                let box = second.bounds
+                let slack = box.radius * 0.02
+                // Points near the other's box, then whether any is truly inside it.
+                let step = max(1, first.pointCount / 4000)
+                for v in stride(from: 0, to: first.pointCount, by: step) {
+                    let p = toOther.transformPoint(first.positions[v])
+                    guard box.distanceSquared(to: p) <= slack * slack else { continue }
+                    if second.contains(p) { return true }
+                }
+                let back = m.affineInverse * n, mine = first.bounds
+                let stepBack = max(1, second.pointCount / 4000)
+                for v in stride(from: 0, to: second.pointCount, by: stepBack) {
+                    let p = back.transformPoint(second.positions[v])
+                    if mine.distanceSquared(to: p) == 0, first.contains(p) { return true }
+                }
+            }
+        }
+        return false
+    }
+
+    /// Everything joining needs, safe to hand to another thread.
+    public struct JoinPlan: Sendable {
+        public var objects: [ObjectID]
+        var parts: [(SculptMesh.Snapshot, [Mat4])]
+        var revision: Int
+        var cell: Float?
+
+        /// The slow part. Nil when there is no solid shape to make.
+        public func build() -> SculptMesh? {
+            let sources = parts.flatMap { snapshot, places -> [Fuse.Source] in
+                let mesh = snapshot.makeMesh()
+                return places.map { Fuse.Source(mesh: mesh, matrix: $0) }
+            }
+            let size = cell ?? Fuse.cellSize(for: sources, triangleLimit: 600_000)
+            return Fuse.fuse(sources, cell: size).map(SculptMesh.init)
+        }
+    }
+
+    public func planJoin() -> JoinPlan? {
+        finishStroke()
+        guard let joining, !joining.isEmpty else { return nil }
+        let objects = [activeID] + document.scene.objects.map(\.id).filter(joining.contains)
+        return JoinPlan(
+            objects: objects,
+            parts: objects.compactMap { id in
+                document.meshes[id].map { ($0.snapshot(), document.scene.places(of: id)) }
+            },
+            revision: document.revision, cell: nil)
+    }
+
+    /// Puts the joined shape in place of the ones it was made from, unless the art changed
+    /// meanwhile.
+    public func finishJoin(_ plan: JoinPlan, with mesh: SculptMesh) -> Bool {
+        joining = nil
+        guard plan.revision == document.revision, let first = document.scene[plan.objects[0]] else { return false }
+        // The new shape is already where it belongs, so its origin is the middle of the world
+        // and it stays its own twin.
+        let object = SceneObject(
+            name: first.name,
+            mirrors: plan.objects.allSatisfy { document.scene[$0]?.mirrors == true }, content: .mesh)
+        var scene = document.scene
+        let gone = Set(plan.objects)
+        let place = scene.objects.firstIndex { gone.contains($0.id) } ?? scene.objects.count
+        scene.objects.removeAll { gone.contains($0.id) }
+        scene.objects.insert(object, at: min(place, scene.objects.count))
+        for i in scene.objects.indices where scene.objects[i].parent.map(gone.contains) == true {
+            scene.objects[i].parent = nil
+        }
+        document.perform(.group(
+            plan.objects.map { .mesh($0, nil) } + [.mesh(object.id, mesh), .scene(scene)]))
+        activeID = object.id
+        isPicked = mode == .shapes
+        isOnTwin = false
+        return true
+    }
+}
+
+extension SculptMesh {
+    /// Whether a place is inside, counting the surfaces between it and far away.
+    func contains(_ p: Vec3) -> Bool {
+        // An odd direction, so the line rarely runs along an edge.
+        let way = Vec3(0.5377, 0.7231, 0.4339).normalized()
+        var turns = 0
+        let ray = Ray(origin: p, direction: way)
+        for chunk in chunks where !chunk.triangles.isEmpty && ray.entry(into: chunk.bounds) != nil {
+            for t in chunk.triangles {
+                let a = positions[Int(triangleIndices[t * 3])]
+                let e1 = positions[Int(triangleIndices[t * 3 + 1])] - a
+                let e2 = positions[Int(triangleIndices[t * 3 + 2])] - a
+                let h = way.cross(e2), det = e1.dot(h)
+                guard abs(det) > 1e-20 else { continue }
+                let s = p - a, u = s.dot(h) / det
+                guard u >= 0, u <= 1 else { continue }
+                let q = s.cross(e1), v = way.dot(q) / det
+                guard v >= 0, u + v <= 1, e2.dot(q) / det > 0 else { continue }
+                turns += det > 0 ? -1 : 1
+            }
+        }
+        return turns > 0
+    }
+}

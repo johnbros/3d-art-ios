@@ -63,6 +63,20 @@ public final class ArtDocument {
         remember(.sculpt(id, delta))
     }
 
+    /// Shows a scene while a finger is still deciding. Nothing is remembered until
+    /// `keepPreview`.
+    public func preview(_ scene: Scene) {
+        revision += 1
+        self.scene = scene
+    }
+
+    /// Makes what is being shown a real change, which undo takes back to `before`.
+    public func keepPreview(since before: Scene) {
+        guard scene != before else { return }
+        revision += 1
+        remember(.scene(before))
+    }
+
     public func undo() {
         guard let entry = past.popLast() else { return }
         let back = apply(entry.change)
