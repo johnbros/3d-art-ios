@@ -30,11 +30,20 @@ final class Studio {
     private(set) var measure: SculptSession.Measure?
     private(set) var snapCount = 0
     private(set) var mirror = true
+    private(set) var isScene = false
+    private(set) var activeSource: Source?
+
+    struct Source: Equatable {
+        var id: UUID
+        var changed: Date
+    }
 
     /// What is about to be sent, and what is being looked at in the room.
     var outgoing: Outgoing?
     var preview: URL?
     var showsGallery = false
+    /// Choosing something already made, to put in this piece.
+    var isChoosingPiece = false
 
     struct Readout: Equatable {
         var framesPerSecond: Int
@@ -135,7 +144,7 @@ final class Studio {
     func open() async {
         guard !isOpen else { return }
         let last = UserDefaults.standard.string(forKey: Self.lastPieceKey).flatMap(UUID.init(uuidString:))
-        if let piece = library.pieces.first(where: { $0.id == last }) ?? library.pieces.first {
+        if let piece = library.shelf.pieces.first(where: { $0.id == last }) ?? library.shelf.pieces.first {
             await open(piece.id)
         } else {
             await openNew()
@@ -144,11 +153,13 @@ final class Studio {
 
     func open(_ id: UUID) async {
         await putAway()
-        store = ArtStore(folder: library.folder(of: id))
+        store = ArtStore(folder: library.shelf.place(of: id))
         do {
             guard let loaded = try await store.load() else { throw CocoaError(.fileNoSuchFile) }
             use(SculptSession(
                 document: ArtDocument(scene: loaded.scene, meshes: loaded.meshes), camera: loaded.camera), as: id)
+            // A scene is for arranging. Clay opens in whatever was being done last.
+            if loaded.scene.floor != nil { mode = .shapes }
         } catch {
             // Keep the file for later rather than saving over it.
             library.setAside(id)
@@ -157,16 +168,23 @@ final class Studio {
         }
     }
 
-    /// A new piece, which starts as a ball of clay.
-    func openNew() async {
+    /// A new piece: a ball of clay to sculpt, or an empty floor to set things out on.
+    func openNew(isScene: Bool = false, in folder: UUID? = nil) async {
         await putAway()
-        let id = library.add()
-        store = ArtStore(folder: library.folder(of: id))
-        let mesh = await Self.make(.ball)
-        let object = SceneObject(name: "Ball", content: .mesh)
-        use(SculptSession(document: ArtDocument(
-            scene: ArtCore.Scene(objects: [object]), meshes: [object.id: mesh])), as: id)
-        mode = .sculpt
+        let id = library.change { $0.addPiece(in: folder, isScene: isScene) }
+        store = ArtStore(folder: library.shelf.place(of: id))
+        if isScene {
+            use(SculptSession(
+                document: ArtDocument(scene: ArtCore.Scene(floor: 0)),
+                camera: nil, startingAt: OrbitCamera(distance: 12, yaw: 0.6, pitch: 0.42)), as: id)
+            mode = .shapes
+        } else {
+            let mesh = await Self.make(.ball)
+            let object = SceneObject(name: "Ball", content: .mesh)
+            use(SculptSession(document: ArtDocument(
+                scene: ArtCore.Scene(objects: [object]), meshes: [object.id: mesh])), as: id)
+            mode = .sculpt
+        }
         savedRevision = -1
         save()
     }
@@ -197,14 +215,63 @@ final class Studio {
         showsGallery = true
     }
 
-    /// Takes a piece away for good. The one on screen gives way to the newest of the rest.
-    func delete(_ id: UUID) async {
-        guard id == pieceID else { return library.delete(id) }
+    /// Deletes pieces, which can be brought back for a month. If the one on screen goes, the
+    /// newest of the rest takes its place.
+    func delete(_ body: (PieceShelf) -> Void) async {
+        // Save first, so what can be brought back is the latest.
         saveTimer?.cancel()
+        save()
         await saving?.value
+        library.change(body)
+        guard library.shelf.piece(pieceID)?.deleted != nil else { return }
         isOpen = false
-        library.delete(id)
-        if let next = library.pieces.first { await open(next.id) } else { await openNew() }
+        if let next = library.shelf.pieces.first { await open(next.id) } else { await openNew() }
+    }
+
+    // MARK: Using one piece in another
+
+    /// Adds a piece made elsewhere to this one, as a copy that remembers where it came from.
+    func place(_ piece: PieceShelf.Piece) {
+        let folder = library.shelf.place(of: piece.id)
+        work {
+            guard let mesh = await Self.gather(folder) else {
+                self.tell("\(piece.title) has nothing in it yet.")
+                return
+            }
+            self.session.place(mesh, name: piece.title, from: piece.id, changed: piece.changed)
+            self.learn(.addShape)
+            self.tell("\(piece.title) is in. Drag it into place.")
+        }
+    }
+
+    /// The original of the picked shape, when it has changed since it was copied.
+    var newerOriginal: PieceShelf.Piece? {
+        guard isPicked, let activeSource, let piece = library.shelf.piece(activeSource.id), piece.deleted == nil,
+            piece.changed.timeIntervalSince(activeSource.changed) > 1
+        else { return nil }
+        return piece
+    }
+
+    func updateFromOriginal() {
+        guard let piece = newerOriginal else { return }
+        let folder = library.shelf.place(of: piece.id)
+        work {
+            guard let mesh = await Self.gather(folder) else { return }
+            // Each copy needs a mesh of its own to sculpt on.
+            var spare: SculptMesh? = mesh
+            self.session.update(from: piece.id, changed: piece.changed) {
+                defer { spare = nil }
+                return spare ?? SculptMesh(mesh.makeMesh())
+            }
+            self.tell("Updated from \(piece.title)")
+        }
+    }
+
+    /// Everything in a saved piece as one mesh. Nil when it is empty or can't be read.
+    @concurrent nonisolated private static func gather(_ folder: URL) async -> SculptMesh? {
+        guard let loaded = try? await ArtStore(folder: folder).load() else { return nil }
+        let parts = USDWriter.parts(of: ArtDocument(scene: loaded.scene, meshes: loaded.meshes))
+        return parts.isEmpty ? nil : SculptMesh(USDWriter.gathered(parts))
     }
 
     private func use(_ new: SculptSession, as id: UUID) {
@@ -243,7 +310,7 @@ final class Studio {
             await before?.value
             do {
                 try await store.save(snapshot)
-                if !library.pieces.contains(where: { $0.id == pieceID }) { library.reload() }
+                if library.shelf.piece(pieceID) == nil { library.change { $0.reload() } }
             } catch {
                 savedRevision = -1
                 message = "Saving didn't work: \(error.localizedDescription)"
@@ -287,6 +354,10 @@ final class Studio {
         update(\.joinCount, session.joining?.count)
         update(\.activeName, session.activeObject?.name ?? "")
         update(\.mirror, session.mirror)
+        update(\.isScene, session.document.scene.floor != nil)
+        update(\.activeSource, session.activeObject.flatMap { object in
+            object.source.map { Source(id: $0, changed: object.sourceChanged ?? .distantPast) }
+        })
         update(\.measure, session.measure)
         update(\.snapCount, session.snapCount)
         update(\.handles, session.isMoving && session.heldHandle == nil ? [] : session.handles)
@@ -382,7 +453,8 @@ final class Studio {
 
     func add(_ shape: StartingShape) {
         work {
-            let mesh = await Self.make(shape)
+            // A scene holds many things, so each starts lighter. Finer adds detail to any of them.
+            let mesh = await Self.make(shape, detail: self.isScene ? 36 : 90)
             self.session.add(shape, mesh: mesh)
             self.learn(.addShape)
         }
@@ -487,8 +559,8 @@ final class Studio {
         }
     }
 
-    @concurrent nonisolated private static func make(_ shape: StartingShape) async -> SculptMesh {
-        SculptMesh(shape.makeMesh(detail: 90))
+    @concurrent nonisolated private static func make(_ shape: StartingShape, detail: Int = 90) async -> SculptMesh {
+        SculptMesh(shape.makeMesh(detail: detail))
     }
 
     @concurrent nonisolated private static func copy(_ snapshot: SculptMesh.Snapshot) async -> SculptMesh {

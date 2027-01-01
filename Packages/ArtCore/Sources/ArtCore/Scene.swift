@@ -18,6 +18,8 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
     /// The piece this was copied from, when it was made elsewhere and placed here. The copy
     /// stays as it is until someone asks for the newer version.
     public var source: UUID?
+    /// When that piece had last changed as of the copy, to tell whether there is a newer one.
+    public var sourceChanged: Date?
     public var content: Content
 
     public enum Content: Equatable, Codable, Sendable {
@@ -51,6 +53,7 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
         isLocked = try c.decode(Bool.self, forKey: .isLocked)
         mirrors = try c.decodeIfPresent(Bool.self, forKey: .mirrors) ?? true
         source = try c.decodeIfPresent(UUID.self, forKey: .source)
+        sourceChanged = try c.decodeIfPresent(Date.self, forKey: .sourceChanged)
         content = try c.decode(Content.self, forKey: .content)
     }
 }

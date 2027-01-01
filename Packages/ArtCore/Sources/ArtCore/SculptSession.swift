@@ -98,11 +98,14 @@ public final class SculptSession {
     private var flight: (from: OrbitCamera, to: OrbitCamera, start: Double?)?
     static let flightTime = 0.3
 
-    public init(document: ArtDocument, camera: OrbitCamera? = nil) {
+    /// - Parameters:
+    ///   - camera: the view to keep exactly as it is.
+    ///   - angle: with no such view, where to look from before everything is framed.
+    public init(document: ArtDocument, camera: OrbitCamera? = nil, startingAt angle: OrbitCamera = OrbitCamera()) {
         self.document = document
         activeID = document.scene.objects.first { document.meshes[$0.id] != nil }?.id ?? ObjectID()
         viewport = Viewport(size: .zero)
-        self.camera = camera ?? OrbitCamera()
+        self.camera = camera ?? angle
         hasFramed = camera != nil
         brushes = Dictionary(uniqueKeysWithValues: BrushKind.allCases.map { ($0, .standard($0)) })
     }

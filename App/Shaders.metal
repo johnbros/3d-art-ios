@@ -150,6 +150,12 @@ fragment float4 floorFragment(FloorPoint in [[stage_in]], constant FrameUniforms
     float3 sight = normalize(frame.eye.xyz - in.world);
     fade *= fade * saturate(sight.y * 4) * saturate(1.3 - max(width.x, width.y) * 2);
     float3 color = mix(float3(0.45, 0.5, 0.62), float3(1.0, 0.62, 0.25), middle);
+    if (frame.floor.w > 0) {
+        // A real floor: a soft surface, and no mirror line, since a room has no middle.
+        float ground = 0.55 * fade;
+        float3 surface = mix(float3(0.075, 0.08, 0.10), float3(0.30, 0.33, 0.40), line * 0.5);
+        return float4(surface, ground);
+    }
     return float4(color, max(line * 0.20, middle * 0.55) * fade);
 }
 

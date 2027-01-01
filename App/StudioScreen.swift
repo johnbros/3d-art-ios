@@ -10,12 +10,15 @@ struct StudioScreen: View {
 
     private static let barHeight: CGFloat = 64
     private static let dockHeight: CGFloat = 216
+    /// Room under the top bar for lessons and notices. Always kept, so the picture doesn't
+    /// jump when one comes or goes.
+    private static let noteHeight: CGFloat = 62
 
     var body: some View {
         GeometryReader { screen in
             ZStack {
                 Canvas(
-                    studio: studio, topInset: screen.safeAreaInsets.top + Self.barHeight,
+                    studio: studio, topInset: screen.safeAreaInsets.top + Self.barHeight + Self.noteHeight,
                     bottomInset: screen.safeAreaInsets.bottom + Self.dockHeight
                 )
                 .ignoresSafeArea()
@@ -40,6 +43,7 @@ struct StudioScreen: View {
         .defersSystemGestures(on: .bottom)
         .sensoryFeedback(.impact(weight: .light), trigger: studio.snapCount)
         .fullScreenCover(isPresented: $studio.showsGallery) { Gallery(studio: studio) }
+        .sheet(isPresented: $studio.isChoosingPiece) { Gallery(studio: studio, choose: studio.place) }
         .sheet(item: $studio.outgoing) { ShareSheet(url: $0.url).presentationDetents([.medium, .large]).ignoresSafeArea() }
         .quickLookPreview($studio.preview)
         .alert(
@@ -70,10 +74,10 @@ struct StudioScreen: View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
                 Button(action: studio.showGallery) {
-                    RoundLabel(symbol: "square.grid.2x2", title: "Pieces")
+                    RoundLabel(symbol: "square.grid.2x2", title: "My art")
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("My pieces")
+                .accessibilityLabel("My art")
                 .accessibilityIdentifier("pieces")
 
                 Spacer()
@@ -177,11 +181,40 @@ struct StudioScreen: View {
                 .transition(.blurReplace)
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("notice")
+        } else if let piece = studio.newerOriginal {
+            updateCard(piece)
         } else if let lesson = studio.lesson {
             LessonCard(studio: studio, lesson: lesson)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
         }
+    }
+
+    /// Offered when the picked shape's original has moved on since it was copied.
+    private func updateCard(_ piece: PieceShelf.Piece) -> some View {
+        HStack(spacing: 12) {
+            Text("\(piece.title) has changed since you placed it")
+                .font(.subheadline.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(action: studio.updateFromOriginal) {
+                Text("Update")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 16)
+                    .frame(height: 38)
+                    .background(.orange, in: .capsule)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("update")
+        }
+        .padding(.leading, 18)
+        .padding(.trailing, 9)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .transition(.blurReplace)
     }
 
     /// What a drag has come to so far.
@@ -281,6 +314,8 @@ struct StudioScreen: View {
 
     private var addButton: some View {
         Menu {
+            Button("One of mine", systemImage: "square.grid.2x2") { studio.isChoosingPiece = true }
+            Divider()
             ForEach(StartingShape.allCases, id: \.self) { shape in
                 Button(shape.title, systemImage: shape.symbol) { studio.add(shape) }
             }
@@ -291,6 +326,7 @@ struct StudioScreen: View {
                 .frame(width: 66, height: 66)
                 .contentShape(.circle)
         }
+        .menuOrder(.fixed)
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel("Add a shape")

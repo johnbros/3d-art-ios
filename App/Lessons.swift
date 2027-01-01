@@ -33,8 +33,8 @@ enum Lesson: String, CaseIterable {
         case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"
         case .undo: "Tap with two fingers, or tap the arrow, to undo"
-        case .addShape: "Tap Add to bring in another shape"
-        case .moveShape: "Drag a shape onto another. It sticks where you put it."
+        case .addShape: "Tap Add to bring in a shape, or something you made"
+        case .moveShape: "Drag a shape where you want it. It settles on what it touches."
         case .turnAndSize: "Tap Turn or Size, then drag the shape or its handles"
         case .join: "Tap Join to make shapes that touch one piece of clay"
         }

@@ -626,13 +626,14 @@ extension SculptSession {
     }
 
     /// Adds a whole piece made elsewhere as one object, at the size it was made.
-    public func place(_ mesh: SculptMesh, name: String, from piece: UUID) {
+    public func place(_ mesh: SculptMesh, name: String, from piece: UUID, changed: Date) {
         finishStroke()
         cancelMove()
         joining = nil
         var object = SceneObject(
             name: document.scene.freeName(name), mirrors: document.scene.floor == nil, content: .mesh)
         object.source = piece
+        object.sourceChanged = changed
         if let floor = document.scene.floor {
             object.transform.position = freeSpot(for: mesh.bounds, on: floor)
         } else if !sceneBounds.isEmpty {
@@ -654,7 +655,7 @@ extension SculptSession {
 
     /// Swaps in the newest version of every object copied from a piece. Each stays where it
     /// stands, turned and sized as it was.
-    public func update(from piece: UUID, with mesh: () -> SculptMesh) {
+    public func update(from piece: UUID, changed: Date, with mesh: () -> SculptMesh) {
         finishStroke()
         cancelMove()
         var scene = document.scene, changes: [ArtDocument.Change] = []
@@ -668,6 +669,7 @@ extension SculptSession {
                 t.position.y += floor - low
             }
             scene[object.id]?.transform = t
+            scene[object.id]?.sourceChanged = changed
             changes.append(.mesh(object.id, new))
         }
         guard !changes.isEmpty else { return }
@@ -685,6 +687,7 @@ extension SculptSession {
             name: document.scene.freeName(original.name), parent: original.parent,
             transform: original.transform, mirrors: original.mirrors, content: .mesh)
         object.source = original.source
+        object.sourceChanged = original.sourceChanged
         let size = mesh.bounds.transformed(by: original.transform.matrix).size
         object.transform.position += document.scene.floor != nil
             ? Vec3(size.x * 1.1, 0, 0) : original.mirrors && !document.scene.isPair(id)

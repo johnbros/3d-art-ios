@@ -192,7 +192,7 @@ final class Renderer {
         let pixels = size.x / viewport.size.x
         var uniforms = Self.uniforms(camera, viewport, size)
         uniforms.look.y = 2.5 * pixels
-        if session.mode == .shapes { uniforms.floor = floor(session) }
+        if session.mode == .shapes || session.document.scene.floor != nil { uniforms.floor = floor(session) }
         drawPicture(uniforms, session: session, items: items, lineScale: 1, encoder)
 
         if let bubble, let cursor = session.cursor {
@@ -223,10 +223,12 @@ final class Renderer {
     /// A finished picture of the whole piece, without handles or outlines. The view keeps its
     /// angle and is framed to fit.
     func picture(of session: SculptSession, width: Int, height: Int) -> CGImage? {
-        let box = session.sceneBounds
+        let isPlace = session.document.scene.floor != nil
+        var box = session.sceneBounds
+        if isPlace, box.isEmpty { box = Bounds(min: Vec3(-2, 0, -2), max: Vec3(2, 1, 2)) }
         guard !box.isEmpty, width > 0, height > 0 else { return nil }
         let viewport = Viewport(size: Vec2(Float(width), Float(height)))
-        let camera = session.camera.framing(box, viewport)
+        let camera = session.camera.framing(box, viewport, isWide: isPlace)
 
         func texture(_ format: MTLPixelFormat, samples: Int, _ usage: MTLTextureUsage) -> (any MTLTexture)? {
             let d = MTLTextureDescriptor.texture2DDescriptor(
@@ -259,8 +261,10 @@ final class Renderer {
         guard let commands = queue.makeCommandBuffer(),
             let encoder = commands.makeRenderCommandEncoder(descriptor: pass)
         else { return nil }
+        var uniforms = Self.uniforms(camera, viewport, viewport.size)
+        if isPlace { uniforms.floor = floor(session) }
         drawPicture(
-            Self.uniforms(camera, viewport, viewport.size), session: nil, items: items, lineScale: 1, encoder)
+            uniforms, session: nil, items: items, lineScale: 1, encoder)
         encoder.endEncoding()
         commands.commit()
         commands.waitUntilCompleted()
@@ -309,11 +313,14 @@ final class Renderer {
     /// The floor sits under everything, and holds still while something is being dragged.
     private func floor(_ session: SculptSession) -> Vec4 {
         if !session.isMoving || lastFloor == .zero {
-            let box = session.sceneBounds
+            let level = session.document.scene.floor
+            var box = session.sceneBounds
+            if level != nil { box.add(Bounds(min: Vec3(-3, 0, -3), max: Vec3(3, 1, 3))) }
             guard !box.isEmpty else { return lastFloor }
             // Squares come in whole steps, so they don't swim as the scene grows.
             let spacing = pow(2, (log2(max(box.radius, 0.05)) - 1.5).rounded())
-            lastFloor = Vec4(box.min.y, spacing, max(box.radius * 5, spacing * 8), 0)
+            // The last number makes it a solid floor, not just lines to judge distance by.
+            lastFloor = Vec4(level ?? box.min.y, spacing, max(box.radius * 5, spacing * 8), level == nil ? 0 : 1)
         }
         return lastFloor
     }
