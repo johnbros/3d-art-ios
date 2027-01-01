@@ -73,6 +73,45 @@ cameras, drawings and motion have their data types, saving and tests now, but no
 They are here early so the file format meets every kind of object before real work depends on
 it.
 
+### Mirror
+
+Every object has one switch: left and right stay alike. An object standing in the middle is
+its own twin, and brushes work on both its sides. Move it off the middle and a live twin
+appears on the other side, drawn from the same mesh, so one arm is two arms. There is nothing
+to keep in step, because there is only one. A scene with a floor starts with mirror off, since
+rooms are not the same on both sides.
+
+### Joining
+
+Shapes overlap until they are joined. Joining turns each shape into a field (how far is the
+surface, and is this inside?), combines the fields, and draws a fresh skin of even four-sided
+faces where the result crosses zero. Parts hidden inside are gone, so a brush can cross the
+seam. Six parts take about half a second on a 4-core Linux machine. Remeshing in stage 5 is
+the same step with one shape.
+
+### Scenes, and using one piece in another
+
+A piece is either a thing or a place. A place has a floor: shapes arrive standing on it, slide
+along it, rest on each other, and keep their feet down when turned or sized.
+
+Any piece can be put in any other, whichever project it is in. It arrives as a **copy that
+remembers its original**, not as a live link. When the original changes, picking the copy
+offers an Update button, which swaps in the new version where the copy stands. The reasons:
+
+- A finished scene never changes without its maker knowing.
+- Every piece is complete in itself, so saving, sending, undo and Blender need nothing else.
+- Moving, renaming or deleting the original can't break a scene. Originals are found by ID.
+
+The cost is that several scenes have to be updated one by one. A copy arrives as one object,
+however many parts the original has.
+
+### Projects
+
+Projects hold pieces and folders, all inside the app. Nobody has to use them: a piece can sit
+outside any project. Each piece carries its own card saying where it belongs, and only the
+list of names is shared, so damage to that list costs some sorting and never any art. Deleted
+pieces can be brought back for 30 days, along with the folders they were in.
+
 ### Undo
 
 Every change goes through `ArtDocument`. Making a change returns the change that takes it
@@ -131,14 +170,15 @@ Later modes swap the brush row and keep everything else where it is.
 | Part | Already in the core | Still to come |
 | --- | --- | --- |
 | Draw | Line data, stroke smoothing and spacing, hit testing | Placing lines in space, a 2D sheet, turning lines into solids |
-| Sculpt | Six brushes, mirror, masks, whole-model detail | Local detail, remeshing, levels, hiding parts, joining shapes |
+| Sculpt | Six brushes, mirror, masks, whole-model detail, joining shapes | Local detail, remeshing one shape, levels, hiding parts |
 | Paint | Color and surface on every point, saved and drawn | Paint brushes, palettes, glass drawing, then textures |
-| Scenes | Objects, parents, lights, cameras as data | Drawing many objects, selecting and moving them, shadows, picture export |
+| Scenes | Many objects, a floor, moving and placing, plain pictures; lights and cameras as data | Lights to place, shadows, cameras, finished pictures |
 | Animate | Keys per object with easing | A timeline, playback, skeletons, weights, posing |
-| Share | Lasting IDs, stable point order | USD files, the Blender add-on, sending, stickers, video |
+| Share | Lasting IDs, stable point order, USDZ models, pictures | The Blender add-on, stickers, video |
 
-**USD files** will use Apple's USDKit, which iOS 27 includes and which can author scenes and package them as USDZ.
-USDZ is the kind Messages can open.
+**USD files** are written by the core as text, which the standard USD tools can check without a
+phone. Apple's USDKit, part of iOS 27, turns the text into USD's compact form, and the core
+packages that as USDZ, the kind Messages can open.
 
 **Blender** needs a small add-on as well as a file, because importing a file makes new objects
 next to the old ones. The add-on finds each object by its ID and replaces its mesh in place,
@@ -150,10 +190,10 @@ person chooses.
 
 Each stage is something to use, and keeps the code of the one before.
 
-1. **One form under a finger.** *(this stage)* The core, the camera, undo, saving, six
+1. **One form under a finger.** *(done)* The core, the camera, undo, saving, six
    brushes.
-2. **Shapes and sending.** Several objects, moving, turning and joining them, and sending a
-   model in Messages.
+2. **Shapes and sending.** *(this stage)* Several objects, moving, turning and joining
+   them, a floor to lay scenes out on, projects, and sending a model in Messages.
 3. **Blender and back.** Early, because IDs and files have to be right before there is real
    work to lose.
 4. **Draw.** Sketches, lines in space, lines on surfaces.
