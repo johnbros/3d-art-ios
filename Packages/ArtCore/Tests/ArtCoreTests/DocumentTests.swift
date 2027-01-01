@@ -13,6 +13,12 @@ import Testing
 
     private func content(_ d: ArtDocument) -> [ObjectID: Mesh] { d.meshes.mapValues { $0.makeMesh() } }
 
+    @Test func aCopyOfACopyCountsOn() {
+        var scene = Scene()
+        for _ in 0..<3 { scene.objects.append(SceneObject(name: scene.freeName(scene.objects.last?.name ?? "Ball"), content: .mesh)) }
+        #expect(scene.objects.map(\.name) == ["Ball", "Ball 2", "Ball 3"])
+    }
+
     @Test func undoAndRedoWalkThroughEveryState() {
         let document = ArtDocument(shape: .ball, detail: 20)
         let id = document.scene.objects[0].id
@@ -136,7 +142,11 @@ import Testing
         try await ArtStore(folder: folder).save(ArtStore.snapshot(of: document, camera: camera))
         let loaded = try await ArtStore(folder: folder).load()!
         #expect(loaded.scene == document.scene && loaded.camera == camera)
-        #expect(loaded.meshes.mapValues { $0.makeMesh() } == document.meshes.mapValues { $0.makeMesh() })
+        // A drawing's solid is made again from its lines, and everything else comes from a file.
+        let line = loaded.scene.objects.first { $0.name == "Line" }!.id
+        #expect(loaded.meshes[line]?.pointCount ?? 0 > 0)
+        #expect(loaded.meshes.filter { $0.key != line }.mapValues { $0.makeMesh() }
+            == document.meshes.mapValues { $0.makeMesh() })
     }
 
     @Test func onlyChangedMeshesAreWrittenAndOldFilesGo() async throws {

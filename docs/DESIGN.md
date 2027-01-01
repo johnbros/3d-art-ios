@@ -96,6 +96,24 @@ fills a whole shape from a small set of colors. Brushes that paint come in stage
 gets one plain surface for each color and a list of the faces it covers, because that is what
 every viewer draws the same way.
 
+### Drawing
+
+Draw is its own mode, where one finger draws wherever it lands. A line that starts on a shape
+follows its surface. One that starts in the air stays as far away as the last line, facing the
+viewer. A flat sheet of paper can be put out to keep every line in one plane, like tracing paper. The
+View dial turns things while a pen is out, because the finger is busy.
+
+A line is saved as the points it was drawn through, with a thickness, and shown as a solid made
+from them. So it can be recolored or rubbed out line by line, and it goes to Blender and
+Messages like any other shape. Everything drawn in a row is one sketch. Sculpting a sketch turns
+it into clay, which is also what **Make clay** does, rebuilding crossing lines as one skin the way
+joining does.
+
+Hands shake, so lines are smoothed as they are drawn. Resting at the end makes the line
+straight, and ending near the start closes it. **Puff** takes an outline and fills it like a
+balloon, which is the quickest way from a drawing to a form: the height at each place comes from
+solving for an even pressure inside the outline, so thin parts stay thin.
+
 ### Scenes, and using one piece in another
 
 A piece is either a thing or a place. A place has a floor: shapes arrive standing on it, slide
@@ -185,12 +203,12 @@ Later modes swap the brush row and keep everything else where it is.
 
 | Part | Already in the core | Still to come |
 | --- | --- | --- |
-| Draw | Line data, stroke smoothing and spacing, hit testing | Placing lines in space, a 2D sheet, turning lines into solids |
+| Draw | Lines in the air, on shapes and on a flat sheet, as solids; puffed outlines; erasing | Moving single lines, several sheets, line styles |
 | Sculpt | Six brushes, mirror, masks, whole-model detail, joining shapes | Local detail, remeshing one shape, levels, hiding parts |
 | Paint | Color and surface on every point, saved and drawn | Paint brushes, palettes, glass drawing, then textures |
 | Scenes | Many objects, a floor, moving and placing, plain pictures; lights and cameras as data | Lights to place, shadows, cameras, finished pictures |
 | Animate | Keys per object with easing | A timeline, playback, skeletons, weights, posing |
-| Share | Lasting IDs, stable point order, USDZ models, pictures, Blender and back | Stickers, video |
+| Share | Lasting IDs, stable point order, USDZ models, pictures, a video of it turning, Blender and back | Stickers |
 
 **USD files** are written by the core as text, which the standard USD tools can check without a
 phone. Apple's USDKit, part of iOS 27, turns the text into USD's compact form, and the core
@@ -225,9 +243,9 @@ Each stage is something to use, and keeps the code of the one before.
    brushes.
 2. **Shapes and sending.** *(done)* Several objects, moving, turning and joining
    them, a floor to lay scenes out on, projects, and sending a model in Messages.
-3. **Blender and back.** *(this stage)* Early, because IDs and files have to be right before there is real
+3. **Blender and back.** *(done)* Early, because IDs and files have to be right before there is real
    work to lose.
-4. **Draw.** Sketches, lines in space, lines on surfaces.
+4. **Draw.** *(this stage)* Sketches, lines in space, lines on surfaces.
 5. **Sculpt in full.** Detail only where it is needed, remeshing, masks, hiding parts.
 6. **Paint.** Points first, then textures, which need the model unwrapped flat.
 7. **Scenes.** Lights, shadows, cameras, finished pictures, glass.

@@ -202,6 +202,42 @@ fragment float4 floorFragment(
     return float4(color, max(line * 0.20, middle * 0.55) * fade);
 }
 
+// MARK: Drawing sheet
+
+struct SheetPoint {
+    float4 position [[position]];
+    float2 place;
+};
+
+vertex SheetPoint sheetVertex(
+    uint id [[vertex_id]],
+    constant RingUniforms &sheet [[buffer(0)]],
+    constant FrameUniforms &frame [[buffer(1)]])
+{
+    float2 corner = float2(id & 1, id >> 1) * 2 - 1;
+    SheetPoint out;
+    out.place = corner;
+    out.position = frame.clipFromWorld
+        * float4(sheet.center.xyz + sheet.across.xyz * corner.x + sheet.upward.xyz * corner.y, 1);
+    return out;
+}
+
+// See-through, with light squares and a brighter edge, like tracing paper on a light table.
+fragment float4 sheetFragment(
+    SheetPoint in [[stage_in]],
+    constant RingUniforms &sheet [[buffer(0)]],
+    constant FrameUniforms &frame [[buffer(1)]])
+{
+    clipToCircle(in.position.xy, frame.circle);
+    float2 place = in.place * 8;
+    float2 width = max(fwidth(place), 1e-5);
+    float2 away = abs(fract(place - 0.5) - 0.5) / width;
+    float line = 1 - saturate(min(away.x, away.y) - 0.2);
+    float2 edge = (1 - abs(in.place)) * 8 / width;
+    float rim = 1 - saturate(min(edge.x, edge.y) - 1.5);
+    return float4(sheet.color.rgb, 0.05 + line * 0.07 + rim * 0.4);
+}
+
 // MARK: Background
 
 struct ScreenPoint {

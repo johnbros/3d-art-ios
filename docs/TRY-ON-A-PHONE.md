@@ -1,0 +1,16 @@
+# To try on a real phone
+
+Everything here has run only in the simulator so far. These are the things that only a hand
+on a real iPhone can judge. Cross one out once it has been tried.
+
+- **Feel of sculpting:** does the clay follow the finger without lag, and do the brushes feel
+  strong enough? More, Show speed shows the frame rate.
+- **Reach:** can one thumb get to the dials and brushes while the other hand sculpts?
+- **Sticking:** drag one shape onto another. Does it land where you expect?
+- **Messages:** send a 3D model to yourself. Does it open, turn and show its colors? Then send
+  a video to someone without an iPhone.
+- **See it in real life:** does the model stand on the table at a sensible size?
+- **Lines:** do they come out smooth, and does resting at the end straighten one when you mean
+  it to, and not when you don't?
+- **Blender:** AirDrop a piece to a computer, change it there, and bring it back.
+- **Heat and battery:** does the phone stay comfortable after twenty minutes?

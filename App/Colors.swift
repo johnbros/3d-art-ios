@@ -28,19 +28,24 @@ enum Palette {
     ]
 }
 
-/// Tap one to color the whole picked shape. It stays open, so several can be tried.
+extension Color {
+    init(_ c: PointColor) {
+        self.init(red: Double(c.x) / 255, green: Double(c.y) / 255, blue: Double(c.z) / 255)
+    }
+}
+
+/// Tap one to choose it. It stays open, so several can be tried.
 struct SwatchGrid: View {
-    let studio: Studio
+    let chosen: PointColor
+    let choose: (PointColor) -> Void
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 8), count: 5), spacing: 8) {
             ForEach(Palette.swatches) { swatch in
-                let isChosen = studio.color == swatch.color
-                Button { studio.paint(swatch.color) } label: {
+                let isChosen = chosen == swatch.color
+                Button { choose(swatch.color) } label: {
                     Circle()
-                        .fill(Color(
-                            red: Double(swatch.color.x) / 255, green: Double(swatch.color.y) / 255,
-                            blue: Double(swatch.color.z) / 255))
+                        .fill(Color(swatch.color))
                         .overlay { Circle().strokeBorder(.white.opacity(0.25), lineWidth: 1) }
                         .padding(isChosen ? 5 : 1)
                         .overlay { if isChosen { Circle().strokeBorder(.white, lineWidth: 2.5) } }

@@ -47,6 +47,10 @@ final class CanvasView: MTKView, MTKViewDelegate {
             guard let self else { return nil }
             return renderer?.picture(of: self.studio.session, width: width, height: height)
         }
+        studio.takeVideoPicture = { [weak self] side, moment in
+            guard let self else { return nil }
+            return renderer?.picture(of: self.studio.session, width: side, height: side, moment: moment)
+        }
     }
 
     required init(coder: NSCoder) { fatalError("Made in code only") }

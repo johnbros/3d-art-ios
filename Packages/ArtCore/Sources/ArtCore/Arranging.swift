@@ -76,13 +76,25 @@ extension SculptSession {
 
     /// Keeps left and right alike for the active object. Changing it can be undone.
     public var mirror: Bool {
-        get { activeObject?.mirrors ?? (document.scene.floor == nil) }
+        get { mode == .draw ? mirrorsLines : activeObject?.mirrors ?? (document.scene.floor == nil) }
         set {
             finishTouch()
+            if mode == .draw {
+                mirrorsLines = newValue
+                return
+            }
             guard var object = activeObject, object.mirrors != newValue else { return }
             var changes: [ArtDocument.Change] = []
             // Keep the one that was touched.
             if !newValue, isOnTwin, document.scene.isPair(activeID), let mesh {
+                if case .drawing(var drawing) = object.content {
+                    for i in drawing.lines.indices {
+                        for k in drawing.lines[i].points.indices {
+                            drawing.lines[i].points[k].position = drawing.lines[i].points[k].position.mirroredX
+                        }
+                    }
+                    object.content = .drawing(drawing)
+                }
                 // A mirrored turn can't be made by turning alone, so the points are mirrored too.
                 let t = object.transform
                 object.transform.position.x = -t.position.x
@@ -116,6 +128,13 @@ extension SculptSession {
         set {
             finishTouch()
             guard let mesh, mesh.colors.contains(where: { $0 != newValue }) else { return }
+            if case .drawing(var drawing)? = activeObject?.content {
+                for i in drawing.lines.indices { drawing.lines[i].color = newValue }
+                var scene = document.scene
+                scene[activeID]?.content = .drawing(drawing)
+                document.perform(.group([.mesh(activeID, SculptMesh(drawing.makeMesh())), .scene(scene)]))
+                return
+            }
             document.perform(.color(activeID, Array(repeating: newValue, count: mesh.pointCount)))
         }
     }
@@ -285,7 +304,7 @@ extension SculptSession {
         switch (m.tool, m.handle?.kind) {
         case (.move, .arrow?):
             let along = drag.dot(m.screenDirection) / max(m.screenDirection.dot(m.screenDirection), 1e-12)
-            var offset = m.direction * along
+            var offset = stoppedByWalls(m.direction * along, m)
             if m.isTwin { offset = offset.mirroredX }
             next.position += offset
             centerIfClose(&next, &m)
@@ -570,10 +589,16 @@ extension SculptSession {
     /// The nearest thing that could hold a shape up: another shape, or the floor.
     private func supportHit(_ ray: Ray, skipping id: ObjectID) -> SceneHit? {
         let object = sceneHit(ray, skipping: id)
-        guard let floor = document.scene.floor, ray.direction.y < -1e-4, ray.origin.y > floor else { return object }
+        guard let floor = floorHit(ray), floor.distance < object?.distance ?? .infinity else { return object }
+        return floor
+    }
+
+    /// Where a line of sight meets the floor, if there is one.
+    func floorHit(_ ray: Ray) -> SceneHit? {
+        guard let floor = document.scene.floor, ray.direction.y < -1e-4, ray.origin.y > floor else { return nil }
         let distance = (floor - ray.origin.y) / ray.direction.y
         // Near the horizon the floor runs off to nowhere useful.
-        guard distance < object?.distance ?? .infinity, distance < camera.distance * 3 else { return object }
+        guard distance < camera.distance * 3 else { return nil }
         let place = ray.at(distance), up = Vec3(0, 1, 0)
         return SceneHit(
             object: Self.floorID, isTwin: false, local: .init(position: place, normal: up, distance: distance),
@@ -599,6 +624,18 @@ extension SculptSession {
             step += way * (hit.distance - half)
         }
         return step
+    }
+
+    /// How far of a move along an arrow there is before a wall or something else kept still.
+    private func stoppedByWalls(_ offset: Vec3, _ m: LiveMove) -> Vec3 {
+        guard sticks, m.before.floor != nil, !m.isTwin, offset.y == 0, offset.lengthSquared > 0,
+            let bounds = document.meshes[m.object]?.bounds
+        else { return offset }
+        let way = offset.normalized(), middle = m.before.worldMatrix(of: m.object).transformPoint(bounds.center)
+        guard let hit = sceneHit(Ray(origin: middle, direction: way), skipping: m.object, onlyLocked: true),
+            hit.normal.dot(way) < -0.7
+        else { return offset }
+        return way * min(offset.length, max(0, hit.distance - reach(m.object, m.start, along: way)))
     }
 
     /// Stands for the floor where an object is expected. Never in a scene.
@@ -831,7 +868,7 @@ extension SculptSession {
         guard let original = document.scene[id] else { return }
         var object = SceneObject(
             name: document.scene.freeName(original.name), parent: original.parent,
-            transform: original.transform, mirrors: original.mirrors, content: .mesh)
+            transform: original.transform, mirrors: original.mirrors, content: original.content)
         object.source = original.source
         object.sourceChanged = original.sourceChanged
         let size = mesh.bounds.transformed(by: original.transform.matrix).size
@@ -941,6 +978,12 @@ extension SculptSession {
             revision: document.revision)
     }
 
+    private func isAlikeOnBothSides(_ id: ObjectID) -> Bool {
+        guard let object = document.scene[id] else { return false }
+        if case .drawing(let drawing) = object.content { return drawing.lines.allSatisfy(\.isMirrored) }
+        return object.mirrors
+    }
+
     /// Puts the joined shape in place of the ones it was made from, unless the art changed
     /// meanwhile.
     public func finishJoin(_ plan: JoinPlan, with mesh: SculptMesh) -> Bool {
@@ -951,7 +994,7 @@ extension SculptSession {
         // and it stays its own twin.
         let object = SceneObject(
             name: first.name,
-            mirrors: document.scene.floor == nil && plan.objects.allSatisfy { document.scene[$0]?.mirrors == true }, content: .mesh)
+            mirrors: document.scene.floor == nil && plan.objects.allSatisfy(isAlikeOnBothSides), content: .mesh)
         var scene = document.scene
         let gone = Set(plan.objects)
         let place = scene.objects.firstIndex { gone.contains($0.id) } ?? scene.objects.count

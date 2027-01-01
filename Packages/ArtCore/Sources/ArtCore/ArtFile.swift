@@ -65,7 +65,9 @@ public actor ArtStore {
         scene.objects.removeAll { $0.content == .mesh && document.meshes[$0.id] == nil }
         return Snapshot(
             scene: scene, camera: camera, ledger: document.ledger,
-            meshes: document.meshes.mapValues { ($0.instance, $0.revision, $0.snapshot()) })
+            // What can be made again from something smaller isn't saved.
+            meshes: document.meshes.filter { scene[$0.key]?.content == .mesh }
+                .mapValues { ($0.instance, $0.revision, $0.snapshot()) })
     }
 
     /// Returns how many mesh files were written.
@@ -128,6 +130,9 @@ public actor ArtStore {
                 Data(contentsOf: meshFolder.appendingPathComponent(name))))
             meshes[object.id] = mesh
             onDisk[object.id] = (mesh.instance, mesh.revision, name)
+        }
+        for object in index.scene.objects {
+            if case .drawing(let drawing) = object.content { meshes[object.id] = SculptMesh(drawing.makeMesh()) }
         }
         return Loaded(
             scene: index.scene, camera: index.camera, meshes: meshes, ledger: index.exchanged ?? Exchange.Ledger())

@@ -93,6 +93,26 @@ public struct Quat: Equatable, Sendable, Codable {
 
     public static let identity = Quat(x: 0, y: 0, z: 0, w: 1)
 
+    /// The turn that takes the x, y and z directions to these three, which are square to each
+    /// other.
+    public init(columns x: Vec3, _ y: Vec3, _ z: Vec3) {
+        // Work from the biggest of the four parts, so nothing is divided by nearly zero.
+        let trace = x.x + y.y + z.z
+        if trace > 0 {
+            let s = (trace + 1).squareRoot() * 2
+            self.init(x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s, w: s / 4)
+        } else if x.x > y.y, x.x > z.z {
+            let s = (1 + x.x - y.y - z.z).squareRoot() * 2
+            self.init(x: s / 4, y: (y.x + x.y) / s, z: (z.x + x.z) / s, w: (y.z - z.y) / s)
+        } else if y.y > z.z {
+            let s = (1 + y.y - x.x - z.z).squareRoot() * 2
+            self.init(x: (y.x + x.y) / s, y: s / 4, z: (z.y + y.z) / s, w: (z.x - x.z) / s)
+        } else {
+            let s = (1 + z.z - x.x - y.y).squareRoot() * 2
+            self.init(x: (z.x + x.z) / s, y: (z.y + y.z) / s, z: s / 4, w: (x.y - y.x) / s)
+        }
+    }
+
     public init(angle: Float, axis: Vec3) {
         let a = axis.normalized(), s = sin(angle / 2)
         self.init(x: a.x * s, y: a.y * s, z: a.z * s, w: cos(angle / 2))

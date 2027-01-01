@@ -90,7 +90,7 @@ private struct ShelfPage: View {
                         }
                     }
                     .contextMenu { if choose == nil { menu(.folder(folder)) } }
-                    .dropDestination(for: String.self) { ids, _ in drop(ids, into: folder.id) }
+                    .dropDestination(for: String.self) { ids, _ in _ = drop(ids, into: folder.id) }
                     .accessibilityIdentifier("folder")
                 }
                 ForEach(pieces) { piece in

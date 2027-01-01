@@ -15,11 +15,17 @@ public final class SculptSession {
         /// Picks shapes up, and moves, turns and sizes them.
         case shapes
         case sculpt
+        /// Draws lines in space and on things.
+        case draw
     }
     public var mode = Mode.sculpt {
         // Finished while the old mode still says how, such as where a raised brush is.
         willSet { if newValue != mode { finishTouch(); joining = nil } }
-        didSet { if mode != oldValue { isPicked = mode == .shapes && mesh != nil } }
+        didSet {
+            guard mode != oldValue else { return }
+            isPicked = mode == .shapes && mesh != nil
+            if mode != .draw { sheet = nil }
+        }
     }
 
     public var viewport: Viewport {
@@ -50,6 +56,24 @@ public final class SculptSession {
     public internal(set) var measure: Measure?
     /// Goes up each time a move clicks into place, for a tap on the fingertip.
     public internal(set) var snapCount = 0
+
+    // Drawing. See Sketching.swift.
+    public var pen: Pen = .line
+    /// Half the thickness of a line on screen, in points.
+    public var penRadius: Float = 5
+    public var penColor = PointColor(236, 233, 226, 255)
+    /// Whether what is drawn on one side appears on the other too.
+    public internal(set) var mirrorsLines: Bool
+    /// The flat sheet lines are kept to, when it is out.
+    public internal(set) var sheet: Sheet?
+    var line: LiveLine?
+    /// The line being drawn, before it becomes part of a sketch.
+    public internal(set) var lineMesh: SculptMesh?
+    /// How near or far the last line was, so the next one joins it.
+    var drawDepth: Vec3?
+    /// A finished outline, waiting to be filled.
+    var puffs: [PuffPlan] = []
+
     /// How far above the finger the brush works, in points.
     public var raise: Float = 0
     public var brush: Brush {
@@ -77,7 +101,7 @@ public final class SculptSession {
 
     /// Things a person has now done with their fingers, so the app can stop explaining them.
     public enum Skill: String, CaseIterable, Sendable {
-        case sculpt, turn, moveView, undo, moveShape
+        case sculpt, turn, moveView, undo, moveShape, draw
     }
     public internal(set) var practiced: Set<Skill> = []
 
@@ -107,6 +131,7 @@ public final class SculptSession {
     ///   - angle: with no such view, where to look from before everything is framed.
     public init(document: ArtDocument, camera: OrbitCamera? = nil, startingAt angle: OrbitCamera = OrbitCamera()) {
         self.document = document
+        mirrorsLines = document.scene.floor == nil
         activeID = document.scene.objects.first { document.meshes[$0.id] != nil }?.id ?? ObjectID()
         viewport = Viewport(size: .zero)
         self.camera = camera ?? angle
@@ -139,11 +164,37 @@ public final class SculptSession {
     private func handle(_ actions: [TouchAction]) {
         for action in actions {
             switch action {
-            case .strokeBegan(let p): mode == .shapes ? beginMove(p) : beginStroke(p)
-            case .strokeMoved(let p): mode == .shapes ? continueMove(p) : moveStroke(p)
-            case .strokeEnded: mode == .shapes ? endMove() : endStroke()
-            case .strokeCancelled: mode == .shapes ? cancelMove() : cancelStroke()
-            case .tap(let p): if mode == .shapes { pick(at: p) }
+            case .strokeBegan(let p):
+                switch mode {
+                case .shapes: beginMove(p)
+                case .sculpt: beginStroke(p)
+                case .draw: beginLine(p)
+                }
+            case .strokeMoved(let p):
+                switch mode {
+                case .shapes: continueMove(p)
+                case .sculpt: moveStroke(p)
+                case .draw: moveLine(p)
+                }
+            case .strokeEnded:
+                switch mode {
+                case .shapes: endMove()
+                case .sculpt: endStroke()
+                case .draw: endLine()
+                }
+            case .strokeCancelled:
+                switch mode {
+                case .shapes: cancelMove()
+                case .sculpt: cancelStroke()
+                case .draw: cancelLine()
+                }
+            case .tap(let p):
+                switch mode {
+                case .shapes: pick(at: p)
+                case .sculpt: break
+                case .draw: dot(at: p)
+                }
+            case .doubleTap(let p) where mode == .draw: dot(at: p)
             case .orbit(let d):
                 practiced.insert(.turn)
                 camera.orbit(by: d)
@@ -182,9 +233,16 @@ public final class SculptSession {
     }
 
     /// The nearest thing a line of sight meets.
-    func sceneHit(_ ray: Ray, skipping skipped: ObjectID? = nil) -> SceneHit? {
+    ///
+    /// - Parameter throughLines: look past anything drawn.
+    /// - Parameter onlyLocked: look past anything that isn't kept still.
+    func sceneHit(
+        _ ray: Ray, skipping skipped: ObjectID? = nil, throughLines: Bool = false, onlyLocked: Bool = false
+    ) -> SceneHit? {
         var best: SceneHit?
         for object in document.scene.objects where object.isVisible && object.id != skipped {
+            if onlyLocked, !object.isLocked { continue }
+            if throughLines, case .drawing = object.content { continue }
             guard let mesh = document.meshes[object.id] else { continue }
             for (i, matrix) in document.scene.places(of: object.id).enumerated() {
                 guard let hit = Self.hit(mesh, ray, toObject: matrix.affineInverse, toWorld: matrix)
@@ -204,6 +262,8 @@ public final class SculptSession {
 
     /// Whether one finger here works on something. Anywhere else it turns the view.
     private func canWork(at point: Vec2) -> Bool {
+        // A pen can start anywhere. The View dial turns things while it is out.
+        if mode == .draw { return true }
         if mode == .shapes, handle(at: point) != nil { return true }
         guard let hit = sceneHit(raised(point)) else { return false }
         return document.scene[hit.object]?.isLocked != true
@@ -243,6 +303,12 @@ public final class SculptSession {
         else { return }
         activeID = hit.object
         isOnTwin = hit.isTwin
+        // Once it is sculpted, a drawing is clay.
+        if case .drawing = object.content {
+            var scene = document.scene
+            scene[activeID]?.content = .mesh
+            document.perform(.scene(scene))
+        }
         let toWorld = activeMatrix
         // A twin follows by itself. Only an object in the middle needs both sides brushed.
         let bothSides = object.mirrors && !document.scene.isPair(activeID)
@@ -305,6 +371,7 @@ public final class SculptSession {
     public func finishTouch() {
         finishStroke()
         endMove()
+        endLine()
     }
 
     /// The press the brush makes at a place on the screen, and the cursor to go with it.
@@ -382,6 +449,7 @@ public final class SculptSession {
     public func tick(time: Double, strokeBudget: Double = 0.006) -> Bool {
         handle(touches.tick(time: time))
         workOnStroke(budget: strokeBudget)
+        workOnLine(time: time)
         if var f = flight {
             let start = f.start ?? time
             f.start = start
@@ -389,7 +457,7 @@ public final class SculptSession {
             camera = .blend(f.from, f.to, smoothstep(0, 1, t))
             flight = t < 1 ? f : nil
         }
-        return live != nil || move != nil || flight != nil || !touches.isIdle
+        return live != nil || move != nil || line != nil || flight != nil || !touches.isIdle
     }
 
     /// Zooming moves toward what the view turns around. Far away that is the middle of the
@@ -486,7 +554,7 @@ public final class SculptSession {
 
     /// After undo, the object in hand may be gone, or one that came back may be the one to
     /// hold.
-    private func keepActiveObject() {
+    func keepActiveObject() {
         if document.meshes[activeID] == nil {
             isOnTwin = false
             isPicked = false

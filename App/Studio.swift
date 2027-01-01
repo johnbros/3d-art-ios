@@ -22,6 +22,8 @@ final class Studio {
     private(set) var bubble: Renderer.Bubble?
     private(set) var readout: Readout?
     private(set) var hasArt = false
+    private(set) var hasSketch = false
+    private(set) var hasSheet = false
     private(set) var isPicked = false
     private(set) var isMoving = false
     private(set) var canJoin = false
@@ -94,6 +96,15 @@ final class Studio {
             wake()
         }
     }
+    var pen = Pen.line {
+        didSet {
+            session.pen = pen
+            if explainedPens.insert(pen).inserted { tell(pen.explanation, for: 4) }
+        }
+    }
+    @ObservationIgnored private var explainedPens: Set<Pen> = [.line]
+    var penRadius: Float = 5 { didSet { session.penRadius = penRadius } }
+    var penColor = PointColor(236, 233, 226, 255) { didSet { session.penColor = penColor } }
     var sticks = true {
         didSet {
             session.sticks = sticks
@@ -126,6 +137,7 @@ final class Studio {
     /// Set by the canvas: makes a finished picture of the piece.
     @ObservationIgnored private var receiving: Task<Void, Never>?
     @ObservationIgnored var takePicture: (_ width: Int, _ height: Int) -> CGImage? = { _, _ in nil }
+    @ObservationIgnored var takeVideoPicture: (_ side: Int, _ moment: Float) -> CGImage? = { _, _ in nil }
 
     let library: Library
     private(set) var pieceID = UUID()
@@ -334,6 +346,9 @@ final class Studio {
         new.mode = mode
         new.tool = tool
         new.sticks = sticks
+        new.pen = pen
+        new.penRadius = penRadius
+        new.penColor = penColor
         new.raise = session.raise
         new.brushes = session.brushes
         session = new
@@ -399,10 +414,13 @@ final class Studio {
         }
         update(\.canUndo, session.canUndo)
         update(\.canRedo, session.document.canRedo)
-        update(\.isStroking, session.isStroking)
+        update(\.isStroking, session.isStroking || session.isDrawing)
         update(\.triangleCount, session.mesh?.triangleCount ?? 0)
         update(\.bubble, makeBubble())
-        update(\.hasArt, session.mesh != nil)
+        update(\.hasArt, !session.document.meshes.isEmpty)
+        update(\.hasSketch, session.hasSketch)
+        update(\.hasSheet, session.sheet != nil)
+        if !isWorking, let plan = session.takePuff() { fill(plan) }
         update(\.isPicked, session.isPicked)
         update(\.isMoving, session.isMoving)
         update(\.canJoin, session.canJoin)
@@ -483,8 +501,9 @@ final class Studio {
         Lesson.remember(learned)
         guard lessons.allSatisfy(learned.contains) else { return }
         switch mode {
-        case .sculpt: tell("That's all of it. Tap Shapes below to add arms, ears or a hat.", for: 7)
-        case .shapes: tell("That's all of it. Tap Sculpt below to shape what you built.", for: 6)
+        case .sculpt: tell("Those are the basics. Tap Shapes below to add arms, ears or a hat.", for: 7)
+        case .draw: tell("Those are the basics. Tap Make clay when you want to sculpt what you drew.", for: 6)
+        case .shapes: tell("Those are the basics. Tap Sculpt below to shape what you built.", for: 6)
         }
     }
 
@@ -518,6 +537,7 @@ final class Studio {
     func frameAll() { command { $0.frameAll(animated: true) } }
     func turn(by drag: CGSize) {
         command { $0.turn(by: Vec2(Float(drag.width), Float(drag.height))) }
+        if mode == .draw { learn(.lookAround) }
     }
 
     /// Returns false when something slow is under way, and nothing was done.
@@ -561,6 +581,37 @@ final class Studio {
     func keepStill(_ isOn: Bool) {
         guard command({ $0.isKeptStill = isOn }) else { return }
         tell(isOn ? "\(activeName) now stays put" : "\(activeName) can be moved again")
+    }
+
+    /// An outline was drawn. Filling it takes a moment.
+    private func fill(_ plan: PuffPlan) {
+        work {
+            guard let built = await Self.build(plan) else {
+                self.tell("Draw all the way around something to fill it.", for: 4)
+                return
+            }
+            self.session.finishPuff(plan, with: built)
+            self.learn(.puff)
+        }
+    }
+
+    func toggleSheet() {
+        let isOn = !hasSheet
+        guard command({ $0.showSheet(isOn) }) else { return }
+        tell(isOn ? "Flat paper: lines stay on it. Tap Paper again when you're done." : "Paper away: lines follow what they touch", for: 4)
+    }
+
+    /// Turns the lines in hand into one skin that can be sculpted.
+    func makeClay() {
+        guard let plan = session.planClay() else { return }
+        work {
+            guard let mesh = await Self.build(plan), self.session.finishJoin(plan, with: mesh) else {
+                self.tell("Those lines are too thin for how big the drawing is. Draw them thicker first.", for: 5)
+                return
+            }
+            self.mode = .sculpt
+            self.tell("Your lines are clay now. Push and pull them like any clay.", for: 4)
+        }
     }
 
     func copyActive() {
@@ -783,6 +834,21 @@ final class Studio {
         }
     }
 
+    /// The piece turning around once. Plays anywhere, also where models don't open.
+    func sendVideo() {
+        session.finishTouch()
+        guard hasArt else { return tell("There is nothing to send yet.") }
+        let title = title
+        tell("Making a short video")
+        work {
+            do {
+                self.outgoing = Outgoing(url: try await Sending.video(title: title) {
+                    self.takeVideoPicture(Sending.videoSide, $0)
+                })
+            } catch { self.message = "The video couldn't be made: \(error.localizedDescription)" }
+        }
+    }
+
     var title: String { library.title(of: pieceID) }
 
     var canAddDetail: Bool { triangleCount > 0 && triangleCount * 4 <= SculptSession.triangleLimit }
@@ -821,6 +887,10 @@ final class Studio {
     }
 
     @concurrent nonisolated private static func build(_ plan: SculptSession.JoinPlan) async -> SculptMesh? {
+        plan.build()
+    }
+
+    @concurrent nonisolated private static func build(_ plan: PuffPlan) async -> (mesh: SculptMesh, transform: Transform)? {
         plan.build()
     }
 

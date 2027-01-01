@@ -5,7 +5,7 @@ scenes, and animating, with work that moves to and from Blender. It is designed 
 iPhone 18 Pro, and everything in it works offline.
 
 Today you can build things from shapes, sculpt them, join them, lay out scenes on a floor,
-sort everything into projects, and send a 3D model or a picture. [docs/DESIGN.md](docs/DESIGN.md)
+sort everything into projects, and send a 3D model, a picture or a video. [docs/DESIGN.md](docs/DESIGN.md)
 describes the whole app and the order it gets built in.
 
 ## Run it on your phone
@@ -43,9 +43,14 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Color a shape | Color |
 | Stop a shape from being moved by accident | More, Keep this shape still |
 | Make touching shapes one piece of clay | Join |
+| Draw a line in the air or on a shape | Draw, then drag |
+| Make a line straight | Rest at the end before lifting |
+| Turn an outline into a solid | Draw, Puff, then draw all the way around |
+| Keep lines on a flat sheet | Draw, Paper |
+| Turn lines into clay | Make clay |
 | Start a new piece or scene, or a project | My art |
 | Put a piece in a project or folder | My art, touch and hold it, Move to |
-| Send a model or a picture | Send |
+| Send a model, a picture, or a video of it turning | Send |
 
 The app teaches these one at a time the first time you open it. To see that again, choose
 Show me how in the More menu.
@@ -62,6 +67,7 @@ there and keeps their modifiers, rigs and weights. Made for Blender 4.2 and late
 
 ## What is where
 
+- `docs/TRY-ON-A-PHONE.md`: what still needs a real phone to judge.
 - `Packages/ArtCore`: the shared 3D core. No Apple frameworks, so its tests run anywhere:
   `swift test --package-path Packages/ArtCore`. To time it:
   `swift run -c release --package-path Packages/ArtCore ArtBench`.

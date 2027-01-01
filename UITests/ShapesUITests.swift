@@ -87,9 +87,21 @@ final class ShapesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["send"].waitForExistence(timeout: 30))
         sleep(2)
         app.buttons["send"].tap()
-        app.buttons["3D model"].tap()
+        menuItem("Video", app).tap()
+        // The sheet offers the file to other apps, whatever it calls it.
+        let sheet = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ OR label CONTAINS[c] %@", "ActivityListView", "MPEG-4")).firstMatch
+        let isOpen = sheet.waitForExistence(timeout: 300)
+        sleep(3)
+        keepPicture("13 video")
+        XCTAssertTrue(isOpen)
+        app.swipeDown(velocity: .fast)
+        sleep(2)
+        // Last, because check.yml looks at the file this leaves behind.
+        app.buttons["send"].tap()
+        menuItem("3D model", app).tap()
         sleep(15)
-        keepPicture("13 share sheet")
+        keepPicture("14 share sheet")
     }
 
     /// Lays out a room in a new project, brings in a piece made on its own, changes the

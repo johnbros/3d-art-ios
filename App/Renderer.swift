@@ -16,6 +16,7 @@ final class Renderer {
     private let ringPipeline: any MTLRenderPipelineState
     private let outlinePipeline: any MTLRenderPipelineState
     private let floorPipeline: any MTLRenderPipelineState
+    private let sheetPipeline: any MTLRenderPipelineState
     private let sunPipeline: any MTLRenderPipelineState
     /// How far everything is from the sun, for shadows.
     private let shadows: any MTLTexture
@@ -28,6 +29,7 @@ final class Renderer {
     private let inFlight = DispatchSemaphore(value: Renderer.framesInFlight)
     private var frame = 0
     private var gpuMeshes: [ObjectID: GPUMesh] = [:]
+    private var liveLine: GPUMesh?
     private let gpuSeconds = GPUTime()
     private var lastFloor = Vec4.zero
 
@@ -82,14 +84,15 @@ final class Renderer {
         let points: [any MTLBuffer]
         private var drawnRevision: [UInt64]
 
-        init?(_ mesh: SculptMesh, device: any MTLDevice) {
+        /// - Parameter copies: one is enough for a mesh that is replaced, never changed.
+        init?(_ mesh: SculptMesh, device: any MTLDevice, copies: Int = Renderer.framesInFlight) {
             guard mesh.triangleCount > 0,
                 let indices = mesh.triangleIndices.withUnsafeBytes({
                     device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
                 })
             else { return nil }
             var points: [any MTLBuffer] = []
-            for _ in 0..<Renderer.framesInFlight {
+            for _ in 0..<copies {
                 guard let buffer = device.makeBuffer(
                     length: mesh.pointCount * MemoryLayout<PackedVertex>.stride,
                     options: .storageModeShared)
@@ -99,7 +102,7 @@ final class Renderer {
             source = mesh
             self.indices = indices
             self.points = points
-            drawnRevision = Array(repeating: 0, count: Renderer.framesInFlight)
+            drawnRevision = Array(repeating: 0, count: copies)
         }
 
         /// Copies over only the chunks that changed since this buffer was last used.
@@ -169,6 +172,7 @@ final class Renderer {
             let ring = pipeline("ringVertex", "ringFragment", blends: true),
             let outline = pipeline("outlineVertex", "outlineFragment", blends: false),
             let floor = pipeline("floorVertex", "floorFragment", blends: true),
+            let sheet = pipeline("sheetVertex", "sheetFragment", blends: true),
             let sun = try? device.makeRenderPipelineState(descriptor: sunOnly),
             let shadows = device.makeTexture(descriptor: shadowMap),
             let lower = depth(.less, writes: true),
@@ -182,6 +186,7 @@ final class Renderer {
         ringPipeline = ring
         outlinePipeline = outline
         floorPipeline = floor
+        sheetPipeline = sheet
         sunPipeline = sun
         self.shadows = shadows
         self.lower = lower
@@ -243,13 +248,16 @@ final class Renderer {
 
     /// A finished picture of the whole piece, without handles or outlines. The view keeps its
     /// angle and is framed to fit.
-    func picture(of session: SculptSession, width: Int, height: Int) -> CGImage? {
+    ///
+    /// - Parameter moment: how far through a video of the piece turning around, from 0 to 1.
+    func picture(of session: SculptSession, width: Int, height: Int, moment: Float? = nil) -> CGImage? {
         let isPlace = session.document.scene.floor != nil
         var box = session.sceneBounds
         if isPlace, box.isEmpty { box = Bounds(min: Vec3(-2, 0, -2), max: Vec3(2, 1, 2)) }
         guard !box.isEmpty, width > 0, height > 0 else { return nil }
         let viewport = Viewport(size: Vec2(Float(width), Float(height)))
-        let camera = session.camera.framing(box, viewport, isWide: isPlace)
+        let camera = moment.map { session.camera.turning(around: box, viewport, isPlace: isPlace, at: $0) }
+            ?? session.camera.framing(box, viewport, isWide: isPlace)
 
         func texture(_ format: MTLPixelFormat, samples: Int, _ usage: MTLTextureUsage) -> (any MTLTexture)? {
             let d = MTLTextureDescriptor.texture2DDescriptor(
@@ -329,6 +337,13 @@ final class Renderer {
                 }
                 items.append(item)
             }
+        }
+        // The line under the finger isn't part of the art yet.
+        if let line = session.lineMesh, !isPlain {
+            if liveLine?.source !== line { liveLine = GPUMesh(line, device: device, copies: 1) }
+            if let liveLine { items.append(Item(mesh: liveLine, points: liveLine.update(0), matrix: .identity)) }
+        } else {
+            liveLine = nil
         }
         return items
     }
@@ -446,6 +461,19 @@ final class Renderer {
             encoder.setRenderPipelineState(floorPipeline)
             encoder.setDepthStencilState(peek)
             encoder.setCullMode(.none)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+
+        if let sheet = session?.sheet {
+            encoder.setRenderPipelineState(sheetPipeline)
+            encoder.setDepthStencilState(peek)
+            encoder.setCullMode(.none)
+            var place = RingUniforms(
+                center: Vec4(sheet.center, 1), across: Vec4(sheet.across * sheet.size, 0),
+                upward: Vec4(sheet.upward * sheet.size, 0), color: Vec4(0.75, 0.82, 1, 1), thickness: .zero)
+            let size = MemoryLayout<RingUniforms>.stride
+            encoder.setVertexBytes(&place, length: size, index: 0)
+            encoder.setFragmentBytes(&place, length: size, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
 

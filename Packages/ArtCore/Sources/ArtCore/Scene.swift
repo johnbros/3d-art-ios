@@ -74,9 +74,19 @@ public struct Drawing: Equatable, Codable, Sendable {
         public var points: [Point]
         public var color: PointColor
         public var isClosed: Bool
+        /// Drawn on the other side of the middle too.
+        public var isMirrored: Bool
 
-        public init(points: [Point], color: PointColor, isClosed: Bool = false) {
-            self.points = points; self.color = color; self.isClosed = isClosed
+        public init(points: [Point], color: PointColor, isClosed: Bool = false, isMirrored: Bool = false) {
+            self.points = points; self.color = color; self.isClosed = isClosed; self.isMirrored = isMirrored
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            points = try c.decode([Point].self, forKey: .points)
+            color = try c.decode(PointColor.self, forKey: .color)
+            isClosed = try c.decode(Bool.self, forKey: .isClosed)
+            isMirrored = try c.decodeIfPresent(Bool.self, forKey: .isMirrored) ?? false
         }
     }
 
@@ -177,6 +187,9 @@ extension Scene {
     public func freeName(_ base: String) -> String {
         let taken = Set(objects.map(\.name))
         if !taken.contains(base) { return base }
+        // A copy of "Ball 2" is "Ball 3", not "Ball 2 2".
+        let words = base.split(separator: " ")
+        let base = words.count > 1 && words.last!.allSatisfy(\.isNumber) ? words.dropLast().joined(separator: " ") : base
         return (2...).lazy.map { "\(base) \($0)" }.first { !taken.contains($0) }!
     }
 }

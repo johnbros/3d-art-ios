@@ -11,7 +11,7 @@ struct Outgoing: Identifiable, Equatable {
 
 nonisolated enum Sending {
     /// A fresh folder for one file, so its name can be just the title of the piece.
-    private static func place(_ title: String, _ type: String) throws -> URL {
+    static func place(_ title: String, _ type: String) throws -> URL {
         let folder = URL.temporaryDirectory.appending(path: "Sending", directoryHint: .isDirectory)
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

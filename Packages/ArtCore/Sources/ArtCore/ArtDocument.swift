@@ -81,11 +81,19 @@ public final class ArtDocument {
         self.scene = scene
     }
 
-    /// Makes what is being shown a real change, which undo takes back to `before`.
-    public func keepPreview(since before: Scene) {
-        guard scene != before else { return }
+    /// Shows a mesh while a finger is still deciding, in the same way.
+    func preview(_ mesh: SculptMesh?, of id: ObjectID) {
         revision += 1
-        remember(.scene(before))
+        meshes[id] = mesh
+    }
+
+    /// Makes what is being shown a real change, which undo takes back to `before`.
+    ///
+    /// - Parameter old: the meshes as they were, for those that were replaced meanwhile.
+    public func keepPreview(since before: Scene, meshes old: [ObjectID: SculptMesh] = [:]) {
+        guard scene != before || !old.isEmpty else { return }
+        revision += 1
+        remember(old.isEmpty ? .scene(before) : .group(old.map { .mesh($0.key, $0.value) } + [.scene(before)]))
     }
 
     public func undo() {

@@ -66,7 +66,9 @@ struct StudioScreen: View {
             Color.clear
             if studio.mode == .shapes { HandlesOverlay(studio: studio) }
             BubbleRim(studio: studio)
-            if studio.isAdjustingBrush { BrushPreview(brush: studio.brush) }
+            if studio.isAdjustingBrush {
+                if studio.mode == .draw { PenPreview(studio: studio) } else { BrushPreview(brush: studio.brush) }
+            }
             if studio.isWorking || !studio.isOpen { ProgressView().controlSize(.large) }
         }
     }
@@ -98,10 +100,20 @@ struct StudioScreen: View {
                     switch studio.mode {
                     case .sculpt: finer
                     case .shapes: stick
+                    case .draw: sheet
                     }
 
                     Menu {
-                        Button("3D model", systemImage: "rotate.3d", action: studio.sendModel)
+                        Button(action: studio.sendModel) {
+                            Text("3D model")
+                            Text("Turn it around on iPhone, iPad or Mac")
+                            Image(systemName: "rotate.3d")
+                        }
+                        Button(action: studio.sendVideo) {
+                            Text("Video")
+                            Text("It turns once. Plays on any phone")
+                            Image(systemName: "video")
+                        }
                         Button("Picture", systemImage: "photo", action: studio.sendPicture)
                         Button("Edit in Blender", systemImage: "desktopcomputer") { studio.showsBlender = true }
                         Divider()
@@ -164,6 +176,15 @@ struct StudioScreen: View {
         .accessibilityLabel("Stick to what it touches")
         .accessibilityValue(studio.sticks ? "On" : "Off")
         .accessibilityIdentifier("stick")
+    }
+
+    private var sheet: some View {
+        Button(action: studio.toggleSheet) {
+            RoundLabel(symbol: "square.on.square.dashed", title: "Paper", tint: studio.hasSheet ? .orange : .white.opacity(0.7))
+        }
+        .accessibilityLabel("Flat paper to draw on")
+        .accessibilityValue(studio.hasSheet ? "On" : "Off")
+        .accessibilityIdentifier("sheet")
     }
 
     @ViewBuilder private var notes: some View {
@@ -255,6 +276,7 @@ struct StudioScreen: View {
                         switch studio.mode {
                         case .sculpt: brushes
                         case .shapes: shapeTools
+                        case .draw: pens
                         }
                     }
                 }
@@ -287,6 +309,8 @@ struct StudioScreen: View {
                         Captioned("Size", isPointedOut: studio.lesson == .size || studio.lesson == .dig) {
                             BrushDial(studio: studio)
                         }
+                    case .draw:
+                        Captioned("Size", isPointedOut: false) { PenDial(studio: studio) }
                     case .shapes:
                         Captioned("Add", isPointedOut: studio.lesson == .addShape) { addButton }
                     }
@@ -371,7 +395,7 @@ struct StudioScreen: View {
             }
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
             action("Color", "paintpalette", isOn: studio.isPicked) { isColoring = true }
-                .popover(isPresented: $isColoring, arrowEdge: .bottom) { SwatchGrid(studio: studio) }
+                .popover(isPresented: $isColoring, arrowEdge: .bottom) { SwatchGrid(chosen: studio.color, choose: studio.paint) }
             action("Copy", "plus.square.on.square", isOn: studio.isPicked, studio.copyActive)
             action("Join", "link", isOn: studio.canJoin, studio.beginJoining)
             action("Delete", "trash", isOn: studio.isPicked, studio.deleteActive)
@@ -390,6 +414,42 @@ struct StudioScreen: View {
         }
         .disabled(!isOn)
         .accessibilityIdentifier(title.lowercased())
+    }
+
+    /// What to draw with, then its color and what to do with the result.
+    private var pens: some View {
+        HStack(spacing: 0) {
+            ForEach(Pen.allCases, id: \.self) { pen in
+                let isChosen = studio.pen == pen
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { studio.pen = pen }
+                } label: {
+                    ToolLabel(title: pen.title, isChosen: isChosen, isOn: true, choice: choice) {
+                        Image(systemName: pen.symbol).font(.system(size: 18, weight: .medium))
+                    }
+                }
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+                .accessibilityIdentifier("pen-\(pen.rawValue)")
+            }
+            Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
+            Button { isColoring = true } label: {
+                ToolLabel(title: "Color", isChosen: false, isOn: studio.pen != .erase, choice: choice) {
+                    Circle()
+                        .fill(Color(studio.penColor))
+                        .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5) }
+                        .frame(width: 21, height: 21)
+                }
+            }
+            .popover(isPresented: $isColoring, arrowEdge: .bottom) {
+                SwatchGrid(chosen: studio.penColor) { studio.penColor = $0 }
+            }
+            .accessibilityIdentifier("color")
+            action("Make clay", "cube", isOn: studio.hasSketch, studio.makeClay)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .sensoryFeedback(.selection, trigger: studio.pen)
     }
 
     private var joinBar: some View {
@@ -478,6 +538,28 @@ extension SculptSession.Mode {
         switch self {
         case .shapes: "Shapes"
         case .sculpt: "Sculpt"
+        case .draw: "Draw"
+        }
+    }
+}
+
+extension Pen {
+    var title: String { rawValue.capitalized }
+
+    var symbol: String {
+        switch self {
+        case .line: "scribble.variable"
+        case .puff: "cloud"
+        case .erase: "eraser"
+        }
+    }
+
+    /// Said once, the first time each is picked up.
+    var explanation: String {
+        switch self {
+        case .line: "Line: draw in the air, or on a shape. Rest at the end to make it straight."
+        case .puff: "Puff: draw an outline, and it fills up like a balloon"
+        case .erase: "Erase: rub over part of a line to take it away. Size sets how wide."
         }
     }
 }
@@ -558,6 +640,21 @@ private struct BubbleRim: View {
                 .frame(width: bubble.diameter + 2, height: bubble.diameter + 2)
                 .position(bubble.center)
         }
+    }
+}
+
+/// The line at its real thickness, shown while it is being set.
+private struct PenPreview: View {
+    let studio: Studio
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Capsule()
+                .fill(Color(studio.penColor))
+                .frame(width: 150, height: CGFloat(studio.penRadius) * 2)
+            Text("Thickness \(Int((studio.penRadius * 2).rounded()))").font(.callout.monospacedDigit())
+        }
+        .transition(.opacity)
     }
 }
 

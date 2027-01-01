@@ -163,6 +163,25 @@ public struct OrbitCamera: Equatable, Codable, Sendable {
         return c
     }
 
+    /// The view for one moment of a video that shows something from all around.
+    ///
+    /// - Parameters:
+    ///   - isPlace: for a room, which has walls. The view swings from side to side and doesn't
+    ///     go behind them.
+    ///   - moment: from 0 to 1. Where it ends is where it began, so it can play over and over.
+    public func turning(around bounds: Bounds, _ viewport: Viewport, isPlace: Bool, at moment: Float) -> OrbitCamera {
+        func angle(_ t: Float) -> Float { isPlace ? sin(t * 2 * .pi) * 0.5 : t * 2 * .pi }
+        func view(_ t: Float) -> OrbitCamera {
+            var c = self
+            c.yaw += angle(t)
+            return c.framing(bounds, viewport, isWide: isPlace)
+        }
+        var c = view(moment)
+        // As far away as the widest view needs, all the way through, so it doesn't pump in and out.
+        c.distance = (0..<32).map { view(Float($0) / 32).distance }.max()!
+        return c
+    }
+
     /// The same angle, moved in on one spot.
     public func focusing(on p: Vec3) -> OrbitCamera {
         var c = self

@@ -21,6 +21,11 @@ struct TurnDial: View {
             Circle().stroke(.white, lineWidth: 1.8).frame(width: 30, height: 30)
         }
         .frame(width: 66, height: 66)
+        // Says that it is dragged and not only tapped.
+        .overlay(alignment: .leading) { Image(systemName: "chevron.compact.left").padding(.leading, 5) }
+        .overlay(alignment: .trailing) { Image(systemName: "chevron.compact.right").padding(.trailing, 5) }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.8))
         .contentShape(.circle)
         .glassEffect(.regular.interactive(), in: .circle)
         .gesture(
@@ -156,4 +161,54 @@ struct BrushDial: View {
         studio.learn(.dig)
         studio.tell("\(kind.title): \(studio.brush.reversed ? kind.directions.1 : kind.directions.0)", for: 1.4)
     }
+}
+
+/// Drag up and down for how thick lines are.
+struct PenDial: View {
+    @Bindable var studio: Studio
+    @State private var start: Float?
+
+    static let range: ClosedRange<Float> = 1.5...36
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(Color(studio.penColor))
+                .overlay { Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1) }
+                .frame(width: dotSize, height: dotSize)
+            VStack {
+                Image(systemName: "chevron.compact.up")
+                Spacer()
+                Image(systemName: "chevron.compact.down")
+            }
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.white.opacity(0.75))
+            .padding(.vertical, 11)
+        }
+        .frame(width: 66, height: 66)
+        .contentShape(.circle)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .gesture(
+            DragGesture(minimumDistance: 4)
+                .onChanged { drag in
+                    let from = start ?? studio.penRadius
+                    start = from
+                    studio.isAdjustingBrush = true
+                    set(from * exp(-Float(drag.translation.height) / 90))
+                }
+                .onEnded { _ in
+                    start = nil
+                    withAnimation(.easeOut(duration: 0.25)) { studio.isAdjustingBrush = false }
+                }
+        )
+        .accessibilityElement()
+        .accessibilityLabel("Line thickness")
+        .accessibilityValue("\(Int(studio.penRadius * 2))")
+        .accessibilityIdentifier("pen-size")
+        .accessibilityAdjustableAction { direction in set(studio.penRadius * (direction == .increment ? 1.25 : 0.8)) }
+    }
+
+    private var dotSize: CGFloat { clamp(CGFloat(studio.penRadius) * 2, 4, 34) }
+
+    private func set(_ radius: Float) { studio.penRadius = clamp(radius, Self.range.lowerBound, Self.range.upperBound) }
 }
