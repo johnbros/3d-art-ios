@@ -2,7 +2,7 @@ import ArtCore
 import SwiftUI
 
 /// A small drawing of what a brush does to a surface, seen from the side.
-struct BrushGlyph: Shape {
+nonisolated struct BrushGlyph: Shape {
     let kind: BrushKind
     var reversed = false
 

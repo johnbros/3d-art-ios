@@ -386,22 +386,26 @@ public final class SculptMesh: @unchecked Sendable {
             triangleIndices.withUnsafeBufferPointer { tri in
                 for entry in entries {
                     if entry.distance > best { break }
+                    // Measuring from where the ray enters the chunk keeps the numbers small
+                    // and exact, even from far away.
+                    let origin = ray.at(entry.distance)
                     for t in chunks[entry.chunk].triangles {
                         let a = p[Int(tri[t * 3])]
                         let e1 = p[Int(tri[t * 3 + 1])] - a, e2 = p[Int(tri[t * 3 + 2])] - a
                         let h = ray.direction.cross(e2)
                         let det = e1.dot(h)
                         guard det > 1e-20 else { continue }
-                        let s = ray.origin - a
+                        let s = origin - a
                         let u = s.dot(h)
                         // A hair of overlap, so a ray along a shared edge can't slip
-                        // between its two triangles.
-                        let slack = det * 1e-5
+                        // between its two triangles. Rounding matters most at a glancing
+                        // angle, where `det` is tiny, so the size of the inputs counts too.
+                        let slack = det * 1e-5 + 5e-7 * (s * s).sum().squareRoot() * (h * h).sum().squareRoot()
                         guard u >= -slack, u <= det + slack else { continue }
                         let q = s.cross(e1)
                         let v = ray.direction.dot(q)
                         guard v >= -slack, u + v <= det + slack else { continue }
-                        let d = e2.dot(q) / det
+                        let d = entry.distance + e2.dot(q) / det
                         if d >= 0, d < best {
                             best = d
                             bestNormal = e1.cross(e2)

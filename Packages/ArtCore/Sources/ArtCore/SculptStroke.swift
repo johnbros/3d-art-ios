@@ -152,7 +152,7 @@ public final class SculptStroke {
                     move += mesh.normals[Int(v)] * (sign * 0.06 * r * s * w[k])
                 case .crease:
                     let sideways = (c - p) - n * (c - p).dot(n)
-                    move += (n * (-sign * 0.09 * r) + sideways * 0.18) * (s * w[k] * w[k])
+                    move += (n * (-sign * 0.065 * r) + sideways * 0.14) * (s * w[k] * w[k])
                 case .flatten:
                     move -= n * ((p - m).dot(n) * min(1, 0.6 * s * w[k]))
                 case .smooth, .grab:

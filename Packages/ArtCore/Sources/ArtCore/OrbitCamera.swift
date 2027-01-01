@@ -141,7 +141,8 @@ public struct OrbitCamera: Equatable, Codable, Sendable {
         let free = min(viewport.size.x, viewport.size.y - viewport.topInset - viewport.bottomInset)
         let half = atan(max(free, 1) / 2 / Self.focal(viewport))
         c.distance = clamp(
-            max(bounds.radius, 0.01) / sin(half) * 0.9,
+            // Between the radius of a ball and of a cube that just fit in the bounds.
+            max(bounds.radius * 0.72, 0.01) / sin(half),
             Self.distanceRange.lowerBound, Self.distanceRange.upperBound)
         return c
     }

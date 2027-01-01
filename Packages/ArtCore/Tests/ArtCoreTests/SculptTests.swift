@@ -78,6 +78,17 @@ import Testing
         #expect((hit?.normal.z ?? 0) > 0.99)
     }
 
+    @Test func raysNeverSlipBetweenTriangles() {
+        let mesh = SculptMesh(ball)
+        // Straight down the seam at x = 0, out to a glancing angle near the rim.
+        for i in 0..<400 {
+            let y = Float(i) / 400 * 0.998
+            for side in [Vec3(0, y, 9), Vec3(0, -y, 9), Vec3(y, 0, 9)] {
+                #expect(mesh.hit(by: Ray(origin: side, direction: Vec3(0, 0, -1))) != nil)
+            }
+        }
+    }
+
     private func stroke(
         _ kind: BrushKind, on mesh: SculptMesh, at direction: Vec3 = Vec3(0.4, 0.3, 1),
         reversed: Bool = false, mirror: Bool = false, dabs: Int = 6

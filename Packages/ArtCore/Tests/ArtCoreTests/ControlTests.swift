@@ -58,7 +58,7 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
             #expect(p.x > 0 && p.x < 402 && p.y > 120 && p.y < 684)
             widest = max(widest, abs(p.x - 201))
         }
-        #expect(widest > 90)
+        #expect(widest > 140)
     }
 
     @Test func tiltStopsAtStraightUpAndDown() {
@@ -323,7 +323,7 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         // From the edge of the ball outward, so the pull shows in outline.
         let radius = 1 / s.camera.worldPerPoint(at: .zero, phone)
         let start = phone.center + Vec2(radius * 0.9, 0)
-        #expect(s.mesh!.bounds.radius < 1.8)
+        #expect(s.mesh!.bounds.size.x < 2.01)
         drag(s, from: start, to: start + Vec2(40, 0), at: 0)
         let pulled = s.mesh!.positions.map { s.camera.project($0, phone)!.x }.max()!
         #expect(pulled > phone.center.x + radius + 25)

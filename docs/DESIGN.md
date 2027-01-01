@@ -207,5 +207,5 @@ any posing screens:** make one from three rough sculpts and bend each with simpl
   line and its thickness, show it as a solid tube, and turn it into a mesh only when asked. The
   data is stored that way now, and either answer still fits.
 - **Who is it for first:** its maker, or other people from the start? That decides how soon
-  teaching, accessibility and a gallery of pieces matter.
+  lessons and a gallery of pieces matter.
 - **License:** none chosen yet.
