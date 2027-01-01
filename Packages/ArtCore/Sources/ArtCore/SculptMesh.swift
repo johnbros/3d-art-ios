@@ -8,82 +8,6 @@ public struct PackedVertex: Sendable {
     public var roughness, metallic, mask, clearness: UInt8
 }
 
-/// A short list for each point, all kept in one array. A list that outgrows its place moves
-/// to the end and leaves a gap, which is gone the next time the mesh is built.
-struct Lists: Sendable {
-    struct Span: Sendable {
-        var start: UInt32
-        var count: UInt32
-        var room: UInt32
-        var range: Range<Int> { Int(start)..<Int(start + count) }
-    }
-
-    private(set) var spans: [Span] = []
-    private(set) var items: [UInt32] = []
-
-    init() {}
-
-    /// - Parameter starts: where each list begins, with one more for where the last ends.
-    init(starts: [UInt32], items: [UInt32]) {
-        self.items = items
-        spans = zip(starts, starts.dropFirst()).map { Span(start: $0, count: $1 - $0, room: $1 - $0) }
-    }
-
-    subscript(v: Int) -> ArraySlice<UInt32> { items[spans[v].range] }
-
-    mutating func set(_ v: Int, _ new: some Collection<UInt32>) {
-        if new.count > spans[v].room {
-            let room = new.count + 2
-            spans[v] = Span(start: UInt32(items.count), count: 0, room: UInt32(room))
-            items.append(contentsOf: repeatElement(0, count: room))
-        }
-        spans[v].count = UInt32(new.count)
-        for (k, x) in zip(Int(spans[v].start)..., new) { items[k] = x }
-    }
-
-    mutating func add(_ x: UInt32, to v: Int) {
-        if spans[v].count == spans[v].room {
-            let old = Array(self[v])
-            set(v, old + [x])
-        } else {
-            items[Int(spans[v].start + spans[v].count)] = x
-            spans[v].count += 1
-        }
-    }
-
-    mutating func replace(_ x: UInt32, with y: UInt32, in v: Int) {
-        for k in spans[v].range where items[k] == x { items[k] = y; return }
-    }
-
-    mutating func remove(_ x: UInt32, from v: Int) {
-        for k in spans[v].range where items[k] == x {
-            items[k] = items[spans[v].range.upperBound - 1]
-            spans[v].count -= 1
-            return
-        }
-    }
-
-    /// Lists that outgrew their place leave a hole behind. Closes the holes once they are most
-    /// of what there is.
-    mutating func tidy() {
-        let used = spans.reduce(0) { $0 + Int($1.count) }
-        guard items.count > 3 * used + 1024 else { return }
-        var packed: [UInt32] = []
-        packed.reserveCapacity(used)
-        for v in spans.indices {
-            let start = UInt32(packed.count)
-            packed += items[spans[v].range]
-            spans[v] = Span(start: start, count: spans[v].count, room: spans[v].count)
-        }
-        items = packed
-    }
-
-    mutating func resize(_ count: Int) {
-        if count < spans.count { spans.removeLast(spans.count - count) }
-        while spans.count < count { spans.append(Span(start: 0, count: 0, room: 0)) }
-    }
-}
-
 /// The live copy of a mesh that brushes work on.
 ///
 /// The mesh is cut into chunks of a few hundred faces that sit next to each other in space,
@@ -102,8 +26,6 @@ public final class SculptMesh: @unchecked Sendable {
         public internal(set) var bounds: Bounds
         /// `SculptMesh.revision` when something in this chunk last changed.
         public internal(set) var revision: UInt64
-        /// The same for which points its triangles join.
-        public internal(set) var triangleRevision: UInt64
     }
 
     /// Tells two meshes apart even when their revisions match.
@@ -115,7 +37,7 @@ public final class SculptMesh: @unchecked Sendable {
     public internal(set) var surfaces: [PointSurface]
     public internal(set) var chunks: [Chunk] = []
     /// Three point numbers per triangle, grouped by chunk.
-    public internal(set) var triangleIndices: [UInt32] = []
+    public private(set) var triangleIndices: [UInt32] = []
     /// Goes up with every change, so a reader can ask what is newer than what it has.
     public internal(set) var revision: UInt64 = 1
 
@@ -123,32 +45,25 @@ public final class SculptMesh: @unchecked Sendable {
     private let savedFaceOffsets: [UInt32]
     private let savedCorners: [UInt32]
     /// The saved number of each live point.
-    var savedIndex: [UInt32]
-    /// The saved face each triangle came from, in the order the triangles are in.
-    private let faceOrder: [UInt32]
-    /// The same for every triangle, with `noFace` for ones made since. Empty until detail is
-    /// first added in one spot. See Refining.swift.
-    var faceOfTriangle: [UInt32] = []
-    /// Saved faces that were cut up, and now only exist as triangles.
-    var brokenFaces: Set<UInt32> = []
-    static let noFace = UInt32.max
+    private let savedIndex: [UInt32]
 
-    var chunkOfPoint: [UInt32] = []
-    /// Points joined to each point by an edge.
-    var neighbors = Lists()
-    /// Triangles touching each point.
-    var trianglesOfPoint = Lists()
+    private(set) var chunkOfPoint: [UInt32] = []
+    // Points joined to each point by an edge, and triangles touching each point. Both are
+    // flat lists with a start offset per point.
+    private(set) var neighborStart: [UInt32] = []
+    private(set) var neighbors: [UInt32] = []
+    private(set) var triangleStart: [UInt32] = []
+    private(set) var trianglesOfPoint: [UInt32] = []
     /// Chunks whose bounds depend on points this chunk owns, itself included.
-    var dependents: [[UInt32]] = []
+    private var dependents: [[UInt32]] = []
 
     // Scratch for `pointsMoved`, kept to avoid clearing a big array on every dab.
-    var stamp: [UInt32]
+    private var stamp: [UInt32]
     private var stampValue: UInt32 = 0
     private var affected: [UInt32] = []
 
     public var pointCount: Int { positions.count }
     public var triangleCount: Int { triangleIndices.count / 3 }
-    /// A rough count once faces have been cut up.
     public var faceCount: Int { savedFaceOffsets.count - 1 }
 
     public var bounds: Bounds {
@@ -189,7 +104,7 @@ public final class SculptMesh: @unchecked Sendable {
             }
             chunks.append(Chunk(
                 points: firstPoint..<saved.count, triangles: firstTriangle..<triangles.count / 3,
-                bounds: .empty, revision: 1, triangleRevision: 1))
+                bounds: .empty, revision: 1))
         }
         // Points no face uses still have to survive a save.
         let firstLoose = saved.count
@@ -200,8 +115,7 @@ public final class SculptMesh: @unchecked Sendable {
         if firstLoose < saved.count {
             chunks.append(Chunk(
                 points: firstLoose..<saved.count,
-                triangles: triangles.count / 3..<triangles.count / 3, bounds: .empty, revision: 1,
-                triangleRevision: 1))
+                triangles: triangles.count / 3..<triangles.count / 3, bounds: .empty, revision: 1))
         }
 
         positions = saved.map { mesh.positions[Int($0)] }
@@ -212,7 +126,6 @@ public final class SculptMesh: @unchecked Sendable {
         savedFaceOffsets = mesh.faceOffsets
         savedCorners = mesh.corners
         savedIndex = saved
-        self.faceOrder = faceOrder.faces
         triangleIndices = triangles
         self.chunks = chunks
 
@@ -228,48 +141,6 @@ public final class SculptMesh: @unchecked Sendable {
         refreshNormals(everyPoint)
     }
 
-    /// A separate copy, which shares memory with this one until either changes.
-    ///
-    /// - Parameter scale: applied to every point.
-    public init(copying other: SculptMesh, scaledBy scale: Vec3 = Vec3(1, 1, 1)) {
-        positions = other.positions
-        normals = other.normals
-        colors = other.colors
-        surfaces = other.surfaces
-        chunks = other.chunks
-        triangleIndices = other.triangleIndices
-        savedFaceOffsets = other.savedFaceOffsets
-        savedCorners = other.savedCorners
-        savedIndex = other.savedIndex
-        faceOrder = other.faceOrder
-        faceOfTriangle = other.faceOfTriangle
-        brokenFaces = other.brokenFaces
-        chunkOfPoint = other.chunkOfPoint
-        neighbors = other.neighbors
-        trianglesOfPoint = other.trianglesOfPoint
-        dependents = other.dependents
-        stamp = Array(repeating: 0, count: other.pointCount)
-        for i in chunks.indices {
-            chunks[i].revision = 1
-            chunks[i].triangleRevision = 1
-        }
-        guard scale != Vec3(1, 1, 1) else { return }
-        for i in positions.indices { positions[i] *= scale }
-        refreshBounds(movedIn: chunks.indices)
-        refreshNormals((0..<UInt32(pointCount)).map { $0 })
-    }
-
-    /// The saved face each triangle came from, when none has been cut up yet.
-    func originalFaces() -> [UInt32] {
-        var result: [UInt32] = []
-        result.reserveCapacity(triangleCount)
-        for f in faceOrder {
-            let corners = savedFaceOffsets[Int(f) + 1] - savedFaceOffsets[Int(f)]
-            for _ in 0..<max(0, Int(corners) - 2) { result.append(f) }
-        }
-        return result
-    }
-
     /// The mesh in its saved form, with faces and point order as they came in.
     public func makeMesh() -> Mesh { snapshot().makeMesh() }
 
@@ -280,9 +151,6 @@ public final class SculptMesh: @unchecked Sendable {
         let colors: [PointColor]
         let surfaces: [PointSurface]
         let faceOffsets, corners, savedIndex: [UInt32]
-        var triangles: [UInt32] = []
-        var faceOfTriangle: [UInt32] = []
-        var brokenFaces: Set<UInt32> = []
 
         public func makeMesh() -> Mesh {
             var p = positions, c = colors, s = surfaces
@@ -291,31 +159,15 @@ public final class SculptMesh: @unchecked Sendable {
                 c[Int(saved)] = colors[live]
                 s[Int(saved)] = surfaces[live]
             }
-            guard !brokenFaces.isEmpty else {
-                return Mesh(
-                    positions: p, faceOffsets: faceOffsets, corners: corners, colors: c, surfaces: s)
-            }
-            // Whole faces stay as they were, and triangles stand in for the rest.
-            var offsets: [UInt32] = [0], list: [UInt32] = []
-            list.reserveCapacity(triangles.count)
-            for f in 0..<faceOffsets.count - 1 where !brokenFaces.contains(UInt32(f)) {
-                list += corners[Int(faceOffsets[f])..<Int(faceOffsets[f + 1])]
-                offsets.append(UInt32(list.count))
-            }
-            for (t, f) in faceOfTriangle.enumerated() where f == SculptMesh.noFace || brokenFaces.contains(f) {
-                for k in 0..<3 { list.append(savedIndex[Int(triangles[t * 3 + k])]) }
-                offsets.append(UInt32(list.count))
-            }
-            return Mesh(positions: p, faceOffsets: offsets, corners: list, colors: c, surfaces: s)
+            return Mesh(
+                positions: p, faceOffsets: faceOffsets, corners: corners, colors: c, surfaces: s)
         }
     }
 
     public func snapshot() -> Snapshot {
         Snapshot(
             positions: positions, colors: colors, surfaces: surfaces,
-            faceOffsets: savedFaceOffsets, corners: savedCorners, savedIndex: savedIndex,
-            triangles: brokenFaces.isEmpty ? [] : triangleIndices, faceOfTriangle: faceOfTriangle,
-            brokenFaces: brokenFaces)
+            faceOffsets: savedFaceOffsets, corners: savedCorners, savedIndex: savedIndex)
     }
 
     /// Splits the faces in half by position, again and again, until each group is small.
@@ -385,7 +237,8 @@ public final class SculptMesh: @unchecked Sendable {
             list[Int(fill[Int(a)])] = b; fill[Int(a)] += 1
             list[Int(fill[Int(b)])] = a; fill[Int(b)] += 1
         }
-        neighbors = Lists(starts: start, items: list)
+        neighborStart = start
+        neighbors = list
     }
 
     private func linkTriangles() {
@@ -398,7 +251,8 @@ public final class SculptMesh: @unchecked Sendable {
             list[Int(fill[Int(v)])] = UInt32(i / 3)
             fill[Int(v)] += 1
         }
-        trianglesOfPoint = Lists(starts: start, items: list)
+        triangleStart = start
+        trianglesOfPoint = list
     }
 
     private func linkChunks() {
@@ -461,12 +315,12 @@ public final class SculptMesh: @unchecked Sendable {
         affected.removeAll(keepingCapacity: true)
         let value = stampValue
         stamp.withUnsafeMutableBufferPointer { s in
-            trianglesOfPoint.spans.withUnsafeBufferPointer { ts in
-                trianglesOfPoint.items.withUnsafeBufferPointer { tp in
+            triangleStart.withUnsafeBufferPointer { ts in
+                trianglesOfPoint.withUnsafeBufferPointer { tp in
                     triangleIndices.withUnsafeBufferPointer { tri in
                         for v in moved {
                             if s[Int(v)] != value { s[Int(v)] = value; affected.append(v) }
-                            for k in ts[Int(v)].range {
+                            for k in Int(ts[Int(v)])..<Int(ts[Int(v) + 1]) {
                                 let t = Int(tp[k]) * 3
                                 for j in t..<t + 3 where s[Int(tri[j])] != value {
                                     s[Int(tri[j])] = value
@@ -482,6 +336,14 @@ public final class SculptMesh: @unchecked Sendable {
         markChanged(affected)
     }
 
+    /// Gives every point its color.
+    func recolor(_ new: [PointColor]) {
+        precondition(new.count == pointCount)
+        colors = new
+        revision += 1
+        for i in chunks.indices { chunks[i].revision = revision }
+    }
+
     /// Call after changing color or surface only.
     func markChanged(_ points: [UInt32]) {
         revision += 1
@@ -492,12 +354,12 @@ public final class SculptMesh: @unchecked Sendable {
         }
     }
 
-    func refreshNormals(_ points: [UInt32]) {
+    private func refreshNormals(_ points: [UInt32]) {
         positions.withUnsafeBufferPointer { p in
             points.withUnsafeBufferPointer { list in
                 triangleIndices.withUnsafeBufferPointer { tri in
-                    trianglesOfPoint.spans.withUnsafeBufferPointer { ts in
-                        trianglesOfPoint.items.withUnsafeBufferPointer { tp in
+                    triangleStart.withUnsafeBufferPointer { ts in
+                        trianglesOfPoint.withUnsafeBufferPointer { tp in
                             normals.withUnsafeMutableBufferPointer { n in
                                 let io = Shared((p, list, tri, ts, tp, n))
                                 parallelRanges(list.count) { range in
@@ -505,7 +367,7 @@ public final class SculptMesh: @unchecked Sendable {
                                     for i in range {
                                         let v = Int(list[i])
                                         var sum = Vec3.zero
-                                        for k in ts[v].range {
+                                        for k in Int(ts[v])..<Int(ts[v + 1]) {
                                             let t = Int(tp[k]) * 3
                                             let a = p[Int(tri[t])]
                                             // Longer for bigger triangles, which is the
@@ -533,10 +395,7 @@ public final class SculptMesh: @unchecked Sendable {
     }
 
     /// The nearest front-facing place the ray meets the surface.
-    ///
-    /// - Parameter skipsProtected: look through parts that are fully protected, while they
-    ///   are hidden.
-    public func hit(by ray: Ray, skipsProtected: Bool = false) -> Hit? {
+    public func hit(by ray: Ray) -> Hit? {
         var entries: [(distance: Float, chunk: Int)] = []
         for (c, chunk) in chunks.enumerated() where !chunk.triangles.isEmpty {
             if let t = ray.entry(into: chunk.bounds) { entries.append((t, c)) }
@@ -569,7 +428,7 @@ public final class SculptMesh: @unchecked Sendable {
                         let v = ray.direction.dot(q)
                         guard v >= -slack, u + v <= det + slack else { continue }
                         let d = entry.distance + e2.dot(q) / det
-                        if d >= 0, d < best, !(skipsProtected && isHidden(t)) {
+                        if d >= 0, d < best {
                             best = d
                             bestNormal = e1.cross(e2)
                         }
@@ -581,26 +440,6 @@ public final class SculptMesh: @unchecked Sendable {
         return Hit(position: ray.at(best), normal: bestNormal.normalized(), distance: best)
     }
 
-    /// Whether the triangle is out of sight while protected parts are hidden. The same rule
-    /// as the shader's: the middle of the covered range.
-    private func isHidden(_ t: Int) -> Bool {
-        (0..<3).reduce(0) { $0 + Int(surfaces[Int(triangleIndices[t * 3 + $1])].mask) } > 127 * 3
-    }
-
-    /// Whether any point is protected from brushes.
-    public var hasProtection: Bool { surfaces.contains { $0.mask > 127 } }
-
-    /// What it takes to give every point this protection.
-    func protecting(_ change: (UInt8) -> UInt8) -> SculptDelta {
-        SculptDelta(pieces: chunks.indices.map { c in
-            SculptDelta.Piece(chunk: c, surfaces: chunks[c].points.map { v in
-                var s = surfaces[v]
-                s.mask = change(s.mask)
-                return s
-            })
-        })
-    }
-
     /// The chunks a ball of this size might touch.
     func chunks(near center: Vec3, radius: Float) -> [Int] {
         chunks.indices.filter { chunks[$0].bounds.distanceSquared(to: center) < radius * radius }
@@ -608,36 +447,19 @@ public final class SculptMesh: @unchecked Sendable {
 
     // MARK: Changing it
 
-    /// Swaps in what was saved and hands back what was there. Undo and redo are both this.
-    func exchange(_ saved: SculptDelta) -> SculptDelta {
-        var previous = SculptDelta()
-        previous.pieces.reserveCapacity(saved.pieces.count)
-        var changed: [UInt32] = []
-        for piece in saved.pieces {
+    /// Swaps in saved chunks and hands back what was there. Undo and redo are both this.
+    func exchange(_ saved: [SculptDelta.Piece]) -> [SculptDelta.Piece] {
+        var previous: [SculptDelta.Piece] = []
+        previous.reserveCapacity(saved.count)
+        var moved: [UInt32] = []
+        for piece in saved {
             let range = chunks[piece.chunk].points
-            var old = SculptDelta.Piece(chunk: piece.chunk)
-            if let new = piece.positions {
-                old.positions = Array(positions[range])
-                positions.replaceSubrange(range, with: new)
-            }
-            if let new = piece.colors {
-                old.colors = Array(colors[range])
-                colors.replaceSubrange(range, with: new)
-            }
-            if let new = piece.surfaces {
-                old.surfaces = Array(surfaces[range])
-                surfaces.replaceSubrange(range, with: new)
-            }
-            previous.pieces.append(old)
-            changed.append(contentsOf: range.lazy.map(UInt32.init))
+            previous.append(SculptDelta.Piece(chunk: piece.chunk, positions: Array(positions[range])))
+            positions.replaceSubrange(range, with: piece.positions)
+            moved.append(contentsOf: range.lazy.map(UInt32.init))
         }
-        if let patch = saved.patch {
-            let (back, affected) = exchange(patch)
-            previous.patch = back
-            changed = changed.filter { $0 < pointCount } + affected
-        }
-        refreshBounds(movedIn: Set(saved.pieces.map(\.chunk)).union(saved.patch == nil ? [] : changed.map { Int(chunkOfPoint[Int($0)]) }))
-        pointsMoved(changed)
+        refreshBounds(movedIn: saved.map(\.chunk))
+        pointsMoved(moved)
         return previous
     }
 

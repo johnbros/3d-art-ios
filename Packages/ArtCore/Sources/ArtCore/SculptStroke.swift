@@ -2,21 +2,14 @@
 public struct SculptDelta: Sendable {
     struct Piece: Sendable {
         var chunk: Int
-        var positions: [Vec3]?
-        var colors: [PointColor]?
-        var surfaces: [PointSurface]?
+        var positions: [Vec3]
     }
 
-    var pieces: [Piece] = []
-    /// Points and triangles that were added, when there were any.
-    var patch: MeshPatch?
+    var pieces: [Piece]
 
     public var chunkCount: Int { pieces.count }
     public var byteCount: Int {
-        pieces.reduce(patch?.byteCount ?? 0) {
-            $0 + ($1.positions?.count ?? 0) * MemoryLayout<Vec3>.stride
-                + (($1.colors?.count ?? 0) + ($1.surfaces?.count ?? 0)) * 4
-        }
+        pieces.reduce(0) { $0 + $1.positions.count * MemoryLayout<Vec3>.stride }
     }
 }
 
@@ -38,22 +31,18 @@ public final class SculptStroke {
     /// The gap between dabs, as a share of the brush radius.
     public static let spacing: Float = 0.2
 
-    let mesh: SculptMesh
-    let brush: Brush
-    private let paint: Paint
+    private let mesh: SculptMesh
+    private let brush: Brush
     private let mirror: Bool
-    /// How many triangles adding detail may lead to. Zero leaves the points as they are.
-    private let detailLimit: Int
 
-    private var saved: [Int: SculptDelta.Piece] = [:]
-    private var patch: MeshPatch?
+    private var saved: [Int: [Vec3]] = [:]
     /// Moved since the last `finishBatch`.
     private var moved: [UInt32] = []
     private var movedStamp: [Bool]
 
     // Scratch reused by every dab.
-    private(set) var points: [UInt32] = []
-    private(set) var weights: [Vec2] = []
+    private var points: [UInt32] = []
+    private var weights: [Vec2] = []
     private var targets: [Vec3] = []
     private var slotPoints: [UInt32] = []
     private var slotWeights: [Vec2] = []
@@ -64,48 +53,26 @@ public final class SculptStroke {
         var weights: [Vec2]
         var origins: [Vec3]
         var chunks: [Int]
-        var radius: Float
     }
 
-    /// The length of a triangle's side where a brush adds detail, as a share of its radius.
-    static let detailShare: Float = 1 / 7
-    /// The edge of a painted line has to look sharp, so paint needs more points than clay.
-    static let paintShare: Float = 1 / 11
-
-    public init(
-        on mesh: SculptMesh, brush: Brush, mirror: Bool, detailLimit: Int = 0,
-        paint: Paint = Paint(color: Mesh.clayColor)
-    ) {
-        self.paint = paint
-        self.detailLimit = detailLimit
+    public init(on mesh: SculptMesh, brush: Brush, mirror: Bool) {
         self.mesh = mesh
         self.brush = brush
         self.mirror = mirror
         movedStamp = Array(repeating: false, count: mesh.pointCount)
     }
 
-    public var hasChanges: Bool { !saved.isEmpty || patch != nil }
+    public var hasChanges: Bool { !saved.isEmpty }
 
     // MARK: Brushes that leave a trail of dabs
 
     public func apply(_ dab: Dab) {
         guard brush.kind != .grab, dab.radius > 0 else { return }
         let dabs = mirror ? [dab, dab.mirrored] : [dab]
-        if brush.kind == .protect {
-            protect(dabs)
-            return
-        }
-        if ![.smooth, .flatten, .soften].contains(brush.kind) { addDetail(dabs) }
         // Smoothing has to reach round a thin edge; the others must not push the far side
         // of a thin shape.
         gather(dabs, facingOnly: brush.kind != .smooth)
         guard !points.isEmpty else { return }
-        if brush.kind.isForColor {
-            for c in touchedChunks() { saveColors(c) }
-            if brush.kind == .paint { lay(paint) } else { soften() }
-            mesh.markChanged(points)
-            return
-        }
 
         switch brush.kind {
         case .smooth: smooth()
@@ -121,7 +88,7 @@ public final class SculptStroke {
     }
 
     /// Finds the points under the brushes and how strongly each acts there.
-    private func gather(_ dabs: [Dab], facingOnly: Bool, heedsMask: Bool = true) {
+    private func gather(_ dabs: [Dab], facingOnly: Bool) {
         points.removeAll(keepingCapacity: true)
         weights.removeAll(keepingCapacity: true)
         let one = dabs[0], two = dabs.count == 2 ? dabs[1] : dabs[0]
@@ -165,7 +132,7 @@ public final class SculptStroke {
                                                 w.x *= smoothstep(-0.2, 0.4, n[v].dot(one.normal))
                                                 w.y *= smoothstep(-0.2, 0.4, n[v].dot(two.normal))
                                             }
-                                            if heedsMask { w *= 1 - Float(s[v].mask) / 255 }
+                                            w *= 1 - Float(s[v].mask) / 255
                                             guard w.x + w.y > 0 else { continue }
                                             outP[k] = UInt32(v)
                                             outW[k] = w
@@ -217,7 +184,7 @@ public final class SculptStroke {
                 let (n, m, c) = side
                 switch kind {
                 case .build:
-                    move += n * (sign * 0.11 * r * s * w[k])
+                    move += n * (sign * 0.07 * r * s * w[k])
                 case .inflate:
                     move += normals[v] * (sign * 0.06 * r * s * w[k])
                 case .crease:
@@ -225,7 +192,7 @@ public final class SculptStroke {
                     move += (n * (-sign * 0.065 * r) + sideways * 0.14) * (s * w[k] * w[k])
                 case .flatten:
                     move -= n * ((p[v] - m).dot(n) * min(1, 0.6 * s * w[k]))
-                case .smooth, .grab, .protect, .paint, .soften:
+                case .smooth, .grab:
                     break
                 }
             }
@@ -250,39 +217,19 @@ public final class SculptStroke {
         targets.removeAll(keepingCapacity: true)
         let s = brush.strength
         mesh.positions.withUnsafeBufferPointer { p in
-            mesh.neighbors.spans.withUnsafeBufferPointer { spans in
-                mesh.neighbors.items.withUnsafeBufferPointer { near in
+            mesh.neighborStart.withUnsafeBufferPointer { start in
+                mesh.neighbors.withUnsafeBufferPointer { near in
                     for (i, v) in points.enumerated() {
-                        let around = spans[Int(v)].range
-                        guard !around.isEmpty else { targets.append(p[Int(v)]); continue }
+                        let from = Int(start[Int(v)]), to = Int(start[Int(v) + 1])
+                        guard to > from else { targets.append(p[Int(v)]); continue }
                         var sum = Vec3.zero
-                        for k in around { sum += p[Int(near[k])] }
+                        for k in from..<to { sum += p[Int(near[k])] }
                         let w = max(weights[i].x, weights[i].y) * s
-                        targets.append(mix(p[Int(v)], sum / Float(around.count), w))
+                        targets.append(mix(p[Int(v)], sum / Float(to - from), w))
                     }
                 }
             }
         }
-    }
-
-    // MARK: Protect
-
-    /// Full right up to near the rim, so that one pass covers an area evenly.
-    private func protect(_ dabs: [Dab]) {
-        gather(dabs, facingOnly: false, heedsMask: false)
-        guard !points.isEmpty else { return }
-        for c in touchedChunks() where saved[c] == nil {
-            saved[c] = .init(chunk: c, surfaces: Array(mesh.surfaces[mesh.chunks[c].points]))
-        }
-        let strength = brush.strength
-        mesh.surfaces.withUnsafeMutableBufferPointer { s in
-            for (i, v) in points.enumerated() {
-                let cover = UInt8(min(1, max(weights[i].x, weights[i].y) * 6) * strength * 255)
-                let old = s[Int(v)].mask
-                s[Int(v)].mask = brush.reversed ? min(old, 255 - cover) : max(old, cover)
-            }
-        }
-        mesh.markChanged(points)
     }
 
     // MARK: Grab
@@ -293,7 +240,7 @@ public final class SculptStroke {
         gather(dabs, facingOnly: false)
         grab = Grab(
             points: points, weights: weights, origins: points.map { mesh.positions[Int($0)] },
-            chunks: touchedChunks(), radius: dab.radius)
+            chunks: touchedChunks())
     }
 
     /// Moves what was picked up to `offset` from where it started.
@@ -330,42 +277,7 @@ public final class SculptStroke {
     }
 
     private func save(_ c: Int) {
-        // What was added during the stroke goes away again with the patch.
-        if let patch, c >= patch.chunkCount { return }
-        if saved[c] == nil { saved[c] = .init(chunk: c, positions: Array(mesh.positions[mesh.chunks[c].points])) }
-    }
-
-    private func saveColors(_ c: Int) {
-        if let patch, c >= patch.chunkCount { return }
-        guard saved[c] == nil else { return }
-        let range = mesh.chunks[c].points
-        saved[c] = .init(chunk: c, colors: Array(mesh.colors[range]), surfaces: Array(mesh.surfaces[range]))
-    }
-
-    /// Adds points where pulling stretched the surface thin.
-    private func fillIn(_ grab: Grab) {
-        self.grab = nil
-        guard detailLimit > mesh.triangleCount else { return }
-        var new = mesh.startPatch()
-        if mesh.refine(
-            around: grab.points, edge: grab.radius * Self.detailShare, limit: detailLimit, into: &new)
-        { patch = new }
-    }
-
-    /// Makes sure there are enough points under the brush to show what it does.
-    private func addDetail(_ dabs: [Dab]) {
-        guard detailLimit > mesh.triangleCount else { return }
-        let isFirst = patch == nil
-        // Taken out, not copied. It can be big by the end of a stroke.
-        var new = patch ?? mesh.startPatch()
-        patch = nil
-        let radius = dabs[0].radius
-        let share = brush.kind == .paint ? Self.paintShare : Self.detailShare
-        let isFiner = mesh.refine(
-            near: dabs.map(\.center), radius: radius, edge: radius * share, limit: detailLimit, into: &new)
-        if isFiner || !isFirst { patch = new }
-        guard isFiner else { return }
-        movedStamp += Array(repeating: false, count: mesh.pointCount - movedStamp.count)
+        if saved[c] == nil { saved[c] = Array(mesh.positions[mesh.chunks[c].points]) }
     }
 
     private func noteMoved(_ list: [UInt32]) {
@@ -387,16 +299,15 @@ public final class SculptStroke {
     /// Ends the stroke. Nil when it never touched anything.
     public func finish() -> SculptDelta? {
         finishBatch()
-        if let grab, !saved.isEmpty { fillIn(grab) }
         guard hasChanges else { return nil }
-        defer { saved = [:]; patch = nil }
-        return SculptDelta(pieces: saved.sorted { $0.key < $1.key }.map(\.value), patch: patch)
+        let pieces = saved.sorted { $0.key < $1.key }
+            .map { SculptDelta.Piece(chunk: $0.key, positions: $0.value) }
+        saved = [:]
+        return SculptDelta(pieces: pieces)
     }
 
     /// Puts everything back as it was before the stroke.
     public func cancel() {
-        // Nothing to fill in when it all goes back.
-        grab = nil
-        if let delta = finish() { _ = mesh.exchange(delta) }
+        if let delta = finish() { _ = mesh.exchange(delta.pieces) }
     }
 }

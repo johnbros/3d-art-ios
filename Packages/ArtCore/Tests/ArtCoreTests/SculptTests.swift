@@ -177,7 +177,7 @@ import Testing
         var masked = ball
         for v in masked.surfaces.indices { masked.surfaces[v].mask = 255 }
         let mesh = SculptMesh(masked)
-        for kind in BrushKind.allCases where kind != .protect { #expect(stroke(kind, on: mesh) == nil) }
+        for kind in BrushKind.allCases { #expect(stroke(kind, on: mesh) == nil) }
         #expect(mesh.makeMesh() == masked)
     }
 

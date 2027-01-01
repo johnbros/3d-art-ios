@@ -86,46 +86,15 @@ rooms are not the same on both sides.
 Shapes overlap until they are joined. Joining turns each shape into a field (how far is the
 surface, and is this inside?), combines the fields, and draws a fresh skin of even four-sided
 faces where the result crosses zero. Parts hidden inside are gone, so a brush can cross the
-seam. Six parts take about half a second on a 4-core Linux machine. Evening out a
-single shape is the same step.
-
-### Detail where it is needed
-
-A brush is as fine as its size on screen, so moving closer makes finer marks, and the clay has to
-keep up. Where triangles under a brush are too long for it, they are cut in two until they are
-about a seventh of the brush's radius, and edges are turned where that makes rounder triangles.
-New points follow the curve between the old ones, so a smooth form stays smooth, and they take
-the color, surface and protection of the two points they sit between. Grab does it once at the
-end, where it stretched the clay.
-
-Added points and triangles always go at the end of the lists, in chunks of their own. Nothing
-else moves, so the cost depends on the brush and not on the model, and undo only has to cut the
-end off and put back the few triangles that were split. Faces nobody touched stay four-sided in
-the saved file.
-
-This is on by default and can be turned off. **Even out** rebuilds a shape with evenly spread
-points after a lot of pulling.
-
-A shape stretched more one way than another would stretch every mark too. The first mark on it
-moves the stretch into its points, as part of the same undo step.
-
-**Protect** covers an area so that brushes leave it alone. What is covered can be hidden to get at
-what is behind it. Whole shapes can be hidden as well.
+seam. Six parts take about half a second on a 4-core Linux machine. Remeshing in stage 5 is
+the same step with one shape.
 
 ### Color
 
-Color lives on the points, so sculpting carries it along and joining keeps it. With each color
-goes one of five finishes, clay, satin, shiny, metal or glass, which are names anyone knows for what
-other programs split into several sliders.
-
-Paint has a brush, Soften for blending, Fill for a whole shape, and Pick for taking a color from
-the art. A brush is as fine as the points under it, so painting adds points where a mark needs
-them, the same way sculpting does. That costs more points than a picture wrapped around the shape
-would, and it saves ever having to think about how a picture is wrapped.
-
-Viewers don't agree on how to show colors on points. So a sent model that is painted carries a
-picture made on the spot: every face gets its own small place in it. A model with only plain
-colors is sent as plain surfaces, which are smaller and sharper.
+Color lives on the points, so sculpting carries it along and joining keeps it. For now Color
+fills a whole shape from a small set of colors. Brushes that paint come in stage 6. A sent model
+gets one plain surface for each color and a list of the faces it covers, because that is what
+every viewer draws the same way.
 
 ### Drawing
 
@@ -157,15 +126,7 @@ a wall stop there. With Stick off they go anywhere, through walls too.
 
 A place has a sun that stays put and throws soft shadows, because without them nobody can tell
 what stands where. A form on its own has light that follows the viewer, and no shadows, so it
-always reads the same way while it is sculpted.
-
-Scene is the mode for light and pictures. **Sky** is a time of day, which sets the sun, the sky
-and the ground together so that they always fit, and a dial moves the sun. Up to four lamps can be
-hung anywhere; they look like small bulbs while they are being placed, and never in a picture.
-**Views** keeps angles worth coming back to. **Picture** adds up about a hundred quick ones, each
-with the light and the view moved by a hair, which gives soft shadows, light from the whole sky
-and clean edges with the same drawing code as the screen. Following light as it bounces would
-look better still, but the time it takes on a phone is unknown until one has tried it.
+always reads the same way while it is sculpted. Placing lights comes in stage 7.
 
 Any piece can be put in any other, whichever project it is in. It arrives as a **copy that
 remembers its original**, not as a live link. When the original changes, picking the copy
@@ -177,30 +138,6 @@ offers an Update button, which swaps in the new version where the copy stands. T
 
 The cost is that several scenes have to be updated one by one. A copy arrives as one object,
 however many parts the original has.
-
-### Making things move
-
-Animate has a strip of time over its tools. A shape is posed by moving, turning, sizing or
-bending it, and each pose becomes a dot on the strip at the moment that shows. In between, it
-goes smoothly from one to the next without swinging past them. One pose holds everything about a
-shape at that moment, because separate strips for place, turn and every bone are what make
-animation programs hard to start with. **Moves** has a spin, a hop, a sway and a float ready made,
-which are ordinary poses afterwards.
-
-The shape itself never changes over time. Other modes show it as it was made, standing where its
-motion begins, and moving it there moves its whole way. Scene shows the moment that was chosen
-in Animate, so a posed creature can be lit and pictured.
-
-**Bones** are drawn with a finger: along the body, then out along each limb from the dot at its
-end. They go through the middle of the shape by themselves, and on a mirrored shape the other
-side gets the same. Each point follows the bones that are nearest through the inside of the
-shape, measured cell by cell, so a hand resting on a hip doesn't stick to it. Nobody paints
-weights, and since they can be worked out again at any time they aren't saved. To bend, drag the
-dot at the end of a bone. Its neighbor comes along the way an upper arm follows a pulled hand.
-
-Bones move one body, so a figure made of several shapes is first put together as it is, after
-asking. Models are sent with their motion and bones in USD's own form, which Apple's viewer and
-Blender play, and the video plays the motion while it turns.
 
 ### Projects
 
@@ -267,10 +204,10 @@ Later modes swap the brush row and keep everything else where it is.
 | Part | Already in the core | Still to come |
 | --- | --- | --- |
 | Draw | Lines in the air, on shapes and on a flat sheet, as solids; puffed outlines; erasing | Moving single lines, several sheets, line styles |
-| Sculpt | Seven brushes, mirror, detail under the brush, evening out, joining, protecting and hiding | Stepping between coarse and fine, more brushes |
-| Paint | A brush, soften, fill, pick, five finishes, glass | Patterns, pictures to paint with, a palette of one's own |
-| Scenes | A floor, rooms, skies, a sun, lamps, soft shadows, kept views, finished pictures | Bounced light, blur with distance, haze |
-| Animate | Poses over time, ready-made moves, bones with automatic weights, pulling a limb, sending all of it | Copying a pose to another moment, several motions in one piece, adjusting weights by hand |
+| Sculpt | Six brushes, mirror, masks, whole-model detail, joining shapes | Local detail, remeshing one shape, levels, hiding parts |
+| Paint | Color and surface on every point, saved and drawn | Paint brushes, palettes, glass drawing, then textures |
+| Scenes | Many objects, a floor, moving and placing, plain pictures; lights and cameras as data | Lights to place, shadows, cameras, finished pictures |
+| Animate | Keys per object with easing | A timeline, playback, skeletons, weights, posing |
 | Share | Lasting IDs, stable point order, USDZ models, pictures, a video of it turning, Blender and back | Stickers |
 
 **USD files** are written by the core as text, which the standard USD tools can check without a
@@ -308,8 +245,8 @@ Each stage is something to use, and keeps the code of the one before.
    them, a floor to lay scenes out on, projects, and sending a model in Messages.
 3. **Blender and back.** *(done)* Early, because IDs and files have to be right before there is real
    work to lose.
-4. **Draw.** *(done)* Sketches, lines in space, lines on surfaces.
-5. **Sculpt in full.** *(this stage)* Detail only where it is needed, remeshing, masks, hiding parts.
+4. **Draw.** *(this stage)* Sketches, lines in space, lines on surfaces.
+5. **Sculpt in full.** Detail only where it is needed, remeshing, masks, hiding parts.
 6. **Paint.** Points first, then textures, which need the model unwrapped flat.
 7. **Scenes.** Lights, shadows, cameras, finished pictures, glass.
 8. **Animate.** Objects first, then skeletons and posing.
@@ -350,10 +287,10 @@ which one gives control. Only a person holding a phone can answer this.
 
 ### 3. Adding detail without losing what is attached
 
-New points have to inherit color, protection and later bone weights. Each kind of data has a
-rule. Splitting blends it from the two or four points around. Joining and evening out take it
-from the nearest place on the old surface. Tests check every way of adding points: no holes, no
-double edges, nothing lost on undo and redo, and a ball that is still a ball.
+New points have to inherit color, masks and later bone weights. Splitting every face already
+carries color, surface and mask, with tests. Detail in one spot and remeshing come in stage
+5, with a written rule for each kind of data: carried, blended from the nearest old points,
+or cleared with a warning.
 
 ### 4. Blender and back without losing edits
 
@@ -364,11 +301,8 @@ piece made in the app, puts a hat on it in Blender, and opens it in the app agai
 
 ### 5. Skeletons on sculpted models
 
-The usual advice is to make a clean, coarse mesh first. That turned out not to be needed for
-posing: with weights that spread evenly through the inside, a dense sculpt bends well, and the
-graphics chip can move every point. **Tested:** the weights of two limbs that touch stay apart, a
-bent bone takes its own part along and leaves the rest, and the sent file puts a bent point in
-the same place as the app does.
+Dense sculpts bend badly. This needs an automatic clean mesh first. **Test, before building
+any posing screens:** make one from three rough sculpts and bend each with simple weights.
 
 ## Open questions
 

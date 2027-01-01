@@ -36,10 +36,7 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Brush size | Drag the Size dial up or down |
 | Brush strength | Drag the Size dial sideways |
 | Add or dig | Tap the Size dial |
-| Make finer marks | Pinch closer. The clay gets finer where you work. |
-| Smooth out stretched clay | Detail, Even out the clay |
-| Keep brushes off a part, or hide it | Protect |
-| Hide a whole shape | Shapes, then More, Hide this shape |
+| Make room for finer marks | Finer |
 | Add a shape, or something you made | Shapes, then Add |
 | Start a room, with a floor and two walls | My art, New, Room or scene, then Add, Room |
 | Move, turn or size a shape | Pick the tool, then drag the shape or a handle |
@@ -51,18 +48,6 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Turn an outline into a solid | Draw, Puff, then draw all the way around |
 | Keep lines on a flat sheet | Draw, Paper |
 | Turn lines into clay | Make clay |
-| Paint | Paint, then drag. Tap for a dot |
-| Make it shiny, metal or glass | Color, then the finish at the bottom |
-| Blend two colors | Paint, Soften, then rub where they meet |
-| Use a color again that is already there | Paint, Pick, then touch it |
-| Choose the time of day | Scene, Sky |
-| Move the sun | Scene, then drag the Sun dial |
-| Hang up a lamp | Scene, Lamp, then drag it |
-| Keep an angle you like | Scene, Views, Keep this view |
-| Make a finished picture | Scene, Picture |
-| Make something move | Animate, then Moves for a ready one, or pick a time and move the shape |
-| Make it bend | Animate, Bones, then drag along the body and each limb |
-| Pose it | Animate, Bend, then drag the dot at the end of a bone |
 | Start a new piece or scene, or a project | My art |
 | Put a piece in a project or folder | My art, touch and hold it, Move to |
 | Send a model, a picture, or a video of it turning | Send |

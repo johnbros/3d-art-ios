@@ -8,9 +8,6 @@ enum Lesson: String, CaseIterable {
     case turn, moveView, size, dig, undo
     case turnAndSize, join
     case drawLine, lookAround, puff
-    case brushColor, pickColor, soften
-    case readyMove, laterPose, play, bones
-    case sky, sun, lamp, picture
 
     /// Where it is taught.
     var modes: [SculptSession.Mode] {
@@ -19,14 +16,10 @@ enum Lesson: String, CaseIterable {
         case .sculpt, .moveView, .size, .dig, .undo: [.sculpt]
         case .addShape, .moveShape, .turnAndSize, .join: [.shapes]
         case .drawLine, .lookAround, .puff: [.draw]
-        case .brushColor, .pickColor, .soften: [.paint]
-        case .readyMove, .laterPose, .play, .bones: [.animate]
-        case .sky, .sun, .lamp, .picture: [.scene]
         }
     }
 
-    /// Nil for what is only half of something worth learning.
-    init?(_ skill: SculptSession.Skill) {
+    init(_ skill: SculptSession.Skill) {
         switch skill {
         case .sculpt: self = .sculpt
         case .turn: self = .turn
@@ -34,11 +27,6 @@ enum Lesson: String, CaseIterable {
         case .undo: self = .undo
         case .moveShape: self = .moveShape
         case .draw: self = .drawLine
-        case .paint: self = .brushColor
-        case .pose: return nil
-        case .secondPose: self = .laterPose
-        case .play: self = .play
-        case .bone: self = .bones
         }
     }
 
@@ -56,17 +44,6 @@ enum Lesson: String, CaseIterable {
         case .drawLine: "Draw with one finger, on a shape or on empty space"
         case .lookAround: "Drag the View dial to look from another side, then draw again"
         case .puff: "Tap Puff, then draw an outline. It fills up like a balloon."
-        case .brushColor: "Brush color on with one finger. Tap for a dot."
-        case .pickColor: "Tap Color for another color, or to make it shiny, metal or glass"
-        case .soften: "Tap Soften, then rub where two colors meet to blend them"
-        case .readyMove: "Tap Moves to make it spin, hop or sway"
-        case .laterPose: "Or make your own: drag the orange bar to a later time, then move the shape"
-        case .play: "Tap Play to watch it, over and over"
-        case .bones: "Tap Bones to make a body, arms or legs that bend"
-        case .sky: "Tap Sky to choose the time of day"
-        case .sun: "Drag the Sun dial to move the light and its shadows"
-        case .lamp: "Tap Lamp to add a light you can put anywhere"
-        case .picture: "Turn the view until you like it, then tap Picture"
         case .join: "Like how it looks? Tap Join to make it one piece of clay."
         }
     }
@@ -86,17 +63,6 @@ enum Lesson: String, CaseIterable {
         case .drawLine: "scribble.variable"
         case .lookAround: "rotate.3d"
         case .puff: "cloud"
-        case .brushColor: "paintbrush.pointed"
-        case .pickColor: "paintpalette"
-        case .soften: "drop"
-        case .readyMove: "wand.and.sparkles"
-        case .laterPose: "point.bottomleft.forward.to.point.topright.scurvepath"
-        case .play: "play"
-        case .bones: "figure.wave"
-        case .sky: "cloud.sun"
-        case .sun: "sun.max"
-        case .lamp: "lightbulb"
-        case .picture: "camera"
         }
     }
 
