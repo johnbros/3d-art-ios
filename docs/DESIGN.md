@@ -115,7 +115,7 @@ what is behind it. Whole shapes can be hidden as well.
 ### Color
 
 Color lives on the points, so sculpting carries it along and joining keeps it. With each color
-goes one of four finishes, clay, shiny, metal or glass, which are names anyone knows for what
+goes one of five finishes, clay, satin, shiny, metal or glass, which are names anyone knows for what
 other programs split into several sliders.
 
 Paint has a brush, Soften for blending, Fill for a whole shape, and Pick for taking a color from
@@ -268,7 +268,7 @@ Later modes swap the brush row and keep everything else where it is.
 | --- | --- | --- |
 | Draw | Lines in the air, on shapes and on a flat sheet, as solids; puffed outlines; erasing | Moving single lines, several sheets, line styles |
 | Sculpt | Seven brushes, mirror, detail under the brush, evening out, joining, protecting and hiding | Stepping between coarse and fine, more brushes |
-| Paint | A brush, soften, fill, pick, four finishes, glass | Patterns, pictures to paint with, a palette of one's own |
+| Paint | A brush, soften, fill, pick, five finishes, glass | Patterns, pictures to paint with, a palette of one's own |
 | Scenes | A floor, rooms, skies, a sun, lamps, soft shadows, kept views, finished pictures | Bounced light, blur with distance, haze |
 | Animate | Poses over time, ready-made moves, bones with automatic weights, pulling a limb, sending all of it | Copying a pose to another moment, several motions in one piece, adjusting weights by hand |
 | Share | Lasting IDs, stable point order, USDZ models, pictures, a video of it turning, Blender and back | Stickers |

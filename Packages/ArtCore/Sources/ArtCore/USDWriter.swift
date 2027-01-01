@@ -34,7 +34,14 @@ public enum USDWriter {
         let times = (0...frames).map { Double($0) / Double(framesPerSecond) }
         // What an object hangs on can move it too.
         func isMoving(_ object: SceneObject) -> Bool {
-            scene.motion[object.id] != nil || object.parent.flatMap { scene[$0] }.map(isMoving) == true
+            var next: SceneObject? = object
+            // The limit ends the walk if a damaged file has a loop of parents.
+            for _ in 0...scene.objects.count {
+                guard let object = next else { return false }
+                if scene.motion[object.id] != nil { return true }
+                next = object.parent.flatMap { scene[$0] }
+            }
+            return false
         }
         return scene.objects.filter { $0.isVisible && $0.light == nil }.flatMap { object -> [Part] in
             guard let mesh = document.meshes[object.id] else { return [] }
@@ -56,6 +63,20 @@ public enum USDWriter {
     /// Everything in a piece as one mesh, for placing it in another.
     public static func gathered(_ parts: [Part]) -> Mesh {
         .gathered(parts.map { $0.mesh.makeMesh().transformed(by: $0.matrix) })
+    }
+
+    /// The same as it is posed where its motion begins, bends and all. Slow when it has bones.
+    public static func gatheredAsPosed(_ document: ArtDocument) -> Mesh? {
+        let parts = parts(of: document), posed = document.scene.posed(at: 0)
+        guard !parts.isEmpty else { return nil }
+        return .gathered(parts.map { part in
+            var mesh = part.mesh.makeMesh()
+            if let bones = posed[part.id]?.skeleton, !bones.turns.isEmpty {
+                let weights = BoneSkin(part.mesh, bones.atRest).saved(part.mesh), matrices = bones.matrices
+                for i in mesh.positions.indices { mesh.positions[i] = weights[i].move(mesh.positions[i], by: matrices) }
+            }
+            return mesh.transformed(by: part.matrix)
+        })
     }
 
     /// Size in the real world of one unit here. A new shape is two units tall, so it stands
@@ -87,7 +108,9 @@ public enum USDWriter {
             // What moves is written in its own space. A twin is turned inside out here, because
             // not every program does that by itself.
             let mesh = part.moves == nil ? placed : part.isTwin ? raw.transformed(by: .mirrorX) : raw
-            baked.append((part, mesh, mesh.hasPlainFaces))
+            let isPlain = mesh.hasPlainFaces
+            // A picture has room for four corners a face.
+            baked.append((part, isPlain ? mesh : mesh.withSmallFaces(), isPlain))
         }
         let foot = Vec3(box.center.x, box.isEmpty ? 0 : box.min.y, box.center.z)
         let painted = baked.filter { !$0.isPlain }.reduce(0) { $0 + $1.mesh.faceCount }
@@ -477,13 +500,14 @@ struct PaintAtlas {
             }
             next += 1
             left *= side; top *= side
-            // Corners go round the square. A triangle leaves out the last, and its square is
-            // filled as if the blend went on.
-            let a = color(0), b = color(1), c = color(2), d = corners.count == 4 ? color(3) : a + c - b
+            // Corners go round the square. A triangle leaves out the last, and the rest of its
+            // square goes on with the colors of the edge next to it.
+            let a = color(0), b = color(1), c = color(2), d = corners.count == 4 ? color(3) : nil
             for y in 0..<side {
                 for x in 0..<side {
                     let u = Float(x) / span, v = Float(y) / span
-                    let mixed = (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + c * u) * v
+                    let mixed = d.map { (a * (1 - u) + b * u) * (1 - v) + ($0 * (1 - u) + c * u) * v }
+                        ?? (u >= v ? a * (1 - u) + b * (u - v) + c * v : a * (1 - (u + v) / 2) + c * ((u + v) / 2))
                     let at = ((top + y) * pixels.width + left + x) * 4
                     for k in 0..<4 { pixels.bytes[at + k] = UInt8(clamp(mixed[k], 0, 255).rounded()) }
                 }
@@ -500,6 +524,23 @@ struct PaintAtlas {
 }
 
 extension Mesh {
+    /// The same mesh with faces of more than four corners cut up into triangles.
+    func withSmallFaces() -> Mesh {
+        guard (0..<faceCount).contains(where: { face($0).count > 4 }) else { return self }
+        var out = self
+        out.faceOffsets = [0]
+        out.corners = []
+        for f in 0..<faceCount {
+            let c = Array(face(f))
+            let parts = c.count > 4 ? (1..<(c.count - 1)).map { [c[0], c[$0], c[$0 + 1]] } : [c]
+            for part in parts {
+                out.corners += part
+                out.faceOffsets.append(UInt32(out.corners.count))
+            }
+        }
+        return out
+    }
+
     /// Whether every face has one color all over, and there are few enough of them to list.
     var hasPlainFaces: Bool {
         var seen = Set<PointColor>()

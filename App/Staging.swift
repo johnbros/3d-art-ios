@@ -7,6 +7,7 @@ import SwiftUI
 struct SunDial: View {
     let studio: Studio
     @State private var last: CGSize?
+    @GestureState private var isHeld = false
 
     var body: some View {
         let look = studio.look
@@ -26,6 +27,7 @@ struct SunDial: View {
         .glassEffect(.regular.interactive(), in: .circle)
         .gesture(
             DragGesture(minimumDistance: 2)
+                .updating($isHeld) { _, isHeld, _ in isHeld = true }
                 .onChanged { drag in
                     let move = drag.translation
                     if let last {
@@ -38,6 +40,8 @@ struct SunDial: View {
                     studio.finishAdjusting()
                 }
         )
+        // Also when the system takes the touch away, which doesn't count as an end.
+        .onChange(of: isHeld) { if !isHeld { last = nil } }
         .accessibilityElement()
         .accessibilityLabel("Move the sun")
         .accessibilityHint("Drag sideways to go around, up and down for how high it is.")
@@ -60,10 +64,15 @@ struct LightBar: View {
                     get: { Color(.sRGBLinear, red: Double(lamp.color.x), green: Double(lamp.color.y), blue: Double(lamp.color.z)) },
                     set: { color in
                         let c = color.resolve(in: EnvironmentValues())
-                        studio.setLamp { $0.color = Vec3(c.linearRed, c.linearGreen, c.linearBlue) }
-                        studio.finishAdjusting()
+                        // Colors only newer screens can show go below zero, which would take light away.
+                        studio.setLamp { $0.color = pointwiseMax(Vec3(c.linearRed, c.linearGreen, c.linearBlue), .zero) }
                     }), supportsOpacity: false)
                     .labelsHidden()
+                    // The picker never says when it is done.
+                    .task(id: lamp.color) {
+                        try? await Task.sleep(for: .seconds(0.6))
+                        if !Task.isCancelled { studio.finishAdjusting() }
+                    }
                     .accessibilityIdentifier("lamp color")
                 slider(Double(log2(max(lamp.reach, 0.01))), in: Double(log2(studio.size * 0.1))...Double(log2(studio.size * 3))) { v in
                     studio.setLamp { $0.reach = exp2(Float(v)) }

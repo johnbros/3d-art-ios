@@ -302,7 +302,7 @@ tap Wide
 wait 1
 picture hall lit
 tap picture
-gone Making your picture
+see Done
 wait 2
 picture hall finished
 keep ruined hall

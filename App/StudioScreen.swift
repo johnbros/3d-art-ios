@@ -482,7 +482,11 @@ struct StudioScreen: View {
             }
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
             action("Color", "paintpalette", isOn: studio.isPicked) { isColoring = true }
-                .popover(isPresented: $isColoring, arrowEdge: .bottom) { SwatchGrid(paint: studio.activePaint, choose: studio.paint) }
+                .popover(isPresented: $isColoring, arrowEdge: .bottom) { 
+                    SwatchGrid(
+                        chosen: studio.color, finish: studio.finish, choose: { studio.paint(color: $0) },
+                        tryOut: { studio.paint(color: $0, isTrial: true) }, chooseFinish: { studio.paint(finish: $0) })
+                }
             action("Copy", "plus.square.on.square", isOn: studio.isPicked, studio.copyActive)
             action("Join", "link", isOn: studio.canJoin, studio.beginJoining)
             action("Delete", "trash", isOn: studio.isPicked, studio.deleteActive)
@@ -557,7 +561,8 @@ struct StudioScreen: View {
             Button("Put together", action: studio.gatherForBones)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Bones bend one body at a time. Your shapes keep their look and color, but can't be moved apart again. Undo takes it back.")
+            Text("Bones bend one body at a time. Your shapes keep their look and color, but can't be moved apart again."
+                + (studio.gatheringLosesMotion ? " Bones and moves they have now are lost." : "") + " Undo takes it back.")
         }
     }
 

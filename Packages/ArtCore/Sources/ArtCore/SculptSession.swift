@@ -30,11 +30,11 @@ public final class SculptSession {
         didSet {
             guard mode != oldValue else { return }
             if [.animate, .scene].contains(mode) || [.animate, .scene].contains(oldValue) { settleTime() }
-            // A lamp is nothing to sculpt or paint.
-            if mode != .shapes, mode != .scene, activeObject?.light != nil,
-                let other = document.scene.objects.last(where: { $0.light == nil && $0.isVisible && document.meshes[$0.id] != nil })
-            {
-                activeID = other.id
+            // Only Scene has anything to do with lamps.
+            if mode != .scene, activeObject?.light != nil {
+                activeID = document.scene.objects.last {
+                    $0.light == nil && $0.isVisible && document.meshes[$0.id] != nil
+                }?.id ?? ObjectID()
                 isOnTwin = false
             }
             isPicked = activeObject?.isVisible == true
@@ -62,6 +62,11 @@ public final class SculptSession {
 
     // Painting. See Painting.swift.
     public var paint = Paint(color: PointColor(232, 124, 44, 255))
+    private var fillAt: Vec2?
+    /// What was in hand before a finger began picking.
+    var paintBefore: Paint?
+    /// The last color tried out while someone is still choosing.
+    var trial: (object: ObjectID, revision: Int)?
     public var paintTool: PaintTool = .brush
 
     // Shapes. See Arranging.swift.
@@ -143,7 +148,7 @@ public final class SculptSession {
     var lastTick: Double?
     public internal(set) var pickedBone: UUID?
     var boneDrag: BoneDrag?
-    var skins: [ObjectID: (plan: SkinPlan, skin: BoneSkin)] = [:]
+    var skins: [ObjectID: (instance: UUID, revision: UInt64, skeleton: Skeleton, skin: BoneSkin)] = [:]
 
     public internal(set) var practiced: Set<Skill> = []
 
@@ -229,14 +234,16 @@ public final class SculptSession {
                 switch mode {
                 case .shapes, .scene: endMove()
                 case .animate: endPose()
-                case .sculpt, .paint: endStroke()
+                case .sculpt: endStroke()
+                case .paint: endStroke(); endPaint()
                 case .draw: endLine()
                 }
             case .strokeCancelled:
                 switch mode {
                 case .shapes, .scene: cancelMove()
                 case .animate: cancelPose()
-                case .sculpt, .paint: cancelStroke()
+                case .sculpt: cancelStroke()
+                case .paint: cancelStroke(); cancelPaint()
                 case .draw: cancelLine()
                 }
             case .tap(let p):
@@ -293,8 +300,8 @@ public final class SculptSession {
         var best: SceneHit?
         for object in document.scene.objects where object.isVisible && object.id != skipped {
             if throughLines, case .drawing = object.content { continue }
-            // Lamps are in the way only where they can be picked up.
-            if object.light != nil, mode != .shapes, mode != .scene { continue }
+            // Lamps are there only while a picture is being set up, and never hold anything up.
+            if object.light != nil, mode != .scene || skipped != nil { continue }
             guard let mesh = document.meshes[object.id] else { continue }
             for (i, matrix) in document.scene.places(of: object.id).enumerated() {
                 guard let hit = hit(mesh, ray, toObject: matrix.affineInverse, toWorld: matrix)
@@ -404,9 +411,7 @@ public final class SculptSession {
 
     /// How an object is stretched, when that is more in one direction than in another.
     private func unevenScale(_ id: ObjectID) -> Vec3? {
-        guard let s = document.scene[id]?.transform.scale,
-            !document.scene.motion.tracks.contains(where: { $0.object == id })
-        else { return nil }
+        guard let s = document.scene[id]?.transform.scale else { return nil }
         let most = max(s.x, s.y, s.z), least = min(s.x, s.y, s.z)
         return least > 0 && most / least > 1.03 ? s : nil
     }
@@ -415,7 +420,7 @@ public final class SculptSession {
         var scene = document.scene
         guard let object = scene[id] else { return scene }
         if object.source != nil { scene[id]?.stretch = (object.stretch ?? .one) * object.transform.scale }
-        scene[id]?.transform.scale = .one
+        scene.movePoints(of: id, by: object.transform.scale)
         return scene
     }
 
@@ -431,7 +436,8 @@ public final class SculptSession {
     private func beginPaint(_ p: Vec2) {
         switch paintTool {
         case .brush, .soften: beginStroke(p)
-        case .fill: fill(at: raised(p))
+        // Only once the finger lifts, since a second one may still land to zoom.
+        case .fill: fillAt = raised(p)
         case .pick: pickPaint(at: raised(p))
         }
     }
@@ -440,6 +446,19 @@ public final class SculptSession {
     private func touchUp(at p: Vec2) {
         beginPaint(p)
         finishStroke()
+        endPaint()
+    }
+
+    private func endPaint() {
+        if let fillAt { fill(at: fillAt) }
+        fillAt = nil
+        paintBefore = nil
+    }
+
+    private func cancelPaint() {
+        if let paintBefore { paint = paintBefore }
+        fillAt = nil
+        paintBefore = nil
     }
 
     private func moveStroke(_ finger: Vec2) {
@@ -479,6 +498,8 @@ public final class SculptSession {
     /// land again to go on.
     public func finishTouch() {
         finishAdjusting()
+        fillAt = nil
+        paintBefore = nil
         finishStroke()
         endMove()
         endBone()
@@ -602,7 +623,8 @@ public final class SculptSession {
 
     public func frameAll(animated: Bool) {
         guard viewport.size != .zero else { return }
-        var box = sceneBounds
+        // While setting up a picture, lamps have to be found too.
+        var box = mode == .scene ? bounds { _ in true } : sceneBounds
         let isPlace = document.scene.floor != nil
         // An empty floor is shown with room for the first few things on it.
         if isPlace, box.isEmpty { box = Bounds(min: Vec3(-2.5, 0, -2.5), max: Vec3(2.5, 1.5, 2.5)) }
@@ -614,18 +636,19 @@ public final class SculptSession {
     }
 
     /// Everything that shows, in the world.
-    public var sceneBounds: Bounds { bounds { _ in true } }
+    /// Lamps aside, which are not part of the art.
+    public var sceneBounds: Bounds { bounds { document.scene[$0]?.light == nil } }
 
     /// The same with nothing moving: what stays put under something that hops.
     public var restingBounds: Bounds {
-        motion.isEmpty ? sceneBounds : bounds(in: document.scene.atRest) { _ in true }
+        motion.isEmpty ? sceneBounds : bounds(in: document.scene.atRest) { document.scene[$0]?.light == nil }
     }
 
     /// Everything that is in the way at any moment.
     public var motionBounds: Bounds {
         guard !motion.isEmpty else { return sceneBounds }
         var box = Bounds.empty
-        for i in 0...16 { box.add(bounds(in: document.scene.posed(at: motion.duration * Double(i) / 16)) { _ in true }) }
+        for i in 0...16 { box.add(bounds(in: document.scene.posed(at: motion.duration * Double(i) / 16)) { document.scene[$0]?.light == nil }) }
         // Nobody knows how far a bent arm reaches without bending it.
         if !box.isEmpty, document.scene.objects.contains(where: { $0.skeleton != nil }) {
             let room = Vec3(repeating: box.radius * 0.12)
@@ -736,7 +759,9 @@ public final class SculptSession {
             // About as many points as before, where that makes sense.
             let limit = min(600_000, max(60_000, mesh.triangleCount))
             return Fuse.cellSize(for: source, triangleLimit: limit)
-                .flatMap { Fuse.fuse(source, cell: $0) }.map(SculptMesh.init)
+                .flatMap { cell in
+                    Fuse.fuse(source, cell: cell).map { Fuse.restoringDetail($0, of: source, cell: cell, triangleLimit: limit * 2) }
+                }
         }
     }
 

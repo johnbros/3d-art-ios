@@ -41,9 +41,7 @@ final class DetailUITests: XCTestCase {
         app.buttons["options"].tap()
         app.buttons["Front"].tap()
         sleep(1)
-        canvas.pinch(withScale: 0.25, velocity: -2)
-        sleep(1)
-        finger.place(0.1, 0.25).doubleTap()
+        app.descendants(matching: .any)["turn"].firstMatch.tap()
         sleep(1)
         keepPicture("f3 both eyes")
 

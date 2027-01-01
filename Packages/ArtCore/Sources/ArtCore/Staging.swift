@@ -182,7 +182,8 @@ extension SculptSession {
     /// Shows a change while a control is being dragged. All of it is one step to undo, once
     /// `finishAdjusting` is called.
     private func adjust(_ change: (inout Scene) -> Void) {
-        if adjusting == nil {
+        // A finger can be dragging a lamp at the same time. The newer one wins.
+        if adjusting == nil || move != nil {
             finishTouch()
             adjusting = document.scene
         }
@@ -219,7 +220,7 @@ extension SculptSession {
     public func addLamp() -> Bool {
         finishTouch()
         guard lampCount < Self.lampLimit else { return false }
-        let box = bounds { document.scene[$0]?.light == nil }
+        let box = sceneBounds
         let radius = box.isEmpty ? 2 : max(box.radius, 0.1)
         let middle = viewport.frame(.square).center
         var place = camera.unproject(middle, facingPlaneThrough: box.isEmpty ? .zero : box.center, viewport)

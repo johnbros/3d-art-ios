@@ -35,9 +35,13 @@ extension Sending {
                 try check(writer.status == .writing)
                 try await Task.sleep(for: .milliseconds(4))
             }
-            guard let image = picture(Float(i) / Float(count)), let pool = adaptor.pixelBufferPool,
-                let frame = copy(image, from: pool)
-            else {
+            // What it takes to draw one frame is let go before the next, or memory runs out.
+            let frame = autoreleasepool {
+                adaptor.pixelBufferPool.flatMap { pool in
+                    picture(Float(i) / Float(count)).flatMap { copy($0, from: pool) }
+                }
+            }
+            guard let frame else {
                 writer.cancelWriting()
                 throw CocoaError(.fileWriteUnknown)
             }

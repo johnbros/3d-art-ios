@@ -135,11 +135,21 @@ public struct Motion: Equatable, Codable, Sendable {
 
     public static let durations: ClosedRange<Double> = 1...10
 
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let seconds = try c.decode(Double.self, forKey: .duration)
+        // A damaged file must not make time stand still.
+        duration = seconds.isFinite ? max(0.1, seconds) : 2
+        tracks = try c.decode([Track].self, forKey: .tracks)
+    }
+
     public init(duration: Double = 2, tracks: [Track] = []) {
         self.duration = duration; self.tracks = tracks
     }
 
     public var isEmpty: Bool { tracks.allSatisfy(\.keys.isEmpty) }
+    /// Whether there is anything to play. One pose alone only holds still.
+    public var moves: Bool { tracks.contains { $0.keys.count > 1 } }
 
     public subscript(id: ObjectID) -> Track? {
         get { tracks.first { $0.object == id } }
@@ -220,6 +230,69 @@ public struct Skeleton: Equatable, Codable, Sendable {
 }
 
 extension Scene {
+    /// Brings everything else about an object along when its points are about to be made this
+    /// much larger, so that it looks the same.
+    mutating func movePoints(of id: ObjectID, by s: Vec3) {
+        guard var object = self[id] else { return }
+        object.transform.scale = object.transform.scale / s
+        if let bones = object.skeleton?.bones.indices {
+            for i in bones {
+                object.skeleton!.bones[i].head = object.skeleton!.bones[i].head * s
+                object.skeleton!.bones[i].tail = object.skeleton!.bones[i].tail * s
+            }
+        }
+        self[id] = object
+        motion[id]?.change { $0.transform.scale = $0.transform.scale / s }
+    }
+
+    /// Puts the twin's side in the object's own place, for when the twin is the one to keep.
+    mutating func swapSides(of id: ObjectID) {
+        func flip(_ q: Quat) -> Quat { Quat(x: q.x, y: -q.y, z: -q.z, w: q.w) }
+        func flip(_ t: Transform) -> Transform {
+            Transform(position: t.position.mirroredX, rotation: flip(t.rotation), scale: t.scale)
+        }
+        guard var object = self[id] else { return }
+        object.transform = flip(object.transform)
+        if let bones = object.skeleton?.bones.indices {
+            for i in bones {
+                object.skeleton!.bones[i].head = object.skeleton!.bones[i].head.mirroredX
+                object.skeleton!.bones[i].tail = object.skeleton!.bones[i].tail.mirroredX
+                object.skeleton!.bones[i].turn = flip(object.skeleton!.bones[i].turn)
+            }
+        }
+        self[id] = object
+        motion[id]?.change { key in
+            key.transform = flip(key.transform)
+            key.turns = key.turns.mapValues(flip)
+        }
+    }
+
+    /// The bones and the motion that an object would have if its points were put where they are
+    /// in the world, for something new that is made out of it. Nil when it has neither, or has a
+    /// twin, which would need them too.
+    func carried(from id: ObjectID) -> (skeleton: Skeleton?, track: Motion.Track?)? {
+        guard let object = self[id], object.parent == nil, !isPair(id), object.skeleton != nil || motion[id] != nil else { return nil }
+        let start = motion[id]?.keys.first?.transform ?? object.transform, r = start.rotation, back = r.inverse
+        func turned(_ q: Quat) -> Quat { (r * q * back).normalized }
+        var skeleton = object.skeleton?.atRest
+        for i in skeleton?.bones.indices ?? 0..<0 {
+            skeleton!.bones[i].head = start.matrix.transformPoint(skeleton!.bones[i].head)
+            skeleton!.bones[i].tail = start.matrix.transformPoint(skeleton!.bones[i].tail)
+        }
+        guard var track = motion[id] else { return (skeleton, nil) }
+        let isStraight = abs(abs(r.w) - 1) < 1e-4
+        track.change { key in
+            let turn = (key.transform.rotation * back).normalized
+            var grown = key.transform.scale / start.scale
+            // Sizes go along an object's own directions, which the new one doesn't have.
+            if !isStraight { grown = Vec3(repeating: (grown.x + grown.y + grown.z) / 3) }
+            key.transform = Transform(
+                position: key.transform.position - turn.rotate(start.position * grown), rotation: turn, scale: grown)
+            key.turns = key.turns.mapValues(turned)
+        }
+        return (skeleton, track)
+    }
+
     /// Places and poses everything as it is at a moment.
     public func posed(at time: Double) -> Scene {
         var scene = self

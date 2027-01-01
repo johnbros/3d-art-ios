@@ -136,16 +136,20 @@ extension Mesh {
 }
 
 extension SculptMesh {
-    /// What it takes to cover the whole mesh, except where it is protected.
-    func filling(with paint: Paint) -> SculptDelta {
-        let goal = paint.finish.surface
+    func filling(with paint: Paint) -> SculptDelta { filling(color: paint.color, finish: paint.finish) }
+
+    /// What it takes to cover the whole mesh, except where it is protected. What isn't given
+    /// stays as it is.
+    func filling(color: PointColor?, finish: Finish?) -> SculptDelta {
+        let goal = finish?.surface
         return SculptDelta(pieces: chunks.indices.map { c in
             var piece = SculptDelta.Piece(chunk: c)
             piece.colors = chunks[c].points.map { v in
-                colors[v].moved(toward: paint.color, by: 1 - Float(surfaces[v].mask) / 255)
+                color.map { colors[v].moved(toward: $0, by: 1 - Float(surfaces[v].mask) / 255) } ?? colors[v]
             }
             piece.surfaces = chunks[c].points.map { v in
                 var s = surfaces[v]
+                guard let goal else { return s }
                 let w = 1 - Float(s.mask) / 255
                 s.roughness = s.roughness.moved(toward: goal.roughness, by: w)
                 s.metallic = s.metallic.moved(toward: goal.metallic, by: w)
@@ -181,24 +185,36 @@ extension SculptSession {
 
     /// Takes the color and finish under the finger.
     func pickPaint(at point: Vec2) {
+        if paintBefore == nil { paintBefore = paint }
         guard let hit = sceneHit(point), let found = document.meshes[hit.object]?.paint(at: hit.local.position)
         else { return }
         paint = found
     }
 
     /// Gives all of the active object a color and finish, except for what is protected.
-    public func paintActive(_ paint: Paint) {
+    public func paintActive(_ paint: Paint) { paintActive(color: paint.color, finish: paint.finish) }
+
+    /// The same with only a color, which keeps what is shiny shiny, or only a finish, which
+    /// keeps every color.
+    ///
+    /// - Parameter isTrial: one of many while someone is still choosing. Each takes the place of
+    ///   the one before it, so together they are one step to undo.
+    public func paintActive(color: PointColor?, finish newFinish: Finish? = nil, isTrial: Bool = false) {
         finishTouch()
+        if isTrial, let last = trial, last.object == activeID, last.revision == document.revision { document.undo() }
+        trial = nil
+        let steps = document.stepCount
+        defer { if isTrial, document.stepCount > steps { trial = (activeID, document.revision) } }
         guard let mesh, activeObject?.light == nil else { return }
-        if case .drawing(var drawing)? = activeObject?.content, paint.finish == .clay, finish == .clay {
-            guard drawing.lines.contains(where: { $0.color != paint.color }) else { return }
-            for i in drawing.lines.indices { drawing.lines[i].color = paint.color }
+        if case .drawing(var drawing)? = activeObject?.content, newFinish ?? .clay == .clay, finish == .clay {
+            guard let color, drawing.lines.contains(where: { $0.color != color }) else { return }
+            for i in drawing.lines.indices { drawing.lines[i].color = color }
             var scene = document.scene
             scene[activeID]?.content = .drawing(drawing)
             document.perform(.group([.mesh(activeID, SculptMesh(drawing.makeMesh())), .scene(scene)]))
             return
         }
-        let delta = mesh.filling(with: paint)
+        let delta = mesh.filling(color: color, finish: newFinish)
         guard zip(mesh.chunks, delta.pieces).contains(where: { chunk, piece in
             !mesh.colors[chunk.points].elementsEqual(piece.colors!)
                 || !mesh.surfaces[chunk.points].elementsEqual(piece.surfaces!)

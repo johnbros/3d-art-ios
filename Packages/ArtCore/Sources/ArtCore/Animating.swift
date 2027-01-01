@@ -103,7 +103,7 @@ extension SculptSession {
             poseNow()
             return
         }
-        guard !motion.isEmpty else { return }
+        guard motion.moves else { return }
         if time >= motion.duration - 0.001 { time = 0 }
         isPlaying = true
         lastTick = nil
@@ -122,6 +122,7 @@ extension SculptSession {
     /// Shows everything as it is at this moment, to animate it or to make a picture of it. For
     /// working on its shape it is how it was made.
     func poseNow() {
+        if motion.isEmpty { isPlaying = false }
         let isBuilding = animateTool == .bones, isPosed = mode == .scene || mode == .animate && !isBuilding
         document.pose(isPosed ? document.scene.posed(at: time) : document.scene.atRest)
         if mode == .animate, isBuilding || activeObject?.skeleton == nil, animateTool == .pose { animateTool = .move }
@@ -133,6 +134,19 @@ extension SculptSession {
         document.pose(now.posed(at: moment))
         defer { document.pose(now) }
         return body()
+    }
+
+    /// Changes things as they are at rest, such as by what comes from Blender, whatever moment is
+    /// being shown. The motion follows what is moved.
+    public func changingAtRest<T>(_ body: () throws -> T) rethrows -> T {
+        finishTouch()
+        document.pose(document.scene.atRest)
+        document.isAnimating = false
+        defer {
+            document.isAnimating = mode == .animate || mode == .scene
+            poseNow()
+        }
+        return try body()
     }
 
     /// Call when animating begins or ends.
@@ -164,6 +178,12 @@ extension SculptSession {
     /// - Parameter before: how things were until now. Without any poses yet, that becomes the one
     ///   it starts from.
     private func keep(_ id: ObjectID, in scene: inout Scene, since before: Scene) {
+        writeDown(id, in: &scene, since: before)
+        practiced.insert(time > Motion.Track.close ? .secondPose : .pose)
+    }
+
+    /// The same while a finger is still deciding, so that what is shown is what it will be.
+    func writeDown(_ id: ObjectID, in scene: inout Scene, since before: Scene) {
         guard let object = scene[id], let was = before[id] else { return }
         var track = scene.motion[id] ?? Motion.Track(object: id, keys: [])
         if track.keys.isEmpty, time > Motion.Track.close {
@@ -171,7 +191,6 @@ extension SculptSession {
         }
         track.set(.init(time: time, transform: object.transform, turns: object.skeleton?.turns ?? [:]))
         scene.motion[id] = track
-        practiced.insert(time > Motion.Track.close ? .secondPose : .pose)
     }
 
     /// Ends a move or a bend with a pose at this moment.
@@ -241,7 +260,7 @@ extension SculptSession {
 
     public func add(_ move: ReadyMove) {
         finishTouch()
-        guard let mesh, var scene = Optional(document.scene.posed(at: 0)), let object = scene[activeID], object.isVisible else { return }
+        guard let mesh, var scene = Optional(document.scene.posed(at: 0)), let object = scene[activeID], object.isVisible, !object.isLocked else { return }
         let t = object.transform, d = scene.motion.duration, turns = object.skeleton?.turns ?? [:]
         let box = mesh.bounds.transformed(by: scene.worldMatrix(of: activeID))
         let foot = Vec3(box.center.x, box.min.y, box.center.z), tall = box.size.y
@@ -268,9 +287,16 @@ extension SculptSession {
             poses = [(0, t), (0.18, squash(0.8)), (0.34, squash(1.12, tall * 0.25)), (0.5, up(tall * 0.5)),
                      (0.66, squash(1.12, tall * 0.25)), (0.8, squash(0.8)), (1, t)]
         }
-        scene.motion[activeID] = Motion.Track(
+        var track = Motion.Track(
             object: activeID, keys: poses.map { .init(time: $0.0 * d, transform: $0.1, turns: turns) },
             pace: move == .spin ? .steady : .smooth)
+        // Bends that were posed by hand go on as they were, now while it moves.
+        if let old = scene.motion[activeID], old.keys.contains(where: { $0.turns != turns }) {
+            let way = track
+            for t in old.keys.map(\.time) { if let key = way.pose(at: t) { track.set(.init(time: t, transform: key.transform)) } }
+            track.change { $0.turns = old.pose(at: $0.time)?.turns ?? turns }
+        }
+        scene.motion[activeID] = track
         document.perform(.scene(scene))
         time = 0
         poseNow()
@@ -368,10 +394,15 @@ extension SculptSession {
     /// Whether a finger here takes hold of something, so that it doesn't turn the view.
     func canPose(at point: Vec2) -> Bool {
         switch animateTool {
-        case .move, .turn, .size: handle(at: point) != nil || sceneHit(point) != nil
+        case .move, .turn, .size: handle(at: point) != nil || isFree(point)
         case .pose: bone(near: point) != nil
-        case .bones: bone(near: point) != nil || sceneHit(point) != nil
+        case .bones: bone(near: point) != nil || isFree(point)
         }
+    }
+
+    /// Whether there is something here that isn't kept still.
+    private func isFree(_ point: Vec2) -> Bool {
+        sceneHit(point).map { document.scene[$0.object]?.isLocked != true } ?? false
     }
 
     // MARK: Bending
@@ -397,6 +428,7 @@ extension SculptSession {
         object.skeleton = skeleton
         var scene = drag.before
         scene[drag.object] = object
+        writeDown(drag.object, in: &scene, since: drag.before)
         document.preview(scene)
     }
 
@@ -417,6 +449,14 @@ extension SculptSession {
         }.count > 1
     }
 
+    /// Whether putting everything together would lose bones or movement that were put in.
+    public var gatheringLosesMotion: Bool {
+        let shown = document.scene.objects.filter { $0.isVisible && $0.light == nil && document.meshes[$0.id] != nil }
+        let kept = shown.filter { $0.skeleton != nil }
+        let carried = kept.count == 1 ? document.scene.carried(from: kept[0].id) : nil
+        return shown.contains { $0.skeleton != nil || motion[$0.id] != nil } && (carried == nil || shown.contains { $0.id != kept[0].id && motion[$0.id] != nil })
+    }
+
     /// Everything that shows, to be put together as one shape.
     public func planGather() -> GatherPlan? {
         finishTouch()
@@ -427,14 +467,28 @@ extension SculptSession {
             objects: parts.map(\.id).filter { seen.insert($0).inserted }, parts: parts, revision: document.revision)
     }
 
+    /// The bones and motion for what is made out of several shapes: those of the only one that
+    /// has bones, such as a creature that gets a hat, or else the motion of the one in hand.
+    func carriedOver(_ ids: [ObjectID], orFrom first: ObjectID? = nil) -> (skeleton: Skeleton?, track: Motion.Track?)? {
+        let boned = ids.filter { document.scene[$0]?.skeleton != nil }
+        return boned.count == 1 ? document.scene.carried(from: boned[0]) : boned.isEmpty ? first.flatMap(document.scene.carried) : nil
+    }
+
     public func finishGather(_ plan: GatherPlan, with mesh: SculptMesh) -> Bool {
         finishTouch()
         guard plan.revision == document.revision else { return false }
         let gone = Set(plan.objects)
         var scene = document.scene
         let isMirrored = plan.objects.allSatisfy(isAlikeOnBothSides)
+        let carried = carriedOver(plan.objects)
         scene.objects.removeAll { gone.contains($0.id) }
-        let object = SceneObject(name: scene.freeName("Figure"), mirrors: isMirrored, content: .mesh)
+        scene.motion.tracks.removeAll { gone.contains($0.object) }
+        var object = SceneObject(name: scene.freeName("Figure"), mirrors: isMirrored, content: .mesh)
+        object.skeleton = carried?.skeleton
+        if var track = carried?.track {
+            track.object = object.id
+            scene.motion[object.id] = track
+        }
         scene.objects.append(object)
         document.perform(.group(plan.objects.map { .mesh($0, nil) } + [.mesh(object.id, mesh), .scene(scene)]))
         activeID = object.id
@@ -462,7 +516,7 @@ extension SculptSession {
             // From one of its ends a new one grows.
             pickedBone = b.id
             let fromHead = (finger - h).length < (finger - t).length
-            guard min((finger - h).length, (finger - t).length) < 30, skeleton.bones.count < Skeleton.limit else { return }
+            guard min((finger - h).length, (finger - t).length) < 30, skeleton.bones.count < Skeleton.limit - 1 else { return }
             boneDrag = BoneDrag(
                 object: activeID, isTwin: false, before: document.scene, anchor: fromHead ? near.head : near.tail, start: finger,
                 new: .init(parent: fromHead ? b.parent : b.id, head: fromHead ? b.head : b.tail, tail: fromHead ? b.head : b.tail))
@@ -472,7 +526,7 @@ extension SculptSession {
         activeID = hit.object
         isOnTwin = false
         isPicked = true
-        guard activeObject?.skeleton?.bones.count ?? 0 < Skeleton.limit else { return }
+        guard activeObject?.isLocked != true, activeObject?.skeleton?.bones.count ?? 0 < Skeleton.limit - 1 else { return }
         // In something stretched, a turning bone would stretch and squeeze what it moves.
         if activeObject?.skeleton == nil { evenOutScale() }
         let ray = sight(finger, hit.object)
@@ -567,7 +621,7 @@ extension SculptSession {
     /// How bones move an object's points, once that has been worked out for how it is now.
     public func skin(of id: ObjectID) -> BoneSkin? {
         guard let known = skins[id], let mesh = document.meshes[id], let skeleton = document.scene[id]?.skeleton,
-            known.plan.instance == mesh.instance, known.plan.revision == mesh.revision, known.plan.skeleton == skeleton.atRest
+            known.instance == mesh.instance, known.revision == mesh.revision, known.skeleton == skeleton.atRest
         else { return nil }
         return known.skin
     }
@@ -584,7 +638,10 @@ extension SculptSession {
         return nil
     }
 
-    public func finishSkin(_ plan: SkinPlan, with skin: BoneSkin) { skins[plan.object] = (plan, skin) }
+    public func finishSkin(_ plan: SkinPlan, with skin: BoneSkin) {
+        skins[plan.object] = (plan.instance, plan.revision, plan.skeleton, skin)
+        document.looksDifferent()
+    }
 }
 
 extension Skeleton {

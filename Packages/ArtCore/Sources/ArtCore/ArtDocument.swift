@@ -109,6 +109,8 @@ public final class ArtDocument {
         self.scene = scene
     }
 
+    func looksDifferent() { poseCount += 1 }
+
     /// Goes up whenever things are shown posed in another way, for what is kept from picture to
     /// picture.
     public private(set) var poseCount = 0

@@ -56,6 +56,7 @@ final class PaintingUITests: XCTestCase {
         app.buttons["add"].tap()
         app.buttons["Ring"].tap()
         sleep(2)
+        keepPicture("p5 ring")
         choose("Sand", finish: "metal")
         sleep(1)
         keepPicture("p6 metal")

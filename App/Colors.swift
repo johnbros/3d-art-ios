@@ -45,20 +45,27 @@ extension PointColor {
 /// Tap one to choose it. It stays open, so several can be tried.
 struct SwatchGrid: View {
     let chosen: PointColor
-    var finish: Finish?
-    var chooseFinish: (Finish) -> Void = { _ in }
+    let finish: Finish?
+    let chooseFinish: (Finish) -> Void
     let choose: (PointColor) -> Void
+    /// Called many times while the system's own picker is being dragged in.
+    let tryOut: (PointColor) -> Void
 
-    init(chosen: PointColor, choose: @escaping (PointColor) -> Void) {
+    init(
+        chosen: PointColor, finish: Finish? = nil, choose: @escaping (PointColor) -> Void,
+        tryOut: ((PointColor) -> Void)? = nil, chooseFinish: @escaping (Finish) -> Void = { _ in }
+    ) {
         self.chosen = chosen
+        self.finish = finish
         self.choose = choose
+        self.tryOut = tryOut ?? choose
+        self.chooseFinish = chooseFinish
     }
 
     init(paint: Paint, choose: @escaping (Paint) -> Void) {
-        chosen = paint.color
-        finish = paint.finish
-        self.choose = { choose(Paint(color: $0, finish: paint.finish)) }
-        chooseFinish = { choose(Paint(color: paint.color, finish: $0)) }
+        self.init(
+            chosen: paint.color, finish: paint.finish, choose: { choose(Paint(color: $0, finish: paint.finish)) },
+            chooseFinish: { choose(Paint(color: paint.color, finish: $0)) })
     }
 
     var body: some View {
@@ -66,7 +73,7 @@ struct SwatchGrid: View {
             grid
             HStack {
                 ColorPicker("Any other color", selection: Binding(
-                    get: { Color(chosen) }, set: { choose(PointColor($0)) }), supportsOpacity: false)
+                    get: { Color(chosen) }, set: { tryOut(PointColor($0)) }), supportsOpacity: false)
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.85))
                     .accessibilityIdentifier("any color")

@@ -184,17 +184,17 @@ extension Scene {
     /// How far from the middle an object may stand and still count as being on it.
     static let middle: Float = 1e-4
 
-    /// Whether an object has a twin on the other side right now.
+    /// Whether an object has a twin on the other side. For something that moves, where it starts
+    /// decides, so that it never splits in two or melts into one on its way.
     public func isPair(_ id: ObjectID) -> Bool {
         guard let object = self[id], object.mirrors else { return false }
-        return abs(worldMatrix(of: id).c3.x) > Self.middle
+        return abs(worldMatrix(of: id, at: motion.isEmpty ? nil : 0).c3.x) > Self.middle
     }
 
     /// Where an object shows up: once, or once on each side.
     public func places(of id: ObjectID) -> [Mat4] {
         let matrix = worldMatrix(of: id)
-        guard let object = self[id], object.mirrors, abs(matrix.c3.x) > Self.middle else { return [matrix] }
-        return [matrix, .mirrorX * matrix]
+        return isPair(id) ? [matrix, .mirrorX * matrix] : [matrix]
     }
 
     /// A name nothing else has: "Ball", then "Ball 2".

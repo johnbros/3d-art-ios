@@ -1,3 +1,4 @@
+tap mode-shapes
 tap tool-size
 look Front
 drag 0.9254 0.4913 0.8414 0.4913

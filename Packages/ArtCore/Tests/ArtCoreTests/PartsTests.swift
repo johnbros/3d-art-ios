@@ -167,6 +167,43 @@ import Testing
         #expect(s.activeObject!.content == .mesh)
     }
 
+    @Test(arguments: [false, true]) func whatWasCarvedUpCloseSurvivesANewSurface(joins: Bool) throws {
+        let s = session(detail: 30)
+        // A fine ridge, made from close by.
+        s.camera.distance *= 0.25
+        s.kind = .build
+        s.brush.screenRadius = 20
+        for i in 0..<3 { drag(s, phone.center + Vec2(-40, 0), phone.center + Vec2(40, 0), at: Double(i) * 2) }
+        let old = try #require(s.mesh).snapshot().makeMesh(), sight = s.camera.ray(through: phone.center, phone)
+        let size = s.camera.worldPerPoint(at: s.sceneHit(phone.center)!.position, phone)
+        func profile(_ m: SculptMesh) throws -> [Float] {
+            try stride(from: Float(-40), through: 40, by: 4).map { off in
+                try #require(m.hit(by: Ray(origin: sight.origin + Vec3(0, off * size, 0), direction: sight.direction))?.distance)
+            }
+        }
+        let before = try profile(SculptMesh(old)), height = before.max()! - before.min()!
+        #expect(height > 3 * size)
+        let new: SculptMesh
+        if joins {
+            s.mode = .shapes
+            s.add(.ball, mesh: SculptMesh(StartingShape.ball.makeMesh(detail: 20)))
+            s.beginJoining()
+            new = try #require(s.planJoin()?.build())
+        } else {
+            new = try #require(s.planEvenOut()?.build())
+        }
+        let off = zip(before, try profile(new)).map { abs($0 - $1) }.max()!
+        #expect(off < height * 0.12, "\(height / size) \(off / size) \(old.faceCount) \(new.triangleCount)")
+        #expect(new.triangleCount < 1_000_000)
+        // Nothing came apart.
+        var edges: [SIMD2<UInt32>: Int] = [:]
+        for t in 0..<new.triangleCount {
+            let (a, b, c) = new.corners(t)
+            for (x, y) in [(a, b), (b, c), (c, a)] { edges[SIMD2(min(x, y), max(x, y)), default: 0] += 1 }
+        }
+        #expect(edges.values.allSatisfy { $0 == 2 })
+    }
+
     @Test func eveningOutKeepsTheShapeAndSpreadsThePoints() throws {
         let s = session(detail: 48)
         s.kind = .grab

@@ -71,9 +71,7 @@ final class PieceUITests: XCTestCase {
                 let tile = app.buttons.matching(identifier: "piece").matching(NSPredicate(format: "label CONTAINS %@", rest)).firstMatch
                 XCTAssertTrue(tile.waitForExistence(timeout: 10))
                 tile.tap()
-            case "gone":
-                XCTAssertTrue(app.staticTexts[rest].waitForExistence(timeout: 20))
-                XCTAssertTrue(app.staticTexts[rest].waitForNonExistence(timeout: 420))
+            case "see": XCTAssertTrue(app.buttons[rest].waitForExistence(timeout: 420), "never saw \(rest)")
             case "touch": finger.place(numbers[0], numbers[1]).tap()
             case "wait": sleep(UInt32(numbers[0]))
             case "item": menuItem(rest, app).tap()

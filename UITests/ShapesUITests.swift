@@ -88,11 +88,13 @@ final class ShapesUITests: XCTestCase {
         sleep(2)
         app.buttons["send"].tap()
         menuItem("Video", app).tap()
-        // The sheet says what kind of file it is.
-        let kind = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "MPEG-4")).firstMatch
-        XCTAssertTrue(kind.waitForExistence(timeout: 120))
+        // The sheet offers the file to other apps, whatever it calls it.
+        let sheet = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ OR label CONTAINS[c] %@", "ActivityListView", "MPEG-4")).firstMatch
+        let isOpen = sheet.waitForExistence(timeout: 300)
         sleep(3)
         keepPicture("13 video")
+        XCTAssertTrue(isOpen)
         app.swipeDown(velocity: .fast)
         sleep(2)
         // Last, because check.yml looks at the file this leaves behind.

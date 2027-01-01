@@ -107,7 +107,18 @@ vertex ModelPoint modelVertex(
 // MARK: Shadows
 
 // What the sun sees. Drawn first, to know later what is in the way of it.
-vertex float4 sunVertex(
+struct ShadowPoint {
+    float4 position [[position]];
+    float clearness;
+};
+
+// Used only for what has glass in it, which light goes through.
+fragment void shadowFragment(ShadowPoint in [[stage_in]])
+{
+    if (in.clearness > 0.05) { discard_fragment(); }
+}
+
+vertex ShadowPoint sunVertex(
     uint id [[vertex_id]],
     device const PackedVertex *points [[buffer(0)]],
     constant FrameUniforms &frame [[buffer(1)]],
@@ -115,8 +126,10 @@ vertex float4 sunVertex(
     constant float4x4 *bones [[buffer(3)]],
     constant uint &boneCount [[buffer(4)]])
 {
-    float4 place = bend(id, weights, bones, boneCount) * float4(float3(points[id].position), 1);
-    return frame.sunFromWorld * (frame.worldFromObject * place);
+    ShadowPoint out;
+    out.position = frame.sunFromWorld * (frame.worldFromObject * (bend(id, weights, bones, boneCount) * float4(float3(points[id].position), 1)));
+    out.clearness = float(points[id].surface[3]) / 255;
+    return out;
 }
 
 // How much of a far light reaches a place, from 0 to 1, with a soft edge.
@@ -131,7 +144,7 @@ static float reaches(
     float sum = 0;
     for (int y = 0; y < 4; ++y) {
         for (int x = 0; x < 4; ++x) {
-            sum += shadows.sample_compare(nearer, place + (float2(x, y) - 1.5) * 1.8 * pixel, p.z - 0.0005);
+            sum += shadows.sample_compare(nearer, place + (float2(x, y) - 1.5) * 1.8 * pixel, saturate(p.z - 0.0005));
         }
     }
     return sum / 16;
@@ -149,7 +162,7 @@ static float sunlight(float3 world, float3 normal, constant FrameUniforms &frame
 // MARK: Scene light
 
 // One side of the box of pictures a lamp sees around it.
-vertex float4 lampVertex(
+vertex ShadowPoint lampVertex(
     uint id [[vertex_id]],
     device const PackedVertex *points [[buffer(0)]],
     constant float4x4 &clipFromObject [[buffer(1)]],
@@ -157,7 +170,10 @@ vertex float4 lampVertex(
     constant float4x4 *bones [[buffer(3)]],
     constant uint &boneCount [[buffer(4)]])
 {
-    return clipFromObject * (bend(id, weights, bones, boneCount) * float4(float3(points[id].position), 1));
+    ShadowPoint out;
+    out.position = clipFromObject * (bend(id, weights, bones, boneCount) * float4(float3(points[id].position), 1));
+    out.clearness = float(points[id].surface[3]) / 255;
+    return out;
 }
 
 static float3 skyColor(float3 way, constant Lighting &light)
@@ -488,5 +504,9 @@ fragment float4 addFragment(
 
 fragment float4 copyFragment(ScreenPoint in [[stage_in]], texture2d<float> sum [[texture(0)]])
 {
-    return float4(sum.read(uint2(in.position.xy)).rgb, 1);
+    // Half a step of noise, so that a smooth sky has no bands.
+    float noise = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))) - 0.5;
+    float3 color = max(sum.read(uint2(in.position.xy)).rgb, 0);
+    // The same step at every brightness, as it is stored.
+    return float4(pow(max(pow(color, 1 / 2.2) + noise / 255, 0), 2.2), 1);
 }

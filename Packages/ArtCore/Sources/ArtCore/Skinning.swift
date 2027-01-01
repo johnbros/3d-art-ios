@@ -15,6 +15,12 @@ public struct BoneSkin: Sendable {
     public struct Weights: Equatable, Sendable {
         public var bones: SIMD4<UInt8>
         public var shares: SIMD4<UInt8>
+
+        func move(_ p: Vec3, by matrices: [Mat4]) -> Vec3 {
+            var sum = Vec3.zero
+            for k in 0..<4 where shares[k] > 0 { sum += matrices[Int(bones[k])].transformPoint(p) * (Float(shares[k]) / 255) }
+            return sum
+        }
     }
 
     /// Tells this one from the next one worked out for the same shape.
@@ -127,14 +133,7 @@ public struct BoneSkin: Sendable {
     }
 
     /// Where a point goes when the bones are posed.
-    public func move(_ p: Vec3, _ v: Int, by matrices: [Mat4]) -> Vec3 {
-        let w = weights[v]
-        var sum = Vec3.zero
-        for k in 0..<4 where w.shares[k] > 0 {
-            sum += matrices[Int(w.bones[k])].transformPoint(p) * (Float(w.shares[k]) / 255)
-        }
-        return sum
-    }
+    public func move(_ p: Vec3, _ v: Int, by matrices: [Mat4]) -> Vec3 { weights[v].move(p, by: matrices) }
 }
 
 /// The inside of a shape, as small cells.

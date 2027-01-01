@@ -5,5 +5,3 @@ DEVELOPMENT_TEAM =
 
 // The team is part of the ID so that it is free to register whoever builds the app.
 PRODUCT_BUNDLE_IDENTIFIER = app.art3d.dev$(DEVELOPMENT_TEAM)
-
-ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon

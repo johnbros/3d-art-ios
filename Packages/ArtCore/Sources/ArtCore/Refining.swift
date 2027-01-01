@@ -103,6 +103,14 @@ extension SculptMesh {
         }
     }
 
+    /// Cuts triangles anywhere, where `isWanted` says so.
+    @discardableResult
+    func refine(edge: Float, limit: Int, into patch: inout MeshPatch, where isWanted: (Int) -> Bool) -> Bool {
+        refine(
+            Array(chunks.indices), edge: edge, limit: limit, near: [], reach: 0, into: &patch, added: { _, _, _ in },
+            where: isWanted)
+    }
+
     private func refine(
         _ near: [Int], edge: Float, limit: Int, near centers: [Vec3], reach: Float, into patch: inout MeshPatch,
         added: (UInt32, UInt32, UInt32) -> Void, where isNear: (Int) -> Bool

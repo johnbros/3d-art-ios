@@ -363,6 +363,145 @@ import Testing
         #expect(!String(decoding: USDWriter.model(USDWriter.parts(of: s.document), name: "T").text, as: UTF8.self).contains("timeSamples"))
     }
 
+    private func boned(_ scale: Vec3 = .one) throws -> SculptSession {
+        let document = ArtDocument(shape: .tube, detail: 24), session = SculptSession(document: document)
+        session.viewport = Viewport(size: Vec2(400, 800))
+        let id = session.activeID
+        var scene = document.scene
+        let low = Skeleton.Bone(head: Vec3(0, -0.9, 0), tail: Vec3(0, 0, 0))
+        scene[id]!.skeleton = Skeleton(bones: [low, .init(parent: low.id, head: Vec3(0, 0, 0), tail: Vec3(0, 0.9, 0))])
+        scene[id]!.transform.scale = scale
+        document.preview(scene)
+        return session
+    }
+
+    @Test(arguments: ReadyMove.allCases) func nothingSplitsInTwoOnItsWay(move: ReadyMove) throws {
+        let session = try boned()
+        session.mode = .animate
+        session.add(move)
+        for i in 0...20 { #expect(session.document.scene.posed(at: 0.1 * Double(i)).places(of: session.activeID).count == 1) }
+        // By hand too, while the finger is still down and after.
+        session.clearMotion()
+        session.animateTool = .move
+        session.setTime(1)
+        let p = try #require(session.camera.project(.zero, session.viewport))
+        session.touchBegan(.init(id: 1, point: p, time: 0))
+        for i in 1...20 { session.touchMoved(.init(id: 1, point: p + Vec2(Float(i) * 5, 0), time: 0.1 + Double(i) / 60)) }
+        #expect(abs(session.document.scene.worldMatrix(of: session.activeID).c3.x) > 0.1)
+        #expect(session.document.scene.places(of: session.activeID).count == 1)
+        session.touchEnded(.init(id: 1, point: p + Vec2(100, 0), time: 1))
+        #expect(session.keyTimes == [0, 1] && session.document.scene.places(of: session.activeID).count == 1)
+        session.undo()
+        #expect(session.motion.isEmpty && session.document.scene.places(of: session.activeID).count == 1)
+    }
+
+    @Test func undoingWhatPlaysStopsIt() throws {
+        let session = try boned()
+        session.mode = .animate
+        session.add(.hop)
+        #expect(session.isPlaying)
+        session.undo()
+        #expect(!session.isPlaying)
+        session.add(.hop)
+        session.clearMotion()
+        #expect(!session.isPlaying)
+    }
+
+    @Test func bonesGrowWithTheirShape() throws {
+        let session = try boned(Vec3(1, 2, 1)), id = session.activeID
+        session.mode = .animate
+        session.add(.hop)
+        session.mode = .sculpt
+        let before = session.sceneBounds
+        session.evenOutScale()
+        let object = try #require(session.document.scene[id])
+        #expect(object.transform.scale == .one && object.skeleton?.bones[1].tail == Vec3(0, 1.8, 0))
+        #expect((session.sceneBounds.max - before.max).length < 1e-4)
+        #expect(session.motion[id]!.keys.allSatisfy { abs($0.transform.scale.y - 1) < 0.25 })
+    }
+
+    @Test func aReadyMoveKeepsTheBendsPosedByHand() throws {
+        let session = try boned(), id = session.activeID
+        session.mode = .animate
+        var scene = session.document.scene
+        let bone = scene[id]!.skeleton!.bones[1].id, turn = Quat(angle: 0.7, axis: Vec3(1, 0, 0))
+        scene.motion[id] = .init(object: id, keys: [
+            .init(time: 0, transform: scene[id]!.transform), .init(time: 1.3, transform: scene[id]!.transform, turns: [bone: turn]),
+        ])
+        session.document.perform(.scene(scene))
+        session.add(.spin)
+        let pose = try #require(session.motion[id]?.pose(at: 1.3))
+        #expect(abs(pose.turns[bone]!.dot(turn)) > 0.9999)
+        #expect(abs(pose.transform.rotation.dot(scene[id]!.transform.rotation)) < 0.9)
+    }
+
+    @Test func aCreatureThatGetsAHatKeepsItsBonesAndMoves() throws {
+        for joins in [false, true] {
+            let session = try boned(Vec3(1.5, 1.5, 1.5)), id = session.activeID
+            var scene = session.document.scene
+            scene[id]!.transform.position = Vec3(0, 1, 0)
+            session.document.preview(scene)
+            session.mode = .animate
+            session.add(.sway)
+            session.togglePlay()
+            let bone = try #require(scene[id]?.skeleton?.bones[1])
+            let old = session.document.scene.posed(at: 0.5).worldMatrix(of: id).transformPoint(bone.tail)
+            session.add(.ball, mesh: SculptMesh(StartingShape.ball.makeMesh(detail: 8)))
+            #expect(!session.gatheringLosesMotion)
+            if joins {
+                session.pick(at: session.camera.project(Vec3(0, 0.6, 0), session.viewport)!)
+                session.beginJoining()
+                let plan = try #require(session.planJoin())
+                #expect(session.finishJoin(plan, with: try #require(plan.build())))
+            } else {
+                let plan = try #require(session.planGather())
+                #expect(session.finishGather(plan, with: plan.build()))
+            }
+            let new = session.activeID
+            #expect(session.motion.tracks.map(\.object) == [new])
+            let moved = try #require(session.document.scene[new]?.skeleton?.bones[1])
+            let now = session.document.scene.posed(at: 0.5).worldMatrix(of: new).transformPoint(moved.tail)
+            #expect((now - old).length < 1e-3, "\(joins) \(now) \(old)")
+        }
+    }
+
+    @Test func whatComesFromElsewhereLandsAtRest() throws {
+        let session = try boned(), id = session.activeID
+        session.mode = .animate
+        session.add(.float)
+        session.setTime(1)
+        session.changingAtRest {
+            var scene = session.document.scene
+            #expect(abs(scene[id]!.transform.position.y) < 1e-6)
+            scene[id]!.transform.position = Vec3(0, 0, 2)
+            session.document.perform(.scene(scene))
+        }
+        #expect(session.document.scene[id]!.transform.position.y > 0.1)
+        #expect(abs(session.document.scene[id]!.transform.position.z - 2) < 1e-5)
+    }
+
+    @Test func aPosedPieceIsPlacedAsItIsPosed() throws {
+        let session = try boned(), id = session.activeID
+        var scene = session.document.scene
+        scene.motion[id] = .init(object: id, keys: [
+            .init(time: 0, transform: scene[id]!.transform, turns: [scene[id]!.skeleton!.bones[1].id: Quat(angle: .pi / 2, axis: Vec3(0, 0, 1))]),
+        ])
+        session.document.perform(.scene(scene))
+        let box = try #require(USDWriter.gatheredAsPosed(session.document)).bounds
+        #expect(box.min.x < -0.95 && box.max.y < 0.9)
+    }
+
+    @Test func wallsStayOutOfIt() {
+        let session = SculptSession(document: ArtDocument(scene: Scene(floor: 0)))
+        session.viewport = Viewport(size: Vec2(400, 800))
+        func make(_ s: StartingShape) -> SculptMesh { SculptMesh(s.makeMesh(detail: 6)) }
+        session.addRoom(floor: make(.slab), back: make(.wall), side: make(.wall))
+        session.mode = .animate
+        #expect(!session.canPose(at: session.viewport.center))
+        session.add(.spin)
+        #expect(session.motion.isEmpty)
+    }
+
     @Test func aSceneShowsTheMomentThatWasChosen() {
         let document = ArtDocument(shape: .ball, detail: 20), session = SculptSession(document: document)
         session.viewport = Viewport(size: Vec2(400, 800))

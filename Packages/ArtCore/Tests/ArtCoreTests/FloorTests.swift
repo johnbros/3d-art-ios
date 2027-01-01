@@ -191,6 +191,20 @@ import Testing
         #expect(s.document.scene.objects.isEmpty, "The whole room is one step to undo")
     }
 
+    @Test func anArrowStopsAtTheWallsToo() throws {
+        let s = furnished()
+        func pull() throws {
+            let knob = try #require(s.handles.first { $0.axis == 2 }?.knob), middle = screen(s, box(s).center)
+            drag(s, from: knob, to: knob + (middle - knob) * 9)
+        }
+        try pull()
+        #expect(abs(box(s).min.z + 3.3) < 0.02, "\(box(s))")
+        // Without Stick it goes anywhere.
+        s.sticks = false
+        try pull()
+        #expect(box(s).min.z < -4)
+    }
+
     @Test func furnitureStopsAtTheWalls() {
         let s = furnished()
         let p = s.activeObject!.transform.position

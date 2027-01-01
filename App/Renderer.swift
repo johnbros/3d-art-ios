@@ -13,14 +13,20 @@ final class Renderer {
     private let queue: any MTLCommandQueue
     private let live: Pipelines
     private let fine: Pipelines
+    /// Only says how near something see-through is, without showing it.
+    private let coverPipeline: any MTLRenderPipelineState
     private let sunPipeline: any MTLRenderPipelineState
     private let lampPipeline: any MTLRenderPipelineState
+    /// The same for what has glass in it, a little slower.
+    private let sunGlassPipeline: any MTLRenderPipelineState
+    private let lampGlassPipeline: any MTLRenderPipelineState
     private let addPipeline: any MTLRenderPipelineState
     private let copyPipeline: any MTLRenderPipelineState
     private let domeShadows: any MTLTexture
     private let lampShadows: [any MTLTexture]
     /// What the lamps' shadows were last drawn for.
-    private var lampShadowsFor: (document: ObjectIdentifier, revision: Int)?
+    private var lampShadowsFor: Int?
+    private weak var lampShadowsIn: ArtDocument?
     /// How far everything is from the sun, for shadows.
     private let shadows: any MTLTexture
     private let lower: any MTLDepthStencilState
@@ -93,7 +99,7 @@ final class Renderer {
         var glow: Vec3?
         /// Set for something whose bones are turned.
         var bones: Bones?
-        var castsShadow: Bool { glow == nil && !mesh.hasGlass }
+        var castsShadow: Bool { glow == nil }
 
         /// The parts that may be in the picture. What is bent may be anywhere, so it is always
         /// drawn whole.
@@ -230,7 +236,7 @@ final class Renderer {
 
         func pipeline(
             _ vertex: String, _ fragment: String?, blends: Bool, color format: MTLPixelFormat = .bgra8Unorm_srgb,
-            samples: Int = Renderer.samples, adds: Bool = false, depth: MTLPixelFormat = .depth32Float
+            samples: Int = Renderer.samples, adds: Bool = false, shows: Bool = true, depth: MTLPixelFormat = .depth32Float
         ) -> (any MTLRenderPipelineState)? {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
@@ -241,6 +247,7 @@ final class Renderer {
                 let color = d.colorAttachments[0]!
                 color.pixelFormat = format
                 color.isBlendingEnabled = blends
+                if !shows { color.writeMask = [] }
                 color.sourceRGBBlendFactor = adds ? .one : .sourceAlpha
                 color.destinationRGBBlendFactor = adds ? .one : .oneMinusSourceAlpha
                 color.sourceAlphaBlendFactor = .one
@@ -278,22 +285,29 @@ final class Renderer {
         }
         let lampShadows = (0..<SculptSession.lampLimit).compactMap { _ in map(.typeCube, 512) }
         guard let live = set(view.colorPixelFormat, Self.samples), let fine = set(.rgba16Float, 1),
+            let cover = pipeline("modelVertex", "modelFragment", blends: false, color: view.colorPixelFormat, shows: false),
             let sun = pipeline("sunVertex", nil, blends: false, color: .invalid, samples: 1),
             let lamp = pipeline("lampVertex", nil, blends: false, color: .invalid, samples: 1),
+            let sunGlass = pipeline("sunVertex", "shadowFragment", blends: false, color: .invalid, samples: 1),
+            let lampGlass = pipeline("lampVertex", "shadowFragment", blends: false, color: .invalid, samples: 1),
             let add = pipeline("backgroundVertex", "addFragment", blends: true, color: .rgba16Float, samples: 1, adds: true, depth: .invalid),
             let copy = pipeline("backgroundVertex", "copyFragment", blends: false, samples: 1, depth: .invalid),
             let shadows = map(.type2D, 2048), let domeShadows = map(.type2D, 2048),
             lampShadows.count == SculptSession.lampLimit,
             let lower = depth(.less, writes: true),
             let nearer = depth(.greater, writes: true),
-            let peek = depth(.greater, writes: false),
+            // What covered its own place still has to show.
+            let peek = depth(.greaterEqual, writes: false),
             let overwrite = depth(.always, writes: true),
             let ignore = depth(.always, writes: false)
         else { return nil }
         self.live = live
         self.fine = fine
+        coverPipeline = cover
         sunPipeline = sun
         lampPipeline = lamp
+        sunGlassPipeline = sunGlass
+        lampGlassPipeline = lampGlass
         addPipeline = add
         copyPipeline = copy
         self.domeShadows = domeShadows
@@ -461,7 +475,7 @@ final class Renderer {
         var items: [Item] = []
         for object in scene.objects where object.isVisible {
             // Lamps show where they can be picked up, and never in a picture.
-            if object.light != nil, isPlain || (session.mode != .shapes && session.mode != .scene) { continue }
+            if object.light != nil, isPlain || session.mode != .scene { continue }
             guard let mesh = meshes[object.id] else { continue }
             if gpuMeshes[object.id] == nil { gpuMeshes[object.id] = GPUMesh(mesh, device: device) }
             guard let onChip = gpuMeshes[object.id] else { continue }
@@ -558,10 +572,10 @@ final class Renderer {
         pass.depthAttachment.clearDepth = 1
         pass.depthAttachment.storeAction = .store
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return false }
-        encoder.setRenderPipelineState(sunPipeline)
         encoder.setDepthStencilState(lower)
         encoder.setCullMode(.none)
         for item in items where item.castsShadow {
+            encoder.setRenderPipelineState(item.mesh.hasGlass ? sunGlassPipeline : sunPipeline)
             frame.worldFromObject = item.matrix
             encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
             item.send(to: encoder)
@@ -597,7 +611,7 @@ final class Renderer {
         light.upward = Vec4(sight(-0.5, -0.5) - corner, 0)
         light.settings.z = look.sky == .studio ? 1 : 0
 
-        let near = max(session.sceneBounds.radius * 0.01, 1e-3)
+        let box = session.sceneBounds, near = max(box.isEmpty ? 0 : box.radius * 0.01, 1e-3)
         var places: [Vec4] = [], shades: [Vec4] = []
         for object in session.document.scene.objects where object.isVisible {
             guard let lamp = object.light, places.count < SculptSession.lampLimit else { continue }
@@ -621,8 +635,9 @@ final class Renderer {
     ) -> Bool {
         let count = Int(light.settings.x)
         guard count > 0 else { return true }
-        let now = (ObjectIdentifier(session.document), session.document.revision + session.document.poseCount)
-        if !always, let last = lampShadowsFor, last == now { return true }
+        let now = session.document.revision + session.document.poseCount
+        if !always, lampShadowsIn === session.document, lampShadowsFor == now { return true }
+        lampShadowsIn = session.document
         lampShadowsFor = always ? nil : now
         // The order and the ways up are the ones cube maps always have.
         let sides: [(ahead: Vec3, up: Vec3)] = [
@@ -645,10 +660,10 @@ final class Renderer {
                 pass.depthAttachment.clearDepth = 0
                 pass.depthAttachment.storeAction = .store
                 guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return false }
-                encoder.setRenderPipelineState(lampPipeline)
                 encoder.setDepthStencilState(nearer)
                 encoder.setCullMode(.none)
                 for item in items where item.castsShadow {
+                    encoder.setRenderPipelineState(item.mesh.hasGlass ? lampGlassPipeline : lampPipeline)
                     var matrix = look * item.matrix
                     encoder.setVertexBytes(&matrix, length: MemoryLayout<Mat4>.stride, index: 1)
                     item.send(to: encoder)
@@ -672,7 +687,7 @@ final class Renderer {
     ///
     /// - Parameter progress: told how far along it is, from 0 to 1.
     func finishedPicture(
-        of session: SculptSession, shape: PictureShape, longSide: Int = 2400, passes: Int = 96,
+        of session: SculptSession, shape: PictureShape, longSide: Int = 2400, rounds: Int = 12,
         progress: (Double) -> Void
     ) async -> CGImage? {
         let ratio = shape.ratio
@@ -684,7 +699,11 @@ final class Renderer {
             d.storageMode = isShared ? .shared : .private
             return device.makeTexture(descriptor: d)
         }
-        guard let one = texture(.rgba16Float, [.renderTarget, .shaderRead]), let sum = texture(.rgba16Float, [.renderTarget, .shaderRead]),
+        // Adding many small numbers to a growing one loses their last digits, which would show
+        // as bands in a smooth sky. So every few are added up on their own first.
+        let few = 8, passes = rounds * few
+        guard let one = texture(.rgba16Float, [.renderTarget, .shaderRead]), let some = texture(.rgba16Float, [.renderTarget, .shaderRead]),
+            let sum = texture(.rgba16Float, [.renderTarget, .shaderRead]),
             let depth = texture(.depth32Float, .renderTarget), let result = texture(.bgra8Unorm_srgb, [.renderTarget, .shaderRead], isShared: true)
         else { return nil }
 
@@ -693,6 +712,7 @@ final class Renderer {
         let look = session.look, toSun = look.toSun
         let sunAcross = (abs(toSun.y) > 0.999 ? Vec3(1, 0, 0) : Vec3(0, 1, 0).cross(toSun)).normalized(), sunUpward = toSun.cross(sunAcross)
 
+        var sent: [any MTLCommandBuffer] = []
         for i in 0..<passes {
             // Evenly spread numbers that never line up with one another.
             let a = Self.spread(i, 2), b = Self.spread(i, 3), c = Self.spread(i, 5), d = Self.spread(i, 7)
@@ -732,10 +752,15 @@ final class Renderer {
             guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
             drawPicture(uniforms, light, session: nil, items: items, lineScale: 1, encoder, with: fine)
             encoder.endEncoding()
-            guard cover(sum, from: one, addPipeline, share: 1 / Float(passes), isFirst: i == 0, commands) else { return nil }
+            guard cover(some, from: one, addPipeline, share: 1 / Float(few), isFirst: i % few == 0, commands) else { return nil }
+            if i % few == few - 1 {
+                guard cover(sum, from: some, addPipeline, share: 1 / Float(rounds), isFirst: i < few, commands) else { return nil }
+            }
+            sent.append(commands)
             // Lets the phone keep up, and the screen show how far it is.
             if i % 4 == 3 {
-                guard await finish(commands) else { return nil }
+                guard await finish(commands), sent.allSatisfy({ $0.status == .completed }) else { return nil }
+                sent = []
                 progress(Double(i + 1) / Double(passes))
             } else {
                 commands.commit()
@@ -846,6 +871,14 @@ final class Renderer {
         drawItems(items, farSide: false)
         let outlined = items.filter(\.isOutlined)
         if !outlined.isEmpty {
+            // The outline is all that sticks out behind the near side, so glass needs one too.
+            let clear = outlined.filter(\.mesh.hasGlass)
+            if !clear.isEmpty {
+                frame.glass.x = 1
+                encoder.setRenderPipelineState(coverPipeline)
+                drawItems(clear, farSide: false)
+                frame.glass.x = 0
+            }
             encoder.setRenderPipelineState(pipelines.outline)
             drawItems(outlined, farSide: true)
         }

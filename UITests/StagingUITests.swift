@@ -22,7 +22,7 @@ final class StagingUITests: XCTestCase {
         for (shape, name, x) in [("Ball", "Orange", 0.3), ("Cone", "Green", 0.68)] as [(String, String, CGFloat)] {
             addShape(shape, app)
             color(name, app, finger)
-            finger.drag(0.5, 0.5, to: x, 0.56)
+            finger.drag(0.49, 0.5, to: x, 0.56, hold: 0.2)
             sleep(1)
         }
         keepPicture("e1 still life")
@@ -52,9 +52,7 @@ final class StagingUITests: XCTestCase {
         keepPicture("e4 lamp at night")
         app.buttons["picture"].tap()
         // Many quick pictures are added up, which a simulator is slow at.
-        let progress = app.staticTexts["Making your picture"]
-        XCTAssertTrue(progress.waitForExistence(timeout: 20))
-        XCTAssertTrue(progress.waitForNonExistence(timeout: 300))
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 300))
         sleep(3)
         keepPicture("e5 finished")
     }

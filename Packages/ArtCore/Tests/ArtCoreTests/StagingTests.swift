@@ -42,6 +42,46 @@ import Testing
         #expect(!s.addLamp())
     }
 
+    @Test func lampsAreNoPartOfTheArt() {
+        let s = session(), ball = s.activeID
+        let box = s.sceneBounds
+        s.addLamp()
+        let lamp = s.activeID
+        s.document.preview({ var scene = s.document.scene; scene[lamp]!.transform.position = Vec3(0, -9, 0); return scene }())
+        #expect(s.sceneBounds == box)
+        // Other modes know nothing of it, so nothing can copy, paint or stick to one.
+        s.mode = .shapes
+        #expect(s.activeID == ball && s.object(at: s.camera.project(Vec3(0, -9, 0), phone)!) == nil)
+        s.add(.block, mesh: SculptMesh(StartingShape.block.makeMesh(detail: 6)))
+        #expect(s.activeObject!.transform.position.y > 0)
+        // And Scene picks nothing but lamps.
+        s.mode = .scene
+        s.pick(at: s.camera.project(.zero, phone)!)
+        #expect(!s.isPicked && s.handles.isEmpty)
+    }
+
+    @Test func theSunAndALampAtOnceUndoOneByOne() {
+        let s = session()
+        s.addLamp()
+        let first = s.document.scene, p = s.camera.project(first.objects.last!.transform.position, phone)!
+        s.turnSun(by: Vec2(30, 0))
+        let sun = s.document.scene.look
+        s.touchBegan(.init(id: 1, point: p, time: 0))
+        for i in 1...10 { s.touchMoved(.init(id: 1, point: p + Vec2(5 * Float(i), 0), time: 0.02 * Double(i))) }
+        #expect(s.document.scene.look == sun)
+        s.turnSun(by: Vec2(30, 0))
+        s.touchMoved(.init(id: 1, point: p + Vec2(90, 0), time: 0.3))
+        s.touchEnded(.init(id: 1, point: p + Vec2(90, 0), time: 0.4))
+        s.finishAdjusting()
+        #expect(s.document.scene.look != sun && s.document.scene.objects.last!.transform != first.objects.last!.transform)
+        s.undo()
+        #expect(s.document.scene.look == sun && s.document.scene.objects.last!.transform != first.objects.last!.transform)
+        s.undo()
+        #expect(s.document.scene.look == sun && s.document.scene.objects.last!.transform == first.objects.last!.transform)
+        s.undo()
+        #expect(s.document.scene == first)
+    }
+
     @Test func draggingAControlIsOneStep() {
         let s = session()
         let before = s.look.toSun
