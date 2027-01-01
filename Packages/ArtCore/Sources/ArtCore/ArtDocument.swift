@@ -11,6 +11,9 @@ public final class ArtDocument {
     /// Goes up with every change, undo and redo included.
     public private(set) var revision = 0
 
+    /// What has gone to Blender and come back. Sending isn't part of undo, but bringing in is.
+    public var ledger = Exchange.Ledger() { didSet { if ledger != oldValue { revision += 1 } } }
+
     private var past: [Entry] = []
     private var future: [Entry] = []
     /// Oldest changes are forgotten past this much memory.
@@ -28,6 +31,7 @@ public final class ArtDocument {
         /// Gives an object a whole new mesh, or takes its mesh away.
         case mesh(ObjectID, SculptMesh?)
         case scene(Scene)
+        case ledger(Exchange.Ledger)
         /// Several changes that undo together.
         case group([Change])
 
@@ -37,6 +41,7 @@ public final class ArtDocument {
             case .color(_, let colors): colors.count * 4
             case .mesh(_, let mesh): mesh?.approximateByteCount ?? 0
             case .scene(let scene): scene.objects.count * 512
+            case .ledger(let ledger): ledger.shapes.count * 1024
             case .group(let changes): changes.reduce(0) { $0 + $1.byteCount }
             }
         }
@@ -119,6 +124,10 @@ public final class ArtDocument {
             let old = meshes[id]
             meshes[id] = mesh
             return .mesh(id, old)
+        case .ledger(let new):
+            let old = ledger
+            ledger = new.takingBack(old)
+            return .ledger(old)
         case .scene(let new):
             let old = scene
             scene = new

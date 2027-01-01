@@ -197,6 +197,12 @@ public final class PieceShelf {
         return id
     }
 
+    /// Makes room for a piece that arrived from elsewhere and already has an ID.
+    public func addPiece(_ id: UUID, title: String) {
+        try? files.createDirectory(at: place(of: id), withIntermediateDirectories: true)
+        write(Card(title: clean(title) ?? "Untitled"), of: id)
+    }
+
     private func change(_ id: UUID, _ edit: (inout Piece) -> Void) {
         guard let i = everyPiece.firstIndex(where: { $0.id == id }) else { return }
         edit(&everyPiece[i])

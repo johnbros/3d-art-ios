@@ -41,7 +41,7 @@ import Testing
     }
 
     @Test func packagedFilesStartOnA64ByteBoundary() {
-        let data = USDZ.package([("model.usda", Data("#usda 1.0\n".utf8)), ("a/b.png", Data([1, 2, 3]))])
+        let data = Archive.pack([("model.usda", Data("#usda 1.0\n".utf8)), ("a/b.png", Data([1, 2, 3]))])
         func at(_ text: String) -> Int { data.range(of: Data(text.utf8))!.lowerBound }
         #expect(at("#usda") % 64 == 0)
         #expect(data.range(of: Data([1, 2, 3]))!.lowerBound % 64 == 0)

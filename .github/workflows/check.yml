@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: [SculptingUITests, ShapesUITests]
+        tests: [SculptingUITests, ShapesUITests, BlenderUITests]
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app
@@ -87,11 +87,38 @@ jobs:
           perl -e 'alarm 60; exec @ARGV' xcrun usdchecker build/model.usdz || echo "usdchecker did not pass or is missing"
           # Draws it with SceneKit, which needs no screen, to see that the file really opens.
           perl -e 'alarm 180; exec @ARGV' swift .github/preview.swift build/model.usdz build/pictures/mac-preview.png
+      # Real Blender, as a Python module. First the add-on's own tests, then the piece the app
+      # just made goes in, gets a hat, and comes back to the app.
+      - uses: actions/setup-python@v6
+        if: matrix.tests == 'BlenderUITests'
+        with:
+          python-version: '3.13'
+      - name: Through Blender and back
+        if: matrix.tests == 'BlenderUITests'
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          pip install --quiet bpy==5.3.1
+          swift build -c release --package-path Packages/ArtCore --product ArtExchange
+          tool=$(swift build -c release --package-path Packages/ArtCore --show-bin-path)/ArtExchange
+          python Blender/tests/round_trip.py "$tool"
+          data=$(xcrun simctl get_app_container 'iPhone 18 Pro' app.art3d.dev data)
+          file=$(find "$data/tmp" -name '*.art3d' | head -1)
+          python Blender/tests/put_on_a_hat.py "$file" /tmp/art3d-from-blender.art3d
+          xcodebuild test-without-building -project Art3D.xcodeproj -scheme Art3D \
+            -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' \
+            -derivedDataPath build -resultBundlePath build/back.xcresult \
+            -only-testing:Art3DUITests/BlenderUITests/testComingBackFromBlender
       - name: Collect the pictures
         if: always()
         run: |
           mkdir -p build/pictures
-          xcrun xcresulttool export attachments --path build/result.xcresult --output-path build/pictures || true
+          for result in result back; do
+            [ -d build/$result.xcresult ] || continue
+            xcrun xcresulttool export attachments --path build/$result.xcresult --output-path build/$result
+            mv build/$result/*.png build/pictures/ || true
+            mv build/$result/manifest.json build/pictures/$result.json
+          done
       # Small copies in the log, for reviewers who can read logs but not download files.
       - name: Small pictures
         if: always()
@@ -101,7 +128,7 @@ jobs:
             sips -s format jpeg -s formatOptions 45 --resampleWidth 402 "$f" --out small.jpg > /dev/null
             echo "picture $f $(base64 -i small.jpg)"
           done
-          echo "manifest $(base64 -i manifest.json)"
+          for m in *.json; do echo "manifest $(base64 -i $m)"; done
           rm -f small.jpg
       - uses: actions/upload-artifact@v7
         if: always()

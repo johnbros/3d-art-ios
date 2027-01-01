@@ -190,7 +190,7 @@ Later modes swap the brush row and keep everything else where it is.
 | Paint | Color and surface on every point, saved and drawn | Paint brushes, palettes, glass drawing, then textures |
 | Scenes | Many objects, a floor, moving and placing, plain pictures; lights and cameras as data | Lights to place, shadows, cameras, finished pictures |
 | Animate | Keys per object with easing | A timeline, playback, skeletons, weights, posing |
-| Share | Lasting IDs, stable point order, USDZ models, pictures | The Blender add-on, stickers, video |
+| Share | Lasting IDs, stable point order, USDZ models, pictures, Blender and back | Stickers, video |
 
 **USD files** are written by the core as text, which the standard USD tools can check without a
 phone. Apple's USDKit, part of iOS 27, turns the text into USD's compact form, and the core
@@ -198,9 +198,24 @@ packages that as USDZ, the kind Messages can open.
 
 **Blender** needs a small add-on as well as a file, because importing a file makes new objects
 next to the old ones. The add-on finds each object by its ID and replaces its mesh in place,
-so modifiers and rigs set up there stay. Files can go by AirDrop or cable, so this needs no
-internet either. If both sides changed, both copies are kept and the
-person chooses.
+so modifiers and rigs set up there stay. The add-on comes inside the app, which can send it to
+a computer, and files can go by AirDrop or cable, so none of this needs the internet.
+
+The file, `.art3d`, is the app's own: a zip with the meshes exactly as the app stores them and
+a short list that says what was sent. USD can carry a model one way, but not the IDs, the
+exact numbers and the record of what was sent, and those are what make the way back safe.
+
+Every version of a shape, and of its place, has a name of its own and lists the versions it was
+made from. A version may be replaced only by one that was made from it. So a change on one side
+simply comes across, on the first trip and on the tenth, and it doesn't matter if files cross, get
+lost, or are opened late. A change on both sides is a question, with keeping both as the answer
+unless someone chooses otherwise, and the whole merge is one step to undo. In Blender, where
+there is no good place to ask, the phone's version comes in and Blender's is kept beside it,
+hidden. A shape deleted on the phone is hidden in Blender, not deleted, because it may carry work
+only Blender has. The same goes for shape keys and UV maps when the phone gives a shape new faces.
+
+The add-on is a plain add-on file, not one of Blender's newer extensions, because an extension
+has to state a license and none is chosen yet.
 
 ## Build order
 
@@ -208,9 +223,9 @@ Each stage is something to use, and keeps the code of the one before.
 
 1. **One form under a finger.** *(done)* The core, the camera, undo, saving, six
    brushes.
-2. **Shapes and sending.** *(this stage)* Several objects, moving, turning and joining
+2. **Shapes and sending.** *(done)* Several objects, moving, turning and joining
    them, a floor to lay scenes out on, projects, and sending a model in Messages.
-3. **Blender and back.** Early, because IDs and files have to be right before there is real
+3. **Blender and back.** *(this stage)* Early, because IDs and files have to be right before there is real
    work to lose.
 4. **Draw.** Sketches, lines in space, lines on surfaces.
 5. **Sculpt in full.** Detail only where it is needed, remeshing, masks, hiding parts.
@@ -261,9 +276,10 @@ or cleared with a warning.
 
 ### 4. Blender and back without losing edits
 
-**Test, in stage 3, before anything else there:** a script that runs Blender without its
-window, sends a model through, edits it, brings it back, and compares IDs, points, modifiers
-and weights.
+**Tested:** `Blender/tests/round_trip.py` runs real Blender without its window on every pull
+request. It sends a piece through, edits, moves, copies, deletes and hides things, and checks
+that IDs, points, colors, modifiers, weights and shape keys come through. Another test takes a
+piece made in the app, puts a hat on it in Blender, and opens it in the app again.
 
 ### 5. Skeletons on sculpted models
 

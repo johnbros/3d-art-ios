@@ -149,6 +149,7 @@ public final class SculptSession {
                 camera.orbit(by: d)
             case .panZoom(let drag, let scale, let center):
                 practiced.insert(.moveView)
+                keepPivot(near: center)
                 camera.pan(by: drag, viewport)
                 camera.zoom(by: scale, around: center, viewport)
             case .doubleTap(let p) where joining != nil: pick(at: p)
@@ -391,6 +392,20 @@ public final class SculptSession {
         return live != nil || move != nil || flight != nil || !touches.isIdle
     }
 
+    /// Zooming moves toward what the view turns around. Far away that is the middle of the
+    /// model. Close up it has to be the surface under the fingers, or a pinch would go
+    /// straight through it. The picture doesn't change when it moves.
+    private func keepPivot(near point: Vec2) {
+        let box = sceneBounds
+        guard !box.isEmpty, let hit = sceneHit(point) else { return }
+        let eye = camera.position, forward = -camera.back
+        let depth = (hit.position - eye).dot(forward)
+        let goal = depth < box.radius * 0.8 ? depth : (box.center - eye).dot(forward)
+        guard goal > OrbitCamera.distanceRange.lowerBound, goal < OrbitCamera.distanceRange.upperBound else { return }
+        camera.distance = goal
+        camera.target = eye + forward * goal
+    }
+
     /// Swings round to a set angle, such as straight from the front.
     public func look(yaw: Float, pitch: Float) {
         var destination = camera
@@ -458,6 +473,12 @@ public final class SculptSession {
         else { return false }
         document.perform(.mesh(id, new))
         return true
+    }
+
+    /// Call after the document changed from outside, such as by work from Blender.
+    public func refreshAfterMerge() {
+        keepActiveObject()
+        frameAll(animated: true)
     }
 
     /// Forgets what has been practiced, to explain it all again.

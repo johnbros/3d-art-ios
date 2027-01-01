@@ -394,6 +394,30 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         #expect(abs(s.camera.distance - far) < 1e-3)
     }
 
+    @Test func pinchingNeverGoesThroughTheSurface() {
+        let s = session(), far = s.camera
+        func pinch(_ scale: Float, _ start: Double) {
+            let wide: Float = 60
+            s.touchBegan(.init(id: 1, point: phone.center - Vec2(wide, 0), time: start))
+            s.touchBegan(.init(id: 2, point: phone.center + Vec2(wide, 0), time: start))
+            for i in 1...10 {
+                let w = wide * (1 + (scale - 1) * Float(i) / 10), t = start + 0.02 * Double(i)
+                s.touchMoved(.init(id: 1, point: phone.center - Vec2(w, 0), time: t))
+                s.touchMoved(.init(id: 2, point: phone.center + Vec2(w, 0), time: t))
+                s.tick(time: t)
+            }
+            s.touchEnded(.init(id: 1, point: phone.center, time: start + 0.3))
+            s.touchEnded(.init(id: 2, point: phone.center, time: start + 0.3))
+            s.tick(time: start + 0.3)
+        }
+        for i in 0..<5 { pinch(2.5, Double(i)) }
+        let hit = s.sceneHit(phone.center)
+        #expect(hit != nil && hit!.distance < 0.1)
+        for i in 5..<11 { pinch(0.4, Double(i)) }
+        #expect(s.camera.distance > far.distance)
+        #expect(s.camera.target.length < 0.3)
+    }
+
     @Test func detailIsAddedUnlessTheMeshMovedOn() {
         let s = session()
         let old = s.mesh!, revision = old.revision

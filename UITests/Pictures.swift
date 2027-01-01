@@ -16,6 +16,31 @@ extension XCTestCase {
     }
 }
 
+/// What a person does with the shape controls.
+extension XCTestCase {
+    @MainActor func addShape(_ name: String, _ app: XCUIApplication) {
+        app.buttons["add"].tap()
+        XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
+        app.buttons[name].tap()
+        sleep(2)
+    }
+
+    @MainActor func use(_ tool: String, _ app: XCUIApplication) { app.buttons["tool-\(tool)"].tap() }
+
+    /// Colors the picked shape, then taps outside the swatches to put them away.
+    @MainActor func color(_ name: String, _ app: XCUIApplication, _ finger: Finger, keeping picture: String? = nil) {
+        app.buttons["color"].tap()
+        let swatch = app.buttons["color-\(name)"]
+        XCTAssertTrue(swatch.waitForExistence(timeout: 5))
+        swatch.tap()
+        sleep(1)
+        if let picture { keepPicture(picture) }
+        finger.place(0.5, 0.23).tap()
+        sleep(1)
+        XCTAssertFalse(swatch.exists)
+    }
+}
+
 /// Places on the canvas by share of the screen, and drags between them.
 @MainActor struct Finger {
     let canvas: XCUIElement

@@ -49,6 +49,8 @@ final class Studio {
     var showsGallery = false
     /// Choosing something already made, to put in this piece.
     var isChoosingPiece = false
+    var merging: Merging?
+    var showsBlender = false
 
     struct Readout: Equatable {
         var framesPerSecond: Int
@@ -122,6 +124,7 @@ final class Studio {
     @ObservationIgnored var wake: () -> Void = {}
 
     /// Set by the canvas: makes a finished picture of the piece.
+    @ObservationIgnored private var receiving: Task<Void, Never>?
     @ObservationIgnored var takePicture: (_ width: Int, _ height: Int) -> CGImage? = { _, _ in nil }
 
     let library: Library
@@ -180,7 +183,7 @@ final class Studio {
         do {
             guard let loaded = try await store.load() else { throw CocoaError(.fileNoSuchFile) }
             use(SculptSession(
-                document: ArtDocument(scene: loaded.scene, meshes: loaded.meshes), camera: loaded.camera),
+                document: loaded.makeDocument(), camera: loaded.camera),
                 as: id, savedIn: store)
             // A scene is for arranging. Clay opens in whatever was being done last.
             if loaded.scene.floor != nil { mode = .shapes }
@@ -627,6 +630,151 @@ final class Studio {
         }
     }
 
+    /// Saves the piece as a file for Blender. Its add-on updates what is already there.
+    func fileForBlender() async -> URL? {
+        session.finishTouch()
+        let document = session.document
+        let objects = document.scene.objects.filter(\.isVisible).compactMap { object in
+            document.meshes[object.id].map { (object: object, mesh: $0.snapshot()) }
+        }
+        do {
+            let made = try await Sending.exchange(
+                piece: pieceID, title: library.title(of: pieceID), floor: document.scene.floor, objects: objects,
+                hidden: document.scene.objects.filter { !$0.isVisible }.map(\.id), ledger: document.ledger)
+            document.ledger = made.ledger
+            scheduleSave()
+            return made.url
+        } catch {
+            message = "The file couldn't be made: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    /// A file arrived, from Blender or from someone else's phone.
+    ///
+    /// Files that arrive together take turns.
+    func receive(_ url: URL) async {
+        let before = receiving
+        let now = Task {
+            await before?.value
+            await bringIn(url)
+        }
+        receiving = now
+        await now.value
+    }
+
+    private func bringIn(_ url: URL) async {
+        // Opening the app with a file can come before the first piece is on screen.
+        while !isOpen { try? await Task.sleep(for: .milliseconds(50)) }
+        await working?.value
+        if let merging {
+            message = "Choose what to keep in \(merging.title) first, then open the other file."
+            return
+        }
+        let mayRead = url.startAccessingSecurityScopedResource()
+        defer { if mayRead { url.stopAccessingSecurityScopedResource() } }
+        let arrived: Exchange
+        do { arrived = try await Self.read(url) } catch {
+            message = switch error as? ArtStore.Failure {
+            case .tooNew: "That file comes from a newer version of the app. Update this one to open it."
+            case .tooBig: "That file is too big for this phone."
+            default: "That file couldn't be opened. It may be damaged, or not a 3D Art piece."
+            }
+            return
+        }
+        showsGallery = false
+        showsBlender = false
+        if library.shelf.piece(arrived.piece)?.deleted != nil { library.change { $0.restore(piece: arrived.piece) } }
+        guard library.shelf.piece(arrived.piece) != nil else {
+            // Nothing here to match it with, so it becomes a piece of its own.
+            await change { await self.load(arrived) }
+            return
+        }
+        if pieceID != arrived.piece { await open(arrived.piece) }
+        // It stays closed if the piece on screen couldn't be saved first.
+        guard isOpen, pieceID == arrived.piece else { return }
+        // Something else may have started meanwhile.
+        while isWorking { await working?.value }
+        session.finishTouch()
+        let document = session.document, revision = document.revision
+        work {
+            let plan = await Self.plan(
+                arrived, document.scene, document.meshes.mapValues { $0.snapshot() }, document.ledger)
+            guard self.pieceID == arrived.piece, self.session.document === document, document.revision == revision else {
+                self.message = "\(arrived.title) changed while the file was being read. Open the file once more."
+                return
+            }
+            if plan.conflicts.isEmpty {
+                self.carryOut(plan)
+                if plan.isEmpty { self.tell("\(arrived.title) is already up to date.", for: 4) }
+            } else {
+                self.merging = Merging(piece: arrived.piece, plan: plan, title: arrived.title, revision: revision)
+            }
+        }
+        await working?.value
+    }
+
+    @concurrent nonisolated private static func plan(
+        _ arrived: Exchange, _ scene: ArtCore.Scene, _ meshes: [ObjectID: SculptMesh.Snapshot], _ ledger: Exchange.Ledger
+    ) async -> MergePlan {
+        .make(arrived, scene: scene, meshes: meshes, ledger: ledger)
+    }
+
+    /// Blender's changes and this phone's, with questions about shapes changed in both.
+    struct Merging: Identifiable {
+        let id = UUID()
+        var piece: UUID
+        var plan: MergePlan
+        var title: String
+        /// How the document was when the plan was made.
+        var revision: Int
+    }
+
+    /// Carries out what was chosen in the merge sheet.
+    func finishMerge(_ plan: MergePlan) {
+        guard !isWorking, let merging else { return }
+        self.merging = nil
+        guard merging.piece == pieceID, merging.revision == session.document.revision else {
+            message = "\(merging.title) changed meanwhile. Open the file once more."
+            return
+        }
+        carryOut(plan)
+    }
+
+    private func carryOut(_ plan: MergePlan) {
+        session.finishTouch()
+        session.document.merge(plan)
+        session.refreshAfterMerge()
+        refresh()
+        wake()
+        guard !plan.isEmpty else { return }
+        mode = .shapes
+        func count(_ n: Int, _ what: String) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? "shape" : "shapes") \(what)" }
+        let changed = plan.changedCount + plan.conflicts.count { $0.keep != .phone }
+        let parts = [
+            count(plan.added.count, "added"), count(changed, "updated"), count(plan.removed.count, "removed"),
+        ].compactMap(\.self)
+        tell(parts.isEmpty ? "Kept this phone's version" : "From Blender: " + parts.joined(separator: ", ") + ". Undo takes it back.", for: 7)
+    }
+
+    private func load(_ arrived: Exchange) async {
+        library.change { $0.addPiece(arrived.piece, title: arrived.title) }
+        use(SculptSession(document: await Self.build(arrived)), as: arrived.piece,
+            savedIn: ArtStore(folder: library.shelf.place(of: arrived.piece)))
+        mode = .shapes
+        savedRevision = -1
+        save()
+        tell("\(arrived.title) is in My art", for: 4)
+    }
+
+    @concurrent nonisolated private static func build(_ arrived: Exchange) async -> sending ArtDocument {
+        arrived.makeDocument()
+    }
+
+    @concurrent nonisolated private static func read(_ url: URL) async throws -> Exchange {
+        try Exchange(reading: Data(contentsOf: url))
+    }
+
     func sendPicture() {
         session.finishTouch()
         guard let image = takePicture(1500, 1500) else { return tell("There is nothing to send yet.") }
@@ -634,6 +782,8 @@ final class Studio {
             message = "The picture couldn't be made: \(error.localizedDescription)"
         }
     }
+
+    var title: String { library.title(of: pieceID) }
 
     var canAddDetail: Bool { triangleCount > 0 && triangleCount * 4 <= SculptSession.triangleLimit }
 

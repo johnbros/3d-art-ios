@@ -29,8 +29,30 @@ nonisolated enum Sending {
         let compact = out.deletingLastPathComponent().appending(path: "model.usdc")
         let stage = try USDStage(string: String(decoding: text, as: UTF8.self), loadingPayloads: .all)
         try stage.rootLayer.export(to: compact)
-        try USDZ.package([("model.usdc", try Data(contentsOf: compact))]).write(to: out)
+        try Archive.pack([("model.usdc", try Data(contentsOf: compact))]).write(to: out)
         try? FileManager.default.removeItem(at: compact)
+        return out
+    }
+
+    /// The piece for the Blender add-on, with the IDs that let edits find their way back.
+    @concurrent static func exchange(
+        piece: UUID, title: String, floor: Float?, objects: [(object: SceneObject, mesh: SculptMesh.Snapshot)],
+        hidden: [ObjectID], ledger: Exchange.Ledger
+    ) async throws -> (url: URL, ledger: Exchange.Ledger) {
+        var ledger = ledger
+        let data = try Exchange.file(piece: piece, title: title, floor: floor, objects: objects, hidden: hidden, ledger: &ledger)
+        let out = try place(title, "art3d")
+        try data.write(to: out)
+        return (out, ledger)
+    }
+
+    /// The Blender add-on, which comes inside the app so getting it needs no internet.
+    static func addOn() throws -> URL {
+        guard let inside = Bundle.main.url(forResource: "art3d_link", withExtension: "py") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let out = try place("art3d_link", "py")
+        try FileManager.default.copyItem(at: inside, to: out)
         return out
     }
 

@@ -9,6 +9,7 @@ struct ArtApp: App {
         WindowGroup {
             StudioScreen(studio: studio)
                 .task { await studio.open() }
+                .onOpenURL { url in Task { await studio.receive(url) } }
                 .onChange(of: phase) {
                     if phase != .active { studio.saveBeforeLeaving(takesPicture: phase == .inactive) }
                 }
