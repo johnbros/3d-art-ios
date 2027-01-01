@@ -1,0 +1,95 @@
+name: Check
+
+# Three jobs side by side on GitHub's standard runners, which are free for public
+# repositories: the core's tests on Linux, the same tests and timings on Apple silicon, and
+# the app itself, built and used in the simulator.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Core tests
+    runs-on: ubuntu-24.04
+    container: swift:6.4-noble
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test --package-path Packages/ArtCore
+
+  mac-core:
+    name: Core tests and timings on a Mac
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test --package-path Packages/ArtCore
+      - run: swift run -c release --package-path Packages/ArtCore ArtBench
+
+  app:
+    name: App in the simulator
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the Metal compiler if this Xcode lacks it
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project Art3D.xcodeproj -scheme Art3D \
+            -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet
+      - name: Use it in the simulator
+        run: |
+          set -o pipefail
+          xcrun simctl boot 'iPhone 18 Pro' || true
+          xcrun simctl bootstatus 'iPhone 18 Pro' -b
+          mkdir -p build/pictures
+          # Takes the pictures the test asks for while it holds a finger down.
+          (while true; do
+            if [ -f /tmp/art3d-picture ]; then
+              name=$(cat /tmp/art3d-picture); rm -f /tmp/art3d-picture; sleep 3
+              xcrun simctl io 'iPhone 18 Pro' screenshot "build/pictures/$name-1.png"; sleep 1.5
+              xcrun simctl io 'iPhone 18 Pro' screenshot "build/pictures/$name-2.png"
+            fi
+            sleep 0.2
+          done) &
+          trap 'kill %1' EXIT
+          xcodebuild test-without-building -project Art3D.xcodeproj -scheme Art3D \
+            -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' \
+            -derivedDataPath build -resultBundlePath build/result.xcresult
+      - name: Collect the pictures
+        if: always()
+        run: |
+          mkdir -p build/pictures
+          xcrun xcresulttool export attachments --path build/result.xcresult --output-path build/pictures || true
+      # Small copies in the log, for reviewers who can read logs but not download files.
+      - name: Small pictures
+        if: always()
+        working-directory: build/pictures
+        run: |
+          for f in *.png; do
+            sips -s format jpeg -s formatOptions 45 --resampleWidth 402 "$f" --out small.jpg > /dev/null
+            echo "picture $f $(base64 -i small.jpg)"
+          done
+          echo "manifest $(base64 -i manifest.json)"
+          rm -f small.jpg
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: build/pictures
+          if-no-files-found: ignore
+          retention-days: 7

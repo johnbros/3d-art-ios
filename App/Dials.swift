@@ -1,0 +1,159 @@
+import ArtCore
+import SwiftUI
+
+/// A round control that turns the model wherever the thumb drags, so the view can change
+/// even when the model fills the screen. Tap it to see the whole model.
+struct TurnDial: View {
+    let studio: Studio
+    @State private var last: CGSize?
+    @State private var turn: CGFloat = 0
+    @State private var tilt: CGFloat = 0
+
+    var body: some View {
+        ZStack {
+            // Two hoops of a globe, which move with the drag.
+            Ellipse()
+                .stroke(.white.opacity(0.85), lineWidth: 1.6)
+                .frame(width: 30 * abs(cos(turn)) + 1, height: 30)
+            Ellipse()
+                .stroke(.white.opacity(0.45), lineWidth: 1.6)
+                .frame(width: 30, height: 30 * abs(sin(tilt + 0.35)) + 1)
+            Circle().stroke(.white, lineWidth: 1.8).frame(width: 30, height: 30)
+        }
+        .frame(width: 66, height: 66)
+        .contentShape(.circle)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    let move = drag.translation
+                    guard let last else {
+                        self.last = move
+                        return
+                    }
+                    let step = CGSize(width: move.width - last.width, height: move.height - last.height)
+                    self.last = move
+                    turn += step.width * 0.02
+                    tilt += step.height * 0.02
+                    // A thumb on a small dial needs to go further than one on the picture.
+                    studio.turn(by: CGSize(width: step.width * 1.6, height: step.height * 1.6))
+                }
+                .onEnded { drag in
+                    last = nil
+                    if hypot(drag.translation.width, drag.translation.height) < 6 { studio.frameAll() }
+                }
+        )
+        .accessibilityElement()
+        .accessibilityLabel("Turn the model")
+        .accessibilityHint("Drag to turn. Double tap to see the whole model.")
+        .accessibilityIdentifier("turn")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { studio.frameAll() }
+        .accessibilityAdjustableAction { direction in
+            studio.turn(by: CGSize(width: direction == .increment ? 60 : -60, height: 0))
+        }
+    }
+}
+
+/// A round control for the brush: drag up and down for size, sideways for strength, tap to
+/// switch between adding and digging.
+struct BrushDial: View {
+    @Bindable var studio: Studio
+    @State private var start: Brush?
+    @State private var isSideways: Bool?
+
+    var body: some View {
+        let brush = studio.brush
+        ZStack {
+            Circle()
+                .trim(from: 0, to: CGFloat(brush.strength))
+                .stroke(.white.opacity(0.9), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .padding(7)
+            Circle()
+                .fill(.white.opacity(0.28))
+                .frame(width: dotSize, height: dotSize)
+            // Small arrows, so it looks like something to push up and down.
+            VStack {
+                Image(systemName: "chevron.compact.up")
+                Spacer()
+                Image(systemName: "chevron.compact.down")
+            }
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.white.opacity(0.75))
+            .padding(.vertical, 11)
+            if brush.kind.canReverse {
+                Image(systemName: brush.reversed ? "minus" : "plus")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+        }
+        .frame(width: 66, height: 66)
+        .contentShape(.circle)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { drag in adjust(drag.translation) }
+                .onEnded { drag in
+                    if isSideways == nil { flip() }
+                    if isSideways == false { studio.learn(.size) }
+                    start = nil
+                    isSideways = nil
+                    withAnimation(.easeOut(duration: 0.25)) { studio.isAdjustingBrush = false }
+                }
+        )
+        .sensoryFeedback(.impact(weight: .light), trigger: brush.reversed)
+        .accessibilityElement()
+        .accessibilityLabel("Brush size and strength")
+        .accessibilityValue(
+            "Size \(Int(brush.screenRadius)), strength \(Int(brush.strength * 100)) percent"
+                + (brush.kind.canReverse ? ", \(brush.reversed ? brush.kind.directions.1 : brush.kind.directions.0)" : ""))
+        .accessibilityHint("Drag up or down for size, sideways for strength.")
+        .accessibilityIdentifier("brush")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { flip() }
+        .accessibilityAdjustableAction { direction in
+            setSize(brush.screenRadius * (direction == .increment ? 1.25 : 0.8))
+        }
+    }
+
+    private var dotSize: CGFloat {
+        let range = Brush.radiusRange
+        let share = (studio.brush.screenRadius - range.lowerBound) / (range.upperBound - range.lowerBound)
+        return 10 + 26 * CGFloat(share.squareRoot())
+    }
+
+    private func adjust(_ move: CGSize) {
+        let from = start ?? studio.brush
+        start = from
+        if isSideways == nil {
+            guard hypot(move.width, move.height) > 8 else { return }
+            // Whichever way the thumb sets off is the one that changes, so setting the size
+            // never nudges the strength.
+            isSideways = abs(move.width) > abs(move.height)
+            studio.isAdjustingBrush = true
+        }
+        if isSideways == true {
+            studio.brush.strength = clamp(from.strength + Float(move.width) / 220, 0.05, 1)
+        } else {
+            setSize(from.screenRadius * exp(-Float(move.height) / 110))
+        }
+    }
+
+    private func setSize(_ radius: Float) {
+        studio.brush.screenRadius = clamp(
+            radius, Brush.radiusRange.lowerBound, Brush.radiusRange.upperBound)
+    }
+
+    private func flip() {
+        let kind = studio.brush.kind
+        guard kind.canReverse else {
+            studio.tell("\(kind.title) works one way. Drag this dial for size.")
+            return
+        }
+        withAnimation { studio.brush.reversed.toggle() }
+        studio.learn(.dig)
+        studio.tell("\(kind.title): \(studio.brush.reversed ? kind.directions.1 : kind.directions.0)", for: 1.4)
+    }
+}

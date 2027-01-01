@@ -1,0 +1,148 @@
+#include <metal_stdlib>
+using namespace metal;
+
+// Must match PackedVertex in ArtCore: 28 bytes.
+struct PackedVertex {
+    packed_float3 position;
+    packed_short4 normal;
+    packed_uchar4 color;
+    packed_uchar4 surface;  // roughness, metallic, mask, clearness
+};
+
+// Must match the structs of the same names in Renderer.swift.
+struct FrameUniforms {
+    float4x4 clipFromWorld;
+    float4x4 worldFromObject;
+    float4x4 worldNormalFromObject;
+    float4 eye;
+    float4 keyLight;
+    float4 up;
+    float4 circle;  // center and radius in pixels; radius 0 draws everywhere
+};
+
+struct RingUniforms {
+    float4 center;
+    float4 across;
+    float4 upward;
+    float4 color;
+    float4 thickness;  // x: share of the radius
+};
+
+// MARK: Model
+
+struct ModelPoint {
+    float4 position [[position]];
+    float3 world;
+    float3 normal;
+    float3 color;
+    float3 surface;
+};
+
+vertex ModelPoint modelVertex(
+    uint id [[vertex_id]],
+    device const PackedVertex *points [[buffer(0)]],
+    constant FrameUniforms &frame [[buffer(1)]])
+{
+    device const PackedVertex &p = points[id];
+    float4 world = frame.worldFromObject * float4(float3(p.position), 1);
+    float3 srgb = float3(uchar3(p.color[0], p.color[1], p.color[2])) / 255;
+    ModelPoint out;
+    out.position = frame.clipFromWorld * world;
+    out.world = world.xyz;
+    float3 normal = float3(short3(p.normal[0], p.normal[1], p.normal[2])) / 32767;
+    out.normal = (frame.worldNormalFromObject * float4(normal, 0)).xyz;
+    out.color = pow(srgb, 2.2);
+    out.surface = float3(uchar3(p.surface[0], p.surface[1], p.surface[2])) / 255;
+    return out;
+}
+
+static void clipToCircle(float2 pixel, float4 circle)
+{
+    if (circle.z > 0 && distance(pixel, circle.xy) > circle.z) { discard_fragment(); }
+}
+
+// Studio light that stays with the viewer, so a form always reads the same way however the
+// model is turned.
+fragment float4 modelFragment(ModelPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]])
+{
+    clipToCircle(in.position.xy, frame.circle);
+    float3 n = normalize(in.normal);
+    float3 v = normalize(frame.eye.xyz - in.world);
+    float3 l = frame.keyLight.xyz;
+    float3 h = normalize(l + v);
+
+    float key = saturate((dot(n, l) + 0.15) / 1.15);
+    float sky = dot(n, frame.up.xyz) * 0.5 + 0.5;
+    float3 fill = mix(float3(0.10, 0.085, 0.08), float3(0.26, 0.30, 0.38), sky);
+    float3 light = float3(1.0, 0.95, 0.88) * key * 1.05 + fill;
+
+    float roughness = clamp(in.surface.x, 0.08, 1.0);
+    float metallic = in.surface.y;
+    float shine = exp2(mix(9.0, 2.5, roughness));
+    float3 base = in.color;
+    float3 mirrorTint = mix(float3(0.04), base, metallic);
+    float facing = saturate(dot(n, v));
+    float3 fresnel = mirrorTint + (1 - mirrorTint) * pow(1 - facing, 5.0) * (1 - roughness);
+    float3 glint = fresnel * pow(saturate(dot(n, h)), shine) * (shine + 2) * 0.16 * key;
+
+    float rim = pow(1 - facing, 3.0) * saturate(0.4 + sky * 0.6) * 0.22;
+    float3 color = base * (1 - metallic * 0.8) * light + glint + rim * float3(0.55, 0.65, 0.85);
+    color = mix(color, color * 0.35, in.surface.z);
+    return float4(color, 1);
+}
+
+// MARK: Background
+
+struct ScreenPoint {
+    float4 position [[position]];
+    float2 place;
+};
+
+vertex ScreenPoint backgroundVertex(uint id [[vertex_id]])
+{
+    float2 place = float2((id << 1) & 2, id & 2);
+    ScreenPoint out;
+    // Depth 0 is infinitely far away.
+    out.position = float4(place * 2 - 1, 0, 1);
+    out.place = place;
+    return out;
+}
+
+fragment float4 backgroundFragment(ScreenPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]])
+{
+    clipToCircle(in.position.xy, frame.circle);
+    float glow = saturate(1 - distance(in.place, float2(0.5, 0.56)) * 1.25);
+    float3 color = mix(float3(0.010, 0.011, 0.015), float3(0.060, 0.064, 0.082), glow * glow);
+    // A little noise, so the gradient doesn't show bands.
+    float noise = fract(sin(dot(in.position.xy, float2(12.9898, 78.233))) * 43758.5453);
+    return float4(color + (noise - 0.5) * 0.002, 1);
+}
+
+// MARK: Brush ring
+
+struct RingPoint {
+    float4 position [[position]];
+};
+
+vertex RingPoint ringVertex(
+    uint id [[vertex_id]],
+    constant RingUniforms &ring [[buffer(0)]],
+    constant FrameUniforms &frame [[buffer(1)]])
+{
+    float angle = float(id / 2) / 64 * 2 * M_PI_F;
+    float reach = (id & 1) ? 1 + ring.thickness.x : 1;
+    float3 world = ring.center.xyz
+        + (ring.across.xyz * cos(angle) + ring.upward.xyz * sin(angle)) * reach;
+    RingPoint out;
+    out.position = frame.clipFromWorld * float4(world, 1);
+    return out;
+}
+
+fragment float4 ringFragment(
+    RingPoint in [[stage_in]],
+    constant RingUniforms &ring [[buffer(0)]],
+    constant FrameUniforms &frame [[buffer(1)]])
+{
+    clipToCircle(in.position.xy, frame.circle);
+    return ring.color;
+}

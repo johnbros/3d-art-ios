@@ -1,0 +1,113 @@
+import Foundation
+
+/// One piece of art: its scene, its meshes, and the way back through every change.
+///
+/// Every change goes through `perform`, or through a stroke that ends in `record`, so
+/// nothing can happen that undo doesn't know about.
+public final class ArtDocument {
+    public private(set) var scene: Scene
+    public private(set) var meshes: [ObjectID: SculptMesh]
+    /// Goes up with every change, undo and redo included.
+    public private(set) var revision = 0
+
+    private var past: [Entry] = []
+    private var future: [Entry] = []
+    /// Oldest changes are forgotten past this much memory.
+    public var undoByteLimit = 384 << 20
+
+    private struct Entry {
+        var change: Change
+        var byteCount: Int
+    }
+
+    public enum Change {
+        case sculpt(ObjectID, SculptDelta)
+        /// Gives an object a whole new mesh, or takes its mesh away.
+        case mesh(ObjectID, SculptMesh?)
+        case scene(Scene)
+        /// Several changes that undo together.
+        case group([Change])
+
+        var byteCount: Int {
+            switch self {
+            case .sculpt(_, let delta): delta.byteCount
+            case .mesh(_, let mesh): mesh?.approximateByteCount ?? 0
+            case .scene(let scene): scene.objects.count * 512
+            case .group(let changes): changes.reduce(0) { $0 + $1.byteCount }
+            }
+        }
+    }
+
+    public init(scene: Scene = Scene(), meshes: [ObjectID: SculptMesh] = [:]) {
+        self.scene = scene
+        self.meshes = meshes
+    }
+
+    /// A new piece with one shape in it.
+    public convenience init(shape: StartingShape, detail: Int = 64) {
+        let object = SceneObject(name: shape.rawValue.capitalized, content: .mesh)
+        self.init(
+            scene: Scene(objects: [object]),
+            meshes: [object.id: SculptMesh(shape.makeMesh(detail: detail))])
+    }
+
+    public var canUndo: Bool { !past.isEmpty }
+    public var canRedo: Bool { !future.isEmpty }
+    public var undoByteCount: Int { past.reduce(0) { $0 + $1.byteCount } }
+
+    public func perform(_ change: Change) { remember(apply(change)) }
+
+    /// Records a stroke that has already happened.
+    public func record(_ delta: SculptDelta, on id: ObjectID) {
+        revision += 1
+        remember(.sculpt(id, delta))
+    }
+
+    public func undo() {
+        guard let entry = past.popLast() else { return }
+        let back = apply(entry.change)
+        future.append(Entry(change: back, byteCount: back.byteCount))
+    }
+
+    public func redo() {
+        guard let entry = future.popLast() else { return }
+        let back = apply(entry.change)
+        past.append(Entry(change: back, byteCount: back.byteCount))
+    }
+
+    private func remember(_ change: Change) {
+        future.removeAll()
+        past.append(Entry(change: change, byteCount: change.byteCount))
+        var total = undoByteCount
+        // The latest change can always be undone, however big it is.
+        while total > undoByteLimit, past.count > 1 { total -= past.removeFirst().byteCount }
+    }
+
+    /// Makes a change and returns the one that takes it back.
+    private func apply(_ change: Change) -> Change {
+        revision += 1
+        switch change {
+        case .sculpt(let id, let delta):
+            guard let mesh = meshes[id] else { return change }
+            return .sculpt(id, SculptDelta(pieces: mesh.exchange(delta.pieces)))
+        case .mesh(let id, let mesh):
+            let old = meshes[id]
+            meshes[id] = mesh
+            return .mesh(id, old)
+        case .scene(let new):
+            let old = scene
+            scene = new
+            return .scene(old)
+        case .group(let changes):
+            return .group(changes.map(apply).reversed())
+        }
+    }
+}
+
+extension SculptMesh {
+    /// Roughly what this mesh takes up in memory.
+    public var approximateByteCount: Int {
+        pointCount * 64 + triangleIndices.count * 8 + neighbors.count * 4
+            + faceCount * 20
+    }
+}

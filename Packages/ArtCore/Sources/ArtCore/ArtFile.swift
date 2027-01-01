@@ -1,0 +1,231 @@
+import Foundation
+
+/// How a piece of art is kept on disk: a folder with `index.json` and one file per mesh.
+///
+/// Saving writes only meshes that changed, under new names, then replaces the index in one
+/// step, then clears out files the index no longer mentions. Stopping at any moment leaves
+/// either the old version or the new one, never a mix.
+public actor ArtStore {
+    public static let formatName = "art3d"
+    public static let formatVersion = 1
+
+    public enum Failure: Error, Equatable {
+        case notThisFormat
+        /// Made by a later version of the app.
+        case tooNew(Int)
+        case damaged(String)
+    }
+
+    /// A moment of the document, safe to hand to another thread.
+    public struct Snapshot: Sendable {
+        var scene: Scene
+        var camera: OrbitCamera
+        var meshes: [ObjectID: (instance: UUID, revision: UInt64, content: SculptMesh.Snapshot)]
+    }
+
+    public struct Loaded: Sendable {
+        public var scene: Scene
+        public var camera: OrbitCamera
+        public var meshes: [ObjectID: SculptMesh]
+    }
+
+    private struct Index: Codable {
+        var format: String
+        var version: Int
+        var scene: Scene
+        var camera: OrbitCamera
+        /// File name for each object that has a mesh.
+        var meshFiles: [String: String]
+    }
+
+    private let folder: URL
+    private var meshFolder: URL { folder.appendingPathComponent("meshes", isDirectory: true) }
+    private var indexFile: URL { folder.appendingPathComponent("index.json") }
+    /// What is already on disk, so an unchanged mesh is not written again.
+    private var onDisk: [ObjectID: (instance: UUID, revision: UInt64, file: String)] = [:]
+
+    public init(folder: URL) { self.folder = folder }
+
+    public static func snapshot(of document: ArtDocument, camera: OrbitCamera) -> Snapshot {
+        Snapshot(
+            scene: document.scene, camera: camera,
+            meshes: document.meshes.mapValues { ($0.instance, $0.revision, $0.snapshot()) })
+    }
+
+    /// Returns how many mesh files were written.
+    @discardableResult
+    public func save(_ snapshot: Snapshot) throws -> Int {
+        let files = FileManager.default
+        try files.createDirectory(at: meshFolder, withIntermediateDirectories: true)
+        var written = 0
+        var current: [ObjectID: (instance: UUID, revision: UInt64, file: String)] = [:]
+        for (id, mesh) in snapshot.meshes {
+            if let known = onDisk[id], known.instance == mesh.instance, known.revision == mesh.revision {
+                current[id] = known
+                continue
+            }
+            let name = "\(id.uuidString)-\(UUID().uuidString.prefix(8)).mesh"
+            try MeshFile.encode(mesh.content.makeMesh())
+                .write(to: meshFolder.appendingPathComponent(name), options: .atomic)
+            current[id] = (mesh.instance, mesh.revision, name)
+            written += 1
+        }
+        let index = Index(
+            format: Self.formatName, version: Self.formatVersion, scene: snapshot.scene,
+            camera: snapshot.camera,
+            meshFiles: Dictionary(uniqueKeysWithValues: current.map { ($0.key.uuidString, $0.value.file) }))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(index).write(to: indexFile, options: .atomic)
+        onDisk = current
+
+        let wanted = Set(current.values.map(\.file))
+        for file in try files.contentsOfDirectory(atPath: meshFolder.path)
+        where file.hasSuffix(".mesh") && !wanted.contains(file) {
+            try? files.removeItem(at: meshFolder.appendingPathComponent(file))
+        }
+        return written
+    }
+
+    /// Nil when nothing has been saved here yet.
+    public func load() throws -> Loaded? {
+        guard FileManager.default.fileExists(atPath: indexFile.path) else { return nil }
+        let data = try Data(contentsOf: indexFile)
+        struct Header: Decodable { var format: String; var version: Int }
+        guard let header = try? JSONDecoder().decode(Header.self, from: data),
+            header.format == Self.formatName
+        else { throw Failure.notThisFormat }
+        guard header.version <= Self.formatVersion else { throw Failure.tooNew(header.version) }
+        let index: Index
+        do { index = try JSONDecoder().decode(Index.self, from: data) } catch {
+            throw Failure.damaged("index")
+        }
+
+        var meshes: [ObjectID: SculptMesh] = [:]
+        onDisk = [:]
+        for object in index.scene.objects where object.content == .mesh {
+            guard let name = index.meshFiles[object.id.uuidString],
+                !name.contains("/"), !name.contains("..")
+            else { throw Failure.damaged("mesh list") }
+            let mesh = SculptMesh(try MeshFile.decode(
+                Data(contentsOf: meshFolder.appendingPathComponent(name))))
+            meshes[object.id] = mesh
+            onDisk[object.id] = (mesh.instance, mesh.revision, name)
+        }
+        return Loaded(scene: index.scene, camera: index.camera, meshes: meshes)
+    }
+}
+
+/// One mesh as bytes: a short header, then named blocks. A new kind of data, such as bone
+/// weights, becomes a new block, so older files keep opening.
+public enum MeshFile {
+    static let magic = Array("A3DM".utf8)
+    static let version: UInt32 = 1
+
+    private enum Kind: UInt32 { case float = 1, index = 2, byte = 3 }
+
+    public static func encode(_ mesh: Mesh) -> Data {
+        var data = Data(magic)
+        data.append(version)
+        data.append(UInt32(5))
+        var flat = [Float]()
+        flat.reserveCapacity(mesh.positions.count * 3)
+        for p in mesh.positions { flat.append(p.x); flat.append(p.y); flat.append(p.z) }
+        add("position", .float, 3, flat, &data)
+        add("faceOffset", .index, 1, mesh.faceOffsets, &data)
+        add("corner", .index, 1, mesh.corners, &data)
+        add("color", .byte, 4, mesh.colors, &data)
+        add("surface", .byte, 4, mesh.surfaces, &data)
+        return data
+    }
+
+    public static func decode(_ data: Data) throws -> Mesh {
+        var reader = Reader(data: data)
+        guard try reader.bytes(4).elementsEqual(magic) else { throw ArtStore.Failure.notThisFormat }
+        let version = try reader.value(UInt32.self)
+        guard version <= Self.version else { throw ArtStore.Failure.tooNew(Int(version)) }
+        var blocks: [String: Data] = [:]
+        for _ in 0..<(try reader.value(UInt32.self)) {
+            let name = String(decoding: try reader.bytes(16).prefix { $0 != 0 }, as: UTF8.self)
+            _ = try reader.value(UInt32.self)
+            _ = try reader.value(UInt32.self)
+            let length = try reader.value(UInt64.self)
+            let sum = try reader.value(UInt32.self)
+            guard length <= UInt64(data.count) else { throw ArtStore.Failure.damaged("length") }
+            let block = try reader.bytes(Int(length))
+            guard Checksum.crc32(block) == sum else { throw ArtStore.Failure.damaged(name) }
+            blocks[name] = block
+        }
+        func array<T>(_ name: String, _ type: T.Type) throws -> [T] {
+            guard let block = blocks[name], block.count % MemoryLayout<T>.stride == 0 else {
+                throw ArtStore.Failure.damaged(name)
+            }
+            return [T](unsafeUninitializedCapacity: block.count / MemoryLayout<T>.stride) { out, n in
+                n = block.copyBytes(to: out) / MemoryLayout<T>.stride
+            }
+        }
+        let flat = try array("position", Float.self)
+        guard flat.count % 3 == 0 else { throw ArtStore.Failure.damaged("position") }
+        let mesh = Mesh(
+            positions: (0..<flat.count / 3).map { Vec3(flat[$0 * 3], flat[$0 * 3 + 1], flat[$0 * 3 + 2]) },
+            faceOffsets: try array("faceOffset", UInt32.self),
+            corners: try array("corner", UInt32.self),
+            colors: try array("color", PointColor.self),
+            surfaces: try array("surface", PointSurface.self))
+        do { try mesh.validate() } catch { throw ArtStore.Failure.damaged("mesh: \(error)") }
+        return mesh
+    }
+
+    private static func add<T>(
+        _ name: String, _ kind: Kind, _ components: UInt32, _ values: [T], _ data: inout Data
+    ) {
+        var label = Array(name.utf8)
+        label += Array(repeating: 0, count: 16 - label.count)
+        data.append(contentsOf: label)
+        data.append(kind.rawValue)
+        data.append(components)
+        values.withUnsafeBytes { raw in
+            data.append(UInt64(raw.count))
+            data.append(Checksum.crc32(raw))
+            data.append(contentsOf: raw)
+        }
+    }
+
+    private struct Reader {
+        let data: Data
+        var offset = 0
+
+        mutating func bytes(_ n: Int) throws -> Data {
+            guard n >= 0, data.count - offset >= n else { throw ArtStore.Failure.damaged("cut short") }
+            defer { offset += n }
+            return data.subdata(in: data.startIndex + offset..<data.startIndex + offset + n)
+        }
+
+        mutating func value<T: FixedWidthInteger>(_: T.Type) throws -> T {
+            try bytes(MemoryLayout<T>.size).withUnsafeBytes { T(littleEndian: $0.loadUnaligned(as: T.self)) }
+        }
+    }
+}
+
+extension Data {
+    // Every platform this runs on is little-endian, and the format is too.
+    fileprivate mutating func append<T: FixedWidthInteger>(_ v: T) {
+        Swift.withUnsafeBytes(of: v.littleEndian) { append(contentsOf: $0) }
+    }
+}
+
+enum Checksum {
+    private static let table: [UInt32] = (0..<256).map { i in
+        (0..<8).reduce(UInt32(i)) { c, _ in c & 1 == 1 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
+    }
+
+    static func crc32(_ bytes: UnsafeRawBufferPointer) -> UInt32 {
+        table.withUnsafeBufferPointer { t in
+            var c = UInt32.max
+            for b in bytes { c = t[Int((c ^ UInt32(b)) & 0xFF)] ^ (c >> 8) }
+            return ~c
+        }
+    }
+
+    static func crc32(_ data: Data) -> UInt32 { data.withUnsafeBytes { crc32($0) } }
+}
