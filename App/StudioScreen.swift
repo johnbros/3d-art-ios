@@ -193,15 +193,8 @@ struct StudioScreen: View {
             }
         } else if let piece = studio.newerOriginal {
             card("You changed \(piece.title). Use the new version here?", button: "Update", studio.updateFromOriginal)
-        } else if studio.isScene, !studio.hasArt, studio.lesson == nil {
-            Text("An empty floor. Tap Add for a room, a shape, or something from My art.")
-                .font(.subheadline.weight(.medium))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: .capsule)
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
+        } else if studio.isScene, !studio.hasArt, studio.isOpen, !studio.isWorking {
+            card("An empty floor. Start with a room, or tap Add for anything else.", button: "Add a room", studio.addRoom)
         } else if let lesson = studio.lesson {
             LessonCard(studio: studio, lesson: lesson)
                 .padding(.horizontal, 16)

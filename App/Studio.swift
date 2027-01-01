@@ -427,6 +427,7 @@ final class Studio {
             seenRevision = session.document.revision
             if isOpen { scheduleSave() }
         }
+        noticeSteps()
     }
 
     func show(_ readout: Readout?) { self.readout = readout }
@@ -448,7 +449,26 @@ final class Studio {
     /// The next thing to show someone, or nil once they have tried everything.
     var lesson: Lesson? {
         guard isOpen, !showsGallery, joinCount == nil else { return nil }
-        return lessons.first { !learned.contains($0) }
+        let left = lessons.filter { !learned.contains($0) }
+        return left.first { !passedOver.contains($0) } ?? left.first
+    }
+
+    /// Lessons that were up while someone was happily doing other things. They wait their turn
+    /// behind the rest.
+    private var passedOver: Set<Lesson> = []
+    @ObservationIgnored private var stepsInLesson: (lesson: Lesson?, steps: Int) = (nil, 0)
+
+    /// Gives way to the next lesson once this one has been ignored a few times.
+    private func noticeSteps() {
+        let steps = session.document.stepCount
+        if stepsInLesson.lesson != lesson {
+            stepsInLesson = (lesson, steps)
+        } else if let lesson, steps >= stepsInLesson.steps + 3 {
+            withAnimation(.snappy) { _ = passedOver.insert(lesson) }
+            // Once all have been passed over, they come round again.
+            if lessons.allSatisfy({ learned.contains($0) || passedOver.contains($0) }) { passedOver = [] }
+            stepsInLesson = (self.lesson, steps)
+        }
     }
 
     /// The ones for what is being done now. Joining is for building one thing, not for furniture.

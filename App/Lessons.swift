@@ -84,7 +84,7 @@ struct LessonCard: View {
                 .foregroundStyle(.orange)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 5) {
-                Text(lesson == .addShape && studio.isScene ? "Tap Add for a room, a shape, or something from My art" : lesson.text)
+                Text(lesson == .addShape && studio.isScene ? "Tap Add for a shape, or something from My art" : lesson.text)
                     .font(.subheadline.weight(.medium))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("lesson")

@@ -135,7 +135,8 @@ final class ShapesUITests: XCTestCase {
         sleep(3)
         keepPicture("r3 empty scene")
 
-        addShape("Room", app)
+        XCTAssertTrue(app.buttons["add a room"].waitForExistence(timeout: 10))
+        app.buttons["add a room"].tap()
         sleep(1)
         keepPicture("r4 room")
         // A bed along the wall.

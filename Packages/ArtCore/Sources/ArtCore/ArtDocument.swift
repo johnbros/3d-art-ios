@@ -56,6 +56,8 @@ public final class ArtDocument {
     }
 
     public var canUndo: Bool { !past.isEmpty }
+    /// How many changes could be undone.
+    public var stepCount: Int { past.count }
     public var canRedo: Bool { !future.isEmpty }
     public var undoByteCount: Int { past.reduce(0) { $0 + $1.byteCount } }
 
