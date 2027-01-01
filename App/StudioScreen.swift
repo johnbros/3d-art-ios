@@ -54,7 +54,6 @@ struct StudioScreen: View {
         .sheet(isPresented: $studio.isChoosingPiece) { Gallery(studio: studio, choose: studio.place) }
         .sheet(item: $studio.outgoing) { ShareSheet(url: $0.url).presentationDetents([.medium, .large]).ignoresSafeArea() }
         .quickLookPreview($studio.preview)
-        .fullScreenCover(item: $studio.finished) { FinishedPicture(finished: $0) }
         .sheet(isPresented: $studio.showsBlender) { BlenderSheet(studio: studio) }
         .sheet(item: $studio.merging) { MergeSheet(studio: studio, merging: $0).interactiveDismissDisabled() }
         .alert(
@@ -72,23 +71,12 @@ struct StudioScreen: View {
     @ViewBuilder private var overlays: some View {
         ZStack {
             Color.clear
-            if studio.mode == .scene { PictureFrame(studio: studio) }
-            if studio.mode == .shapes || studio.mode == .animate || studio.mode == .scene { HandlesOverlay(studio: studio) }
-            if studio.mode == .animate { BonesOverlay(studio: studio) }
+            if studio.mode == .shapes { HandlesOverlay(studio: studio) }
             BubbleRim(studio: studio)
             if studio.isAdjustingBrush {
                 if studio.mode == .draw { PenPreview(studio: studio) } else { BrushPreview(brush: studio.brush) }
             }
-            if let share = studio.pictureProgress {
-                VStack(spacing: 14) {
-                    ProgressView(value: share).frame(width: 180)
-                    Text("Making your picture").font(.callout.weight(.medium))
-                }
-                .padding(24)
-                .glassEffect(.panel, in: .rect(cornerRadius: 26))
-            } else if studio.isWorking || !studio.isOpen {
-                ProgressView().controlSize(.large)
-            }
+            if studio.isWorking || !studio.isOpen { ProgressView().controlSize(.large) }
         }
     }
 
@@ -107,24 +95,19 @@ struct StudioScreen: View {
                 Spacer()
 
                 HStack(spacing: 2) {
-                    if studio.mode != .scene, studio.mode != .animate {
-                        Button(action: studio.toggleMirror) {
-                            RoundLabel(
-                                symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right",
-                                title: "Mirror", tint: studio.mirror ? .orange : .white.opacity(0.7))
-                        }
-                        .accessibilityLabel("Mirror")
-                        .accessibilityValue(studio.mirror ? "On" : "Off")
-                        .accessibilityIdentifier("mirror")
+                    Button(action: studio.toggleMirror) {
+                        RoundLabel(
+                            symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right",
+                            title: "Mirror", tint: studio.mirror ? .orange : .white.opacity(0.7))
                     }
+                    .accessibilityLabel("Mirror")
+                    .accessibilityValue(studio.mirror ? "On" : "Off")
+                    .accessibilityIdentifier("mirror")
 
                     switch studio.mode {
                     case .sculpt: finer
                     case .shapes: stick
                     case .draw: sheet
-                    case .paint: finer
-                    case .animate: EmptyView()
-                    case .scene: shape
                     }
 
                     Menu {
@@ -264,34 +247,11 @@ struct StudioScreen: View {
             card("You changed \(piece.title). Use the new version here?", button: "Update", studio.updateFromOriginal)
         } else if studio.isScene, !studio.hasArt, studio.isOpen, !studio.isWorking {
             card("An empty floor. Start with a room, or tap Add for anything else.", button: "Add a room", studio.addRoom)
-        } else if studio.mode == .animate, studio.animateTool == .bones {
-            hint(studio.hasBones
-                ? "Start at any dot for the next bone: an arm, a leg, a head. Then tap Done."
-                : "Drag along the middle of the body to put in its first bone", "point.topleft.down.to.point.bottomright.curvepath")
         } else if let lesson = studio.lesson {
             LessonCard(studio: studio, lesson: lesson)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
         }
-    }
-
-    /// What to do with the tool in hand, for as long as it is in hand.
-    private func hint(_ text: String, _ symbol: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(.orange).frame(width: 28)
-            Text(text)
-                .font(.subheadline.weight(.medium))
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("hint")
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .glassEffect(.panel, in: .capsule)
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .transition(.blurReplace)
-        .allowsHitTesting(false)
     }
 
     /// Something worth knowing about the picked shape, and the one thing to do about it.
@@ -348,16 +308,6 @@ struct StudioScreen: View {
                             }
                         case .shapes: shapeTools
                         case .draw: pens
-                        case .paint: paintTools
-                        case .animate:
-                            animateTools.overlay(alignment: .top) {
-                                Group {
-                                    if studio.animateTool == .bones { BoneBar(studio: studio) } else { Timeline(studio: studio) }
-                                }
-                                .offset(y: -52)
-                            }
-                        case .scene:
-                            sceneTools.overlay(alignment: .top) { LightBar(studio: studio).offset(y: -52) }
                         }
                     }
                 }
@@ -392,14 +342,6 @@ struct StudioScreen: View {
                         }
                     case .draw:
                         Captioned("Size", isPointedOut: false) { PenDial(studio: studio) }
-                    case .paint:
-                        Captioned("Size", isPointedOut: false) { BrushDial(studio: studio) }
-                    case .animate:
-                        Captioned(studio.isPlaying ? "Pause" : "Play", isPointedOut: studio.lesson == .play && studio.hasMotion) {
-                            PlayButton(studio: studio)
-                        }
-                    case .scene:
-                        Captioned(studio.look.sky == .night ? "Moon" : "Sun", isPointedOut: studio.lesson == .sun) { SunDial(studio: studio) }
                     case .shapes:
                         Captioned("Add", isPointedOut: studio.lesson == .addShape) { addButton }
                     }
@@ -413,18 +355,16 @@ struct StudioScreen: View {
 
     /// What kind of work the fingers do, along the bottom like a camera's.
     private var modes: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             ForEach(SculptSession.Mode.allCases, id: \.self) { mode in
                 let isChosen = studio.mode == mode
                 Button {
                     withAnimation(.snappy(duration: 0.3)) { studio.mode = mode }
                 } label: {
                     Text(mode.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(isChosen ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.75)))
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 18)
                         .frame(height: 32)
                         .background {
                             if isChosen {
@@ -513,11 +453,7 @@ struct StudioScreen: View {
             }
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
             action("Color", "paintpalette", isOn: studio.isPicked) { isColoring = true }
-                .popover(isPresented: $isColoring, arrowEdge: .bottom) { 
-                    SwatchGrid(
-                        chosen: studio.color, finish: studio.finish, choose: { studio.paint(color: $0) },
-                        tryOut: { studio.paint(color: $0, isTrial: true) }, chooseFinish: { studio.paint(finish: $0) })
-                }
+                .popover(isPresented: $isColoring, arrowEdge: .bottom) { SwatchGrid(chosen: studio.color, choose: studio.paint) }
             action("Copy", "plus.square.on.square", isOn: studio.isPicked, studio.copyActive)
             action("Join", "link", isOn: studio.canJoin, studio.beginJoining)
             action("Delete", "trash", isOn: studio.isPicked, studio.deleteActive)
@@ -538,145 +474,6 @@ struct StudioScreen: View {
         .accessibilityIdentifier(title.lowercased())
     }
 
-    private var shape: some View {
-        Menu {
-            Picker("Shape of the picture", selection: $studio.pictureShape) {
-                ForEach(PictureShape.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) }
-            }
-        } label: {
-            RoundLabel(symbol: studio.pictureShape.symbol, title: "Frame")
-        }
-        .accessibilityLabel("Shape of the picture")
-        .accessibilityIdentifier("shape")
-    }
-
-    /// Ways to pose the shape in hand, then movement that is ready to use.
-    private var animateTools: some View {
-        HStack(spacing: 0) {
-            ForEach(AnimateTool.allCases, id: \.self) { tool in
-                let isOn = tool == .bones || studio.isPicked && (tool != .pose || studio.hasBones)
-                let isChosen = isOn && studio.animateTool == tool
-                Button {
-                    withAnimation(.snappy(duration: 0.25)) { studio.choose(tool) }
-                } label: {
-                    ToolLabel(title: tool.title, isChosen: isChosen, isOn: isOn, choice: choice) {
-                        Image(systemName: tool.symbol).font(.system(size: 18, weight: .medium))
-                    }
-                }
-                // Bend can be tapped without bones, to hear what it needs.
-                .disabled(!isOn && !(tool == .pose && studio.isPicked))
-                .accessibilityAddTraits(isChosen ? .isSelected : [])
-                .accessibilityIdentifier("animate-\(tool.rawValue)")
-            }
-            Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
-            Menu {
-                ForEach(ReadyMove.allCases, id: \.self) { move in
-                    Button(move.title, systemImage: move.symbol) { studio.add(move) }
-                }
-            } label: {
-                ToolLabel(title: "Ready-made", isChosen: false, isOn: studio.isPicked, choice: choice) {
-                    Image(systemName: "wand.and.sparkles").font(.system(size: 18, weight: .medium))
-                }
-            }
-            .menuOrder(.fixed)
-            .disabled(!studio.isPicked)
-            .accessibilityIdentifier("moves")
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 6)
-        .glassEffect(.panel.interactive(), in: .capsule)
-        .sensoryFeedback(.selection, trigger: studio.animateTool)
-        .alert(
-            "Put all \(studio.gathering ?? 2) shapes together?",
-            isPresented: Binding(get: { studio.gathering != nil }, set: { if !$0 { studio.gathering = nil } })
-        ) {
-            Button("Put together", action: studio.gatherForBones)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Bones bend one body at a time. Your shapes keep their look and color, but can't be moved apart again."
-                + (studio.gatheringLosesMotion ? " Bones and moves they have now are lost." : "") + " Undo takes it back.")
-        }
-    }
-
-    private var sceneTools: some View {
-        HStack(spacing: 0) {
-            Menu {
-                Picker("Sky", selection: Binding(get: { studio.look.sky }, set: studio.choose)) {
-                    ForEach(Sky.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                }
-            } label: {
-                ToolLabel(title: "Sky", isChosen: false, isOn: true, choice: choice) {
-                    Image(systemName: studio.look.sky.symbol).font(.system(size: 18, weight: .medium))
-                }
-            }
-            .accessibilityIdentifier("sky")
-            action("Lamp", "lightbulb", isOn: true, studio.addLamp)
-            Menu {
-                Button("Keep this view", systemImage: "plus", action: studio.keepShot)
-                if !studio.shots.isEmpty {
-                    Section("Go to") {
-                        ForEach(studio.shots) { shot in Button(shot.name) { studio.show(shot) } }
-                    }
-                    Menu("Delete a view", systemImage: "trash") {
-                        ForEach(studio.shots) { shot in Button(shot.name, role: .destructive) { studio.delete(shot) } }
-                    }
-                }
-            } label: {
-                ToolLabel(title: "Angles", isChosen: false, isOn: true, choice: choice) {
-                    Image(systemName: "viewfinder").font(.system(size: 18, weight: .medium))
-                }
-            }
-            .menuOrder(.fixed)
-            .accessibilityIdentifier("views")
-            action("Picture", "camera", isOn: studio.hasArt, studio.makePicture)
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 6)
-        .glassEffect(.panel.interactive(), in: .capsule)
-    }
-
-    private var paintTools: some View {
-        HStack(spacing: 0) {
-            ForEach(PaintTool.allCases, id: \.self) { tool in
-                let isChosen = studio.paintTool == tool
-                Button {
-                    withAnimation(.snappy(duration: 0.25)) { studio.paintTool = tool }
-                } label: {
-                    ToolLabel(title: tool.title, isChosen: isChosen, isOn: true, choice: choice) {
-                        Image(systemName: tool.symbol).font(.system(size: 18, weight: .medium))
-                    }
-                }
-                .accessibilityAddTraits(isChosen ? .isSelected : [])
-                .accessibilityIdentifier("paint-\(tool.rawValue)")
-            }
-            Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
-            colorButton(studio.paint.color)
-                .popover(isPresented: $isColoring, arrowEdge: .bottom) {
-                    SwatchGrid(paint: studio.paint) {
-                        studio.paint = $0
-                        studio.learn(.pickColor)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 6)
-        .glassEffect(.panel.interactive(), in: .capsule)
-        .sensoryFeedback(.selection, trigger: studio.paintTool)
-    }
-
-    /// Shows the color in hand.
-    private func colorButton(_ color: PointColor, isOn: Bool = true) -> some View {
-        Button { isColoring = true } label: {
-            ToolLabel(title: "Color", isChosen: false, isOn: isOn, choice: choice) {
-                Circle()
-                    .fill(Color(color))
-                    .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5) }
-                    .frame(width: 21, height: 21)
-            }
-        }
-        .accessibilityIdentifier("color")
-    }
-
     /// What to draw with, then its color and what to do with the result.
     private var pens: some View {
         HStack(spacing: 0) {
@@ -693,10 +490,18 @@ struct StudioScreen: View {
                 .accessibilityIdentifier("pen-\(pen.rawValue)")
             }
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
-            colorButton(studio.penColor, isOn: studio.pen != .erase)
-                .popover(isPresented: $isColoring, arrowEdge: .bottom) {
-                    SwatchGrid(chosen: studio.penColor) { studio.penColor = $0 }
+            Button { isColoring = true } label: {
+                ToolLabel(title: "Color", isChosen: false, isOn: studio.pen != .erase, choice: choice) {
+                    Circle()
+                        .fill(Color(studio.penColor))
+                        .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5) }
+                        .frame(width: 21, height: 21)
                 }
+            }
+            .popover(isPresented: $isColoring, arrowEdge: .bottom) {
+                SwatchGrid(chosen: studio.penColor) { studio.penColor = $0 }
+            }
+            .accessibilityIdentifier("color")
             action("Make clay", "cube", isOn: studio.hasSketch, studio.makeClay)
         }
         .buttonStyle(.plain)
@@ -735,7 +540,7 @@ struct StudioScreen: View {
 
     private var brushes: some View {
         HStack(spacing: 0) {
-            ForEach(BrushKind.sculpting, id: \.self) { kind in
+            ForEach(BrushKind.allCases, id: \.self) { kind in
                 let isChosen = studio.kind == kind
                 Button {
                     withAnimation(.snappy(duration: 0.25)) { studio.kind = kind }
@@ -797,32 +602,6 @@ extension SculptSession.Mode {
         case .shapes: "Shapes"
         case .sculpt: "Sculpt"
         case .draw: "Draw"
-        case .paint: "Paint"
-        case .animate: "Animate"
-        case .scene: "Scene"
-        }
-    }
-}
-
-extension PaintTool {
-    var title: String { rawValue.capitalized }
-
-    var symbol: String {
-        switch self {
-        case .brush: "paintbrush.pointed"
-        case .soften: "drop"
-        case .fill: "paintbrush.fill"
-        case .pick: "eyedropper"
-        }
-    }
-
-    /// Said once, the first time each is picked up.
-    var explanation: String {
-        switch self {
-        case .brush: "Brush: paint on the shape"
-        case .soften: "Soften: rub where two colors meet to blend them"
-        case .fill: "Fill: tap a shape to color all of it"
-        case .pick: "Pick: touch a shape to take its color"
         }
     }
 }
