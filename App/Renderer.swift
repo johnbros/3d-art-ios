@@ -176,7 +176,6 @@ final class Renderer {
         guard session.viewport.size.x > 0 else { return }
         inFlight.wait()
         let slot = frame % Self.framesInFlight
-        frame += 1
         let items = gather(session, slot, isPlain: false)
 
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
@@ -186,6 +185,8 @@ final class Renderer {
             inFlight.signal()
             return
         }
+        // Only now, so a frame that couldn't be drawn doesn't use up a turn.
+        frame += 1
 
         let camera = session.camera, viewport = session.viewport
         let size = Vec2(Float(view.drawableSize.width), Float(view.drawableSize.height))
@@ -268,6 +269,7 @@ final class Renderer {
         encoder.endEncoding()
         commands.commit()
         commands.waitUntilCompleted()
+        guard commands.status == .completed else { return nil }
 
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
         result.getBytes(

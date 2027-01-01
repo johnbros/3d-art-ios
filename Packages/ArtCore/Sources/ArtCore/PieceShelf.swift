@@ -34,7 +34,8 @@ public final class PieceShelf {
     }
 
     private struct List: Codable {
-        var version = 1
+        static let latest = 1
+        var version = latest
         var folders: [Folder]
     }
 
@@ -57,8 +58,13 @@ public final class PieceShelf {
                 write(Card(title: "Piece 1"), of: id)
             }
         }
-        if let data = try? Data(contentsOf: listFile), let list = try? JSONDecoder().decode(List.self, from: data) {
-            everyFolder = list.folders
+        if let data = try? Data(contentsOf: listFile) {
+            if let list = try? JSONDecoder().decode(List.self, from: data), list.version <= List.latest {
+                everyFolder = list.folders
+            } else {
+                // Keep it, rather than saving over it. The pieces are all still there.
+                try? files.moveItem(at: listFile, to: root.appendingPathComponent("Could not open projects \(UUID().uuidString).json"))
+            }
         }
         reload()
         clearOut(now: now)

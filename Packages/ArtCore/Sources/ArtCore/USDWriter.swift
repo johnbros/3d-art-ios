@@ -143,7 +143,8 @@ public enum USDWriter {
 
     /// USD allows only letters, digits and underscores in a name, and no repeats.
     struct Names {
-        private var taken = Set<String>()
+        /// The writer keeps one name for itself.
+        private var taken: Set = ["Materials"]
 
         mutating func make(_ wish: String) -> String {
             var name = String(wish.unicodeScalars.map { c -> Character in

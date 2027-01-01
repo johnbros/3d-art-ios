@@ -23,6 +23,8 @@ struct Gallery: View {
                     }
                 }
         }
+        .disabled(studio.isChanging)
+        .overlay { if studio.isChanging { ProgressView().controlSize(.large) } }
         .preferredColorScheme(.dark)
         .tint(.orange)
         // Open on the project being worked in, which is nearly always the one wanted.
@@ -219,7 +221,7 @@ private struct ShelfPage: View {
         }
         Button("Move to...", systemImage: "folder") { moving = item }
         if case .piece(let piece) = item {
-            Button("Duplicate", systemImage: "plus.square.on.square") { library.change { _ = $0.copy(piece: piece.id) } }
+            Button("Duplicate", systemImage: "plus.square.on.square") { Task { await studio.duplicate(piece.id) } }
         }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { deleting = item }

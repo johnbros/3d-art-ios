@@ -137,7 +137,7 @@ import Testing
     @Test func aRoomStandsStillWhileFurnitureMoves() {
         let s = furnished(), room = Array(s.document.scene.objects.prefix(3))
         #expect(room.map(\.name) == ["Floor", "Back wall", "Side wall"] && room.allSatisfy(\.isLocked))
-        #expect(abs(box(s).min.y - 0.1) < 1e-3, "On the floor slab, not through it")
+        #expect(abs(box(s).min.y - 0.01) < 1e-3, "On the floor slab, not through it")
         #expect(!s.isKeptStill && !s.handles.isEmpty)
         // A finger on the back wall turns the view.
         let yaw = s.camera.yaw, onWall = screen(s, Vec3(1.5, 2.6, -3.3))
@@ -160,14 +160,14 @@ import Testing
         let s = furnished()
         let p = s.activeObject!.transform.position
         // Its foot would be on the floor, but half of it through both walls.
-        drag(s, from: screen(s, p), to: screen(s, p) + screen(s, Vec3(-3, 0.1, -2.9)) - screen(s, Vec3(p.x, 0.1, p.z)))
+        drag(s, from: screen(s, p), to: screen(s, p) + screen(s, Vec3(-3, 0.01, -2.9)) - screen(s, Vec3(p.x, 0.01, p.z)))
         let b = box(s)
         #expect(abs(b.min.x + 3.3) < 0.02 && abs(b.min.z + 3.3) < 0.02, "\(b)")
-        #expect(abs(b.min.y - 0.1) < 1e-3, "\(b)")
+        #expect(abs(b.min.y - 0.01) < 1e-3, "\(b)")
         // Sizing leaves it on the slab.
         s.tool = .size
         drag(s, from: screen(s, b.center), to: screen(s, b.center) + Vec2(0, 50))
-        #expect(s.activeObject!.transform.scale.x < 0.9 && abs(box(s).min.y - 0.1) < 1e-3)
+        #expect(s.activeObject!.transform.scale.x < 0.9 && abs(box(s).min.y - 0.01) < 1e-3)
     }
 
     @Test func theFloorIsSavedAndOldFilesHaveNone() throws {

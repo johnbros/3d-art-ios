@@ -47,8 +47,12 @@ public actor ArtStore {
     public init(folder: URL) { self.folder = folder }
 
     public static func snapshot(of document: ArtDocument, camera: OrbitCamera) -> Snapshot {
-        Snapshot(
-            scene: document.scene, camera: camera,
+        var scene = document.scene
+        // There is never a shape without its points. If there were, the file wouldn't open, so
+        // better to lose the empty name than the piece.
+        scene.objects.removeAll { $0.content == .mesh && document.meshes[$0.id] == nil }
+        return Snapshot(
+            scene: scene, camera: camera,
             meshes: document.meshes.mapValues { ($0.instance, $0.revision, $0.snapshot()) })
     }
 

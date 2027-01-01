@@ -8,6 +8,8 @@ import SwiftUI
 final class Studio {
     private(set) var session = SculptSession(document: ArtDocument())
     private(set) var isOpen = false
+    /// Busy putting another piece on screen.
+    private(set) var isChanging = false
     /// Busy making a new mesh. Sculpting waits, so no stroke can be lost to it.
     private(set) var isWorking = false
     var message: String?
@@ -126,7 +128,8 @@ final class Studio {
     @ObservationIgnored private var savedRevision = 0
     @ObservationIgnored private var seenRevision = 0
     @ObservationIgnored private var saveTimer: Task<Void, Never>?
-    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var saving: Task<Bool, Never>?
+    @ObservationIgnored private var working: Task<Void, Never>?
 
     private static let lastPieceKey = "lastPiece"
 
@@ -153,54 +156,80 @@ final class Studio {
         }
     }
 
-    func open(_ id: UUID) async {
-        await putAway()
-        store = ArtStore(folder: library.shelf.place(of: id))
+    func open(_ id: UUID) async { await change { await self.load(id) } }
+
+    /// A new piece: a ball of clay to sculpt, or an empty floor to set things out on.
+    func openNew(isScene: Bool = false, in folder: UUID? = nil) async {
+        await change { await self.make(isScene: isScene, in: folder) }
+    }
+
+    /// Changes which piece is on screen: one change at a time, and only once the piece there
+    /// now is safely saved.
+    private func change(_ body: () async -> Void) async {
+        guard !isChanging else { return }
+        isChanging = true
+        defer { isChanging = false }
+        guard await putAway() else { return }
+        await body()
+    }
+
+    private func load(_ id: UUID) async {
+        let store = ArtStore(folder: library.shelf.place(of: id))
         do {
             guard let loaded = try await store.load() else { throw CocoaError(.fileNoSuchFile) }
             use(SculptSession(
-                document: ArtDocument(scene: loaded.scene, meshes: loaded.meshes), camera: loaded.camera), as: id)
+                document: ArtDocument(scene: loaded.scene, meshes: loaded.meshes), camera: loaded.camera),
+                as: id, savedIn: store)
             // A scene is for arranging. Clay opens in whatever was being done last.
             if loaded.scene.floor != nil { mode = .shapes }
+        } catch ArtStore.Failure.tooNew {
+            message = "That piece was made with a newer version of this app. Update the app to open it."
+            await make(isScene: false, in: nil)
         } catch {
             // Keep the file for later rather than saving over it.
             library.setAside(id)
             message = "That piece couldn't be opened. It was set aside, not deleted."
-            await openNew()
+            await make(isScene: false, in: nil)
         }
     }
 
-    /// A new piece: a ball of clay to sculpt, or an empty floor to set things out on.
-    func openNew(isScene: Bool = false, in folder: UUID? = nil) async {
-        await putAway()
+    private func make(isScene: Bool, in folder: UUID?) async {
         let id = library.change { $0.addPiece(in: folder, isScene: isScene) }
-        store = ArtStore(folder: library.shelf.place(of: id))
+        let store = ArtStore(folder: library.shelf.place(of: id))
         if isScene {
             use(SculptSession(
                 document: ArtDocument(scene: ArtCore.Scene(floor: 0)),
-                camera: nil, startingAt: OrbitCamera(distance: 12, yaw: 0.6, pitch: 0.42)), as: id)
+                camera: nil, startingAt: OrbitCamera(distance: 12, yaw: 0.6, pitch: 0.42)), as: id, savedIn: store)
             mode = .shapes
         } else {
             let mesh = await Self.make(.ball)
             let object = SceneObject(name: "Ball", content: .mesh)
             use(SculptSession(document: ArtDocument(
-                scene: ArtCore.Scene(objects: [object]), meshes: [object.id: mesh])), as: id)
+                scene: ArtCore.Scene(objects: [object]), meshes: [object.id: mesh])), as: id, savedIn: store)
             mode = .sculpt
         }
         savedRevision = -1
         save()
     }
 
-    /// Finishes with the piece on screen before another one takes its place.
-    private func putAway() async {
-        guard isOpen else { return }
+    /// Finishes with the piece on screen before another one takes its place. Returns false if
+    /// it couldn't be saved, and then it stays.
+    private func putAway() async -> Bool {
+        guard isOpen else { return true }
+        await working?.value
         session.touchesCancelled()
-        session.finishStroke()
-        saveTimer?.cancel()
+        session.finishTouch()
         updatePicture()
-        save()
-        await saving?.value
+        guard await saveNow() else { return false }
         isOpen = false
+        return true
+    }
+
+    /// Saves anything not saved yet, and waits for it. Returns whether it is all safe.
+    private func saveNow() async -> Bool {
+        saveTimer?.cancel()
+        save()
+        return await saving?.value ?? true
     }
 
     /// The small picture the gallery shows.
@@ -212,7 +241,7 @@ final class Studio {
     }
 
     func showGallery() {
-        session.finishStroke()
+        session.finishTouch()
         updatePicture()
         showsGallery = true
     }
@@ -221,13 +250,18 @@ final class Studio {
     /// newest of the rest takes its place.
     func delete(_ body: (PieceShelf) -> Void) async {
         // Save first, so what can be brought back is the latest.
-        saveTimer?.cancel()
-        save()
-        await saving?.value
+        guard !isChanging, await saveNow() else { return }
         library.change(body)
         guard library.shelf.piece(pieceID)?.deleted != nil else { return }
-        isOpen = false
-        if let next = library.shelf.pieces.first { await open(next.id) } else { await openNew() }
+        await change {
+            if let next = self.library.shelf.pieces.first { await self.load(next.id) } else { await self.make(isScene: false, in: nil) }
+        }
+    }
+
+    func duplicate(_ id: UUID) async {
+        // The copy is made from what is on disk.
+        if id == pieceID { guard await saveNow() else { return } }
+        library.change { _ = $0.copy(piece: id) }
     }
 
     // MARK: Using one piece in another
@@ -235,14 +269,19 @@ final class Studio {
     /// Adds a piece made elsewhere to this one, as a copy that remembers where it came from.
     func place(_ piece: PieceShelf.Piece) {
         let folder = library.shelf.place(of: piece.id)
+        let changed = library.shelf.piece(piece.id)?.changed ?? piece.changed
         work {
-            guard let mesh = await Self.gather(folder) else {
-                self.tell("\(piece.title) has nothing in it yet.")
-                return
+            do {
+                guard let mesh = try await Self.gather(folder).first else {
+                    self.tell("\(piece.title) has nothing in it yet.")
+                    return
+                }
+                self.session.place(mesh, name: piece.title, from: piece.id, changed: changed)
+                self.learn(.addShape)
+                self.tell("\(piece.title) is in. Drag it into place.")
+            } catch {
+                self.message = "\(piece.title) couldn't be read, so it wasn't added."
             }
-            self.session.place(mesh, name: piece.title, from: piece.id, changed: piece.changed)
-            self.learn(.addShape)
-            self.tell("\(piece.title) is in. Drag it into place.")
         }
     }
 
@@ -257,26 +296,34 @@ final class Studio {
     func updateFromOriginal() {
         guard let piece = newerOriginal else { return }
         let folder = library.shelf.place(of: piece.id)
+        let count = session.document.scene.objects.count { $0.source == piece.id }
         work {
-            guard let mesh = await Self.gather(folder) else { return }
-            // Each copy needs a mesh of its own to sculpt on.
-            var spare: SculptMesh? = mesh
-            self.session.update(from: piece.id, changed: piece.changed) {
-                defer { spare = nil }
-                return spare ?? SculptMesh(mesh.makeMesh())
+            do {
+                // Each copy needs a mesh of its own to sculpt on.
+                var meshes = try await Self.gather(folder, copies: count)
+                guard !meshes.isEmpty else {
+                    self.tell("\(piece.title) is empty now, so this was left as it is.", for: 4)
+                    return
+                }
+                self.session.update(from: piece.id, changed: piece.changed) { meshes.removeLast() }
+                self.tell("Updated from \(piece.title)")
+            } catch {
+                self.message = "\(piece.title) couldn't be read, so nothing was changed."
             }
-            self.tell("Updated from \(piece.title)")
         }
     }
 
-    /// Everything in a saved piece as one mesh. Nil when it is empty or can't be read.
-    @concurrent nonisolated private static func gather(_ folder: URL) async -> SculptMesh? {
-        guard let loaded = try? await ArtStore(folder: folder).load() else { return nil }
+    /// Everything in a saved piece as one mesh, as many times as asked. None when it is empty.
+    @concurrent nonisolated private static func gather(_ folder: URL, copies: Int = 1) async throws -> [SculptMesh] {
+        guard let loaded = try await ArtStore(folder: folder).load() else { return [] }
         let parts = USDWriter.parts(of: ArtDocument(scene: loaded.scene, meshes: loaded.meshes))
-        return parts.isEmpty ? nil : SculptMesh(USDWriter.gathered(parts))
+        guard !parts.isEmpty else { return [] }
+        let mesh = USDWriter.gathered(parts)
+        return (0..<copies).map { _ in SculptMesh(mesh) }
     }
 
-    private func use(_ new: SculptSession, as id: UUID) {
+    private func use(_ new: SculptSession, as id: UUID, savedIn store: ArtStore) {
+        self.store = store
         new.viewport = session.viewport
         new.kind = kind
         new.mode = mode
@@ -309,30 +356,31 @@ final class Studio {
         let store = store
         let before = saving
         saving = Task {
-            await before?.value
+            _ = await before?.value
             do {
                 try await store.save(snapshot)
-                if library.shelf.piece(pieceID) == nil { library.change { $0.reload() } }
+                library.change { $0.reload() }
+                return true
             } catch {
                 savedRevision = -1
                 message = "Saving didn't work: \(error.localizedDescription)"
+                return false
             }
         }
     }
 
     /// Asks the system for the few seconds a save may need after the app is put away.
-    func saveBeforeLeaving() {
+    ///
+    /// - Parameter takesPicture: false once the app is out of sight, when drawing isn't allowed.
+    func saveBeforeLeaving(takesPicture: Bool) {
         guard isOpen else { return }
         session.touchesCancelled()
-        session.finishStroke()
+        session.finishTouch()
         refresh()
-        saveTimer?.cancel()
-        updatePicture()
-        save()
-        guard let saving else { return }
+        if takesPicture { updatePicture() }
         let time = UIApplication.shared.beginBackgroundTask(withName: "Save")
         Task {
-            await saving.value
+            _ = await saveNow()
             UIApplication.shared.endBackgroundTask(time)
         }
     }
@@ -441,16 +489,19 @@ final class Studio {
         command { $0.turn(by: Vec2(Float(drag.width), Float(drag.height))) }
     }
 
-    private func command(_ body: (SculptSession) -> Void) {
-        guard !isWorking else { return }
+    /// Returns false when something slow is under way, and nothing was done.
+    @discardableResult
+    private func command(_ body: (SculptSession) -> Void) -> Bool {
+        guard !isWorking else { return false }
         body(session)
         refresh()
         wake()
+        return true
     }
 
     func toggleMirror() {
         let isOn = !session.mirror
-        command { $0.mirror = isOn }
+        guard command({ $0.mirror = isOn }) else { return }
         tell(isOn ? "Mirror on: both sides change together" : "Mirror off: only the side you touch changes")
     }
 
@@ -475,7 +526,7 @@ final class Studio {
     }
 
     func keepStill(_ isOn: Bool) {
-        command { $0.isKeptStill = isOn }
+        guard command({ $0.isKeptStill = isOn }) else { return }
         tell(isOn ? "\(activeName) now stays put" : "\(activeName) can be moved again")
     }
 
@@ -491,7 +542,7 @@ final class Studio {
 
     func deleteActive() {
         let name = session.activeObject?.name ?? "It"
-        command { $0.deleteActive() }
+        guard command({ $0.deleteActive() }) else { return }
         tell("\(name) is gone. Undo brings it back.")
     }
 
@@ -504,10 +555,13 @@ final class Studio {
         work {
             guard let mesh = await Self.build(plan) else {
                 self.session.cancelJoining()
-                self.tell("Those couldn't be joined. Shapes need an inside, like a ball has.", for: 4)
+                self.tell("Those couldn't be joined. One is too thin next to the rest. Make it thicker first.", for: 5)
                 return
             }
-            guard self.session.finishJoin(plan, with: mesh) else { return }
+            guard self.session.finishJoin(plan, with: mesh) else {
+                self.tell("Something changed while joining. Try again.")
+                return
+            }
             self.learn(.join)
             self.tell("Joined. Tap Sculpt to smooth over the seams.", for: 4)
         }
@@ -533,7 +587,7 @@ final class Studio {
     func showInRoom() { makeModel { self.preview = $0 } }
 
     private func makeModel(then use: @escaping (URL) -> Void) {
-        session.finishStroke()
+        session.finishTouch()
         let parts = USDWriter.parts(of: session.document), title = library.title(of: pieceID)
         guard !parts.isEmpty else { return tell("There is nothing to send yet.") }
         work {
@@ -544,7 +598,7 @@ final class Studio {
     }
 
     func sendPicture() {
-        session.finishStroke()
+        session.finishTouch()
         guard let image = takePicture(1500, 1500) else { return tell("There is nothing to send yet.") }
         do { outgoing = Outgoing(url: try Sending.picture(image, title: library.title(of: pieceID))) } catch {
             message = "The picture couldn't be made: \(error.localizedDescription)"
@@ -555,7 +609,7 @@ final class Studio {
 
     /// Four times as many triangles, so the brush can make marks half the size.
     func addDetail() {
-        session.finishStroke()
+        session.finishTouch()
         guard let old = session.mesh, session.canAddDetail else { return }
         let snapshot = old.snapshot(), revision = old.revision
         work {
@@ -570,7 +624,7 @@ final class Studio {
     private func work(_ body: @escaping () async -> Void) {
         guard !isWorking, isOpen else { return }
         isWorking = true
-        Task {
+        working = Task {
             await body()
             isWorking = false
             refresh()

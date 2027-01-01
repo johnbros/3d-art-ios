@@ -17,7 +17,9 @@ public final class SculptSession {
         case sculpt
     }
     public var mode = Mode.sculpt {
-        didSet { if mode != oldValue { finishStroke(); cancelMove(); isPicked = mode == .shapes && mesh != nil } }
+        // Finished while the old mode still says how, such as where a raised brush is.
+        willSet { if newValue != mode { finishTouch(); joining = nil } }
+        didSet { if mode != oldValue { isPicked = mode == .shapes && mesh != nil } }
     }
 
     public var viewport: Viewport {
@@ -41,6 +43,8 @@ public final class SculptSession {
     /// Shapes chosen so far to be joined with the active one. Nil when not joining.
     public internal(set) var joining: Set<ObjectID>?
     var move: LiveMove?
+    /// How far shapes reached when last measured, since a drag asks the same again and again.
+    var reaches: [(mesh: SculptMesh, revision: UInt64, local: Vec3, reach: Float)] = []
     /// Where the finger landed.
     var moveStart: Vec2?
     public internal(set) var measure: Measure?
@@ -294,6 +298,14 @@ public final class SculptSession {
         workOnStroke(budget: .infinity)
     }
 
+    /// Completes whatever a finger is in the middle of. Every command starts with this, because
+    /// the other thumb can reach the controls during a stroke or a drag. The finger has to
+    /// land again to go on.
+    public func finishTouch() {
+        finishStroke()
+        endMove()
+    }
+
     /// The press the brush makes at a place on the screen, and the cursor to go with it.
     private func dab(at finger: Vec2, _ live: LiveStroke) -> SculptStroke.Dab? {
         let ray = camera.ray(through: raised(finger), viewport)
@@ -420,16 +432,14 @@ public final class SculptSession {
     public func object(at point: Vec2) -> ObjectID? { sceneHit(point)?.object }
 
     public func undo() {
-        finishStroke()
-        cancelMove()
+        finishTouch()
         joining = nil
         document.undo()
         keepActiveObject()
     }
 
     public func redo() {
-        finishStroke()
-        cancelMove()
+        finishTouch()
         joining = nil
         document.redo()
         keepActiveObject()

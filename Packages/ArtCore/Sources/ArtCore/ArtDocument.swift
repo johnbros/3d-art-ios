@@ -2,8 +2,9 @@ import Foundation
 
 /// One piece of art: its scene, its meshes, and the way back through every change.
 ///
-/// Every change goes through `perform`, or through a stroke that ends in `record`, so
-/// nothing can happen that undo doesn't know about.
+/// Every change goes through `perform`, through a stroke that ends in `record`, or through a
+/// drag that shows with `preview` and ends in `keepPreview`, so nothing can happen for good
+/// that undo doesn't know about.
 public final class ArtDocument {
     public private(set) var scene: Scene
     public private(set) var meshes: [ObjectID: SculptMesh]

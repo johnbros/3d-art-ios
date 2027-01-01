@@ -30,20 +30,27 @@ public enum Fuse {
         return Skin(fields: fields, grid: grid, blend: blend * cell).mesh
     }
 
-    /// A cell size that keeps the finest detail of the sources, without going over
-    /// `triangleLimit`.
-    public static func cellSize(for sources: [Source], triangleLimit: Int) -> Float {
-        var finest = Float.infinity, area: Float = 0
+    /// A cell size that keeps the finest detail and the thinnest part of the sources, without
+    /// going over `triangleLimit`. Nil when a part is too thin for that, and would get lost.
+    public static func cellSize(for sources: [Source], triangleLimit: Int) -> Float? {
+        var finest = Float.infinity, thinnest = Float.infinity, area: Float = 0, box = Bounds.empty
         for s in sources {
             let m = s.baked
             let a = m.area
             guard m.faceCount > 0, a > 0 else { continue }
             area += a
             finest = min(finest, (a / Float(m.triangleCount) * 2).squareRoot())
+            // Measured the way the part is turned, so a slanted board counts as thin too.
+            let size = s.mesh.bounds.size, c = s.matrix
+            thinnest = min(thinnest, size.x * Vec3(c.c0.x, c.c0.y, c.c0.z).length,
+                size.y * Vec3(c.c1.x, c.c1.y, c.c1.z).length, size.z * Vec3(c.c2.x, c.c2.y, c.c2.z).length)
+            box.add(m.bounds)
         }
-        guard finest < .infinity else { return 0 }
+        guard finest < .infinity else { return nil }
         // A surface of this kind has about three triangles for each cell-sized square.
-        return max(finest, (area * 3 / Float(max(triangleLimit, 1))).squareRoot())
+        let coarsest = max((area * 3 / Float(max(triangleLimit, 1))).squareRoot(), max(box.size.x, box.size.y, box.size.z) / Float(Grid.limit - 20))
+        let cell = max(min(finest, thinnest / 2.5), coarsest)
+        return cell < thinnest / 1.5 ? cell : nil
     }
 }
 

@@ -15,7 +15,9 @@ nonisolated enum Sending {
         let folder = URL.temporaryDirectory.appending(path: "Sending", directoryHint: .isDirectory)
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = title.replacing("/", with: "-").replacing(":", with: "-")
+        var name = title.replacing("/", with: "-").replacing(":", with: "-")
+        // File names are limited in bytes, and one emoji can be many.
+        while name.utf8.count > 200 { name.removeLast() }
         return folder.appending(path: name.isEmpty ? "Art" : name).appendingPathExtension(type)
     }
 

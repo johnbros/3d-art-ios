@@ -10,7 +10,7 @@ struct ArtApp: App {
             StudioScreen(studio: studio)
                 .task { await studio.open() }
                 .onChange(of: phase) {
-                    if phase != .active { studio.saveBeforeLeaving() }
+                    if phase != .active { studio.saveBeforeLeaving(takesPicture: phase == .inactive) }
                 }
         }
     }

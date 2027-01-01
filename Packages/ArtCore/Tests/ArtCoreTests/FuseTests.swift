@@ -88,13 +88,41 @@ import Testing
         #expect(Fuse.fuse([.init(mesh: plane(8))], cell: 0.1) == nil)
     }
 
-    @Test func theCellSizeFollowsTheFinestShapeUpToTheLimit() {
+    @Test func theCellSizeFollowsTheFinestShapeUpToTheLimit() throws {
         let fine = ball(40), coarse = ball(10, size: 3)
-        let cell = Fuse.cellSize(for: [fine, coarse], triangleLimit: 10_000_000)
+        let cell = try #require(Fuse.cellSize(for: [fine, coarse], triangleLimit: 10_000_000))
         #expect(abs(cell - 0.036) < 0.01)
-        let capped = Fuse.cellSize(for: [fine, coarse], triangleLimit: 20_000)
+        let capped = try #require(Fuse.cellSize(for: [fine, coarse], triangleLimit: 20_000))
         #expect(capped > cell)
         #expect(Fuse.fuse([fine, coarse], cell: capped)!.triangleCount < 30_000)
+    }
+
+    /// A room's floor is thin, and made of big faces. It used to fall between the samples.
+    @Test func thinBoardsSurviveJoining() throws {
+        let wall = Fuse.Source(
+            mesh: StartingShape.wall.makeMesh(detail: 36),
+            matrix: Transform(position: Vec3(0, 1.5, -3.4), scale: Vec3(3.5, 1.5, 1)).matrix)
+        for lift: Float in [0, 0.05] {
+            let floor = Fuse.Source(
+                mesh: StartingShape.slab.makeMesh(detail: 36),
+                matrix: Transform(position: Vec3(0, lift, 0), scale: Vec3(3.5, 0.5, 3.5)).matrix)
+            let parts = [wall, floor]
+            let cell = try #require(Fuse.cellSize(for: parts, triangleLimit: 600_000))
+            let joined = try #require(Fuse.fuse(parts, cell: cell))
+            let volume = parts.reduce(0) { $0 + $1.baked.volume }
+            #expect(joined.volume > volume * 0.94, "\(joined.volume) of \(volume)")
+        }
+    }
+
+    @Test func longThinThingsJoinAndHopelesslyThinOnesSaySo() throws {
+        func staff(_ thickness: Float) -> [Fuse.Source] {
+            [Fuse.Source(mesh: StartingShape.tube.makeMesh(detail: 40), matrix: Transform(scale: Vec3(thickness, 20, thickness)).matrix),
+             Fuse.Source(mesh: StartingShape.ball.makeMesh(detail: 40), matrix: Transform(position: Vec3(0, 20, 0)).matrix)]
+        }
+        let parts = staff(0.5)
+        let cell = try #require(Fuse.cellSize(for: parts, triangleLimit: 600_000))
+        #expect(Fuse.fuse(parts, cell: cell) != nil)
+        #expect(Fuse.cellSize(for: staff(0.01), triangleLimit: 600_000) == nil)
     }
 }
 
