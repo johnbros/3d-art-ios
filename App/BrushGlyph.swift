@@ -70,6 +70,18 @@ extension BrushKind {
         }
     }
 
+    /// One line for someone who has never sculpted.
+    var explanation: String {
+        switch self {
+        case .build: "Build adds clay. Tap the Size dial to dig."
+        case .smooth: "Smooth evens out bumps"
+        case .grab: "Grab pulls the clay along with your finger"
+        case .crease: "Crease cuts a thin line"
+        case .flatten: "Flatten presses clay into a flat spot"
+        case .inflate: "Inflate puffs the clay up"
+        }
+    }
+
     /// What the brush does when pushed the usual way and the other way.
     var directions: (String, String) {
         switch self {

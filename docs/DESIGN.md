@@ -110,15 +110,19 @@ Apple offers only an older feature set.
 
 - **Under the thumbs:** brushes, undo, and two dials along the bottom. Things used now and
   then are at the top.
-- **The brush dial:** drag up or down for size and sideways for strength, with the brush
+- **The Size dial:** drag up or down for size and sideways for strength, with the brush
   shown at its real size. One control replaces two sliders.
-- **The globe dial:** turns the model even when it fills the screen, and while the other
+- **The Turn dial:** turns the model even when it fills the screen, and while the other
   thumb is holding a brush down.
 - **Seeing past the finger:** a bubble above the finger shows the covered area, closer. The
   other option lifts the brush above the finger.
 - **Zoom sets the detail:** a brush keeps its size on screen, so moving in makes it finer.
 - **Help for shaky hands:** strokes are steadied and gentle, and repeating one deepens it.
 - **Mirror starts on,** because faces, creatures and most props are the same on both sides.
+
+- **Learn by doing:** every control has its name on it. The first time, six short lessons
+  appear one at a time, and each ends when the person does the thing. A short line confirms
+  what a button just did. New modes add their own lessons rather than a manual.
 
 Later modes swap the brush row and keep everything else where it is.
 

@@ -212,7 +212,7 @@ struct StudioScreen: View {
                 }
                 .frame(height: 58)
                 HStack(alignment: .top) {
-                    Captioned("Turn", isPointedOut: false) { TurnDial(studio: studio) }
+                    Captioned("Turn", isPointedOut: studio.lesson == .turn) { TurnDial(studio: studio) }
                     Spacer()
                     HStack(spacing: 2) {
                         Button(action: studio.undo) {
