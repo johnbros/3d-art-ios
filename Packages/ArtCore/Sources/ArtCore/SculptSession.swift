@@ -375,6 +375,14 @@ public final class SculptSession {
         return live != nil || move != nil || flight != nil || !touches.isIdle
     }
 
+    /// Swings round to a set angle, such as straight from the front.
+    public func look(yaw: Float, pitch: Float) {
+        var destination = camera
+        destination.yaw = yaw
+        destination.pitch = pitch
+        fly(to: destination)
+    }
+
     func fly(to destination: OrbitCamera) { flight = (camera, destination, nil) }
 
     // MARK: Commands

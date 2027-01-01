@@ -5,6 +5,15 @@ import SwiftUI
 /// to read a page of instructions or remember it.
 enum Lesson: String, CaseIterable {
     case sculpt, turn, moveView, size, dig, undo
+    case addShape, moveShape, turnAndSize, join
+
+    /// Where it is taught.
+    var mode: SculptSession.Mode {
+        switch self {
+        case .sculpt, .turn, .moveView, .size, .dig, .undo: .sculpt
+        case .addShape, .moveShape, .turnAndSize, .join: .shapes
+        }
+    }
 
     init(_ skill: SculptSession.Skill) {
         switch skill {
@@ -12,6 +21,7 @@ enum Lesson: String, CaseIterable {
         case .turn: self = .turn
         case .moveView: self = .moveView
         case .undo: self = .undo
+        case .moveShape: self = .moveShape
         }
     }
 
@@ -23,6 +33,10 @@ enum Lesson: String, CaseIterable {
         case .size: "Drag the Size dial up or down to change the brush"
         case .dig: "Tap the Size dial to dig instead of add"
         case .undo: "Tap with two fingers, or tap the arrow, to undo"
+        case .addShape: "Tap Add to bring in another shape"
+        case .moveShape: "Drag a shape onto another. It sticks where you put it."
+        case .turnAndSize: "Tap Turn or Size, then drag the shape or its handles"
+        case .join: "Tap Join to make shapes that touch one piece of clay"
         }
     }
 
@@ -34,6 +48,10 @@ enum Lesson: String, CaseIterable {
         case .size: "arrow.up.and.down"
         case .dig: "plus.forwardslash.minus"
         case .undo: "arrow.uturn.backward"
+        case .addShape: "plus"
+        case .moveShape: "hand.point.up.left"
+        case .turnAndSize: "arrow.triangle.2.circlepath"
+        case .join: "link"
         }
     }
 
@@ -69,7 +87,7 @@ struct LessonCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("lesson")
                 HStack(spacing: 5) {
-                    ForEach(Lesson.allCases, id: \.self) { each in
+                    ForEach(studio.lessons, id: \.self) { each in
                         Circle()
                             .fill(studio.learned.contains(each) ? .orange : .white.opacity(each == lesson ? 0.9 : 0.25))
                             .frame(width: 5, height: 5)

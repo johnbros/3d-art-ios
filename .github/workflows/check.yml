@@ -38,6 +38,10 @@ jobs:
   app:
     name: App in the simulator
     runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [SculptingUITests, ShapesUITests]
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app
@@ -69,7 +73,8 @@ jobs:
           trap 'kill %1' EXIT
           xcodebuild test-without-building -project Art3D.xcodeproj -scheme Art3D \
             -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' \
-            -derivedDataPath build -resultBundlePath build/result.xcresult
+            -derivedDataPath build -resultBundlePath build/result.xcresult \
+            -only-testing:Art3DUITests/${{ matrix.tests }}
       - name: Collect the pictures
         if: always()
         run: |
@@ -89,7 +94,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pictures
+          name: pictures-${{ matrix.tests }}
           path: build/pictures
           if-no-files-found: ignore
           retention-days: 7

@@ -69,7 +69,12 @@ extension SculptSession {
         case stuck
     }
 
-    /// The name of the object being worked on.
+    /// Whether a finger is dragging a shape or a handle.
+    public var isMoving: Bool { move != nil }
+
+    /// Which handle is being dragged.
+    public var heldHandle: (kind: Handle.Kind, axis: Int)? { move?.handle }
+
     public var activeObject: SceneObject? { document.scene[activeID] }
 
     /// Keeps left and right alike for the active object. Changing it can be undone.

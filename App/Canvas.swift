@@ -43,6 +43,10 @@ final class CanvasView: MTKView, MTKViewDelegate {
         accessibilityIdentifier = "canvas"
         accessibilityTraits = .allowsDirectInteraction
         studio.wake = { [weak self] in self?.wakeUp() }
+        studio.takePicture = { [weak self] width, height in
+            guard let self else { return nil }
+            return renderer?.picture(of: self.studio.session, width: width, height: height)
+        }
     }
 
     required init(coder: NSCoder) { fatalError("Made in code only") }

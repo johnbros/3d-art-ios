@@ -115,26 +115,5 @@ final class SculptingUITests: XCTestCase {
         XCTAssertTrue(undo.waitForExistence(timeout: 30))
         sleep(2)
         keepPicture("7 reopened")
-
-        app.buttons["shapes"].tap()
-        sleep(1)
-        keepPicture("8 shapes")
-        app.buttons["Cone"].tap()
-        sleep(2)
-        keepPicture("9 cone")
-        XCTAssertTrue(undo.isEnabled)
-    }
-
-    /// A test can't take a picture while it holds a finger down, so this leaves a note for
-    /// the script in check.yml, which takes one from outside shortly after.
-    private func askForPicture(_ name: String) {
-        FileManager.default.createFile(atPath: "/tmp/art3d-picture", contents: Data(name.utf8))
-    }
-
-    @MainActor private func keepPicture(_ name: String) {
-        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        picture.name = name
-        picture.lifetime = .keepAlways
-        add(picture)
     }
 }

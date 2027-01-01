@@ -18,6 +18,9 @@ struct FrameUniforms {
     float4 keyLight;
     float4 up;
     float4 circle;  // center and radius in pixels; radius 0 draws everywhere
+    float4 look;    // x: how far to fade into the background, y: outline width, zw: picture size in pixels
+    float4 tint;    // outline color
+    float4 floor;   // x: height, y: spacing of the lines, z: how far they reach
 };
 
 struct RingUniforms {
@@ -88,7 +91,66 @@ fragment float4 modelFragment(ModelPoint in [[stage_in]], constant FrameUniforms
     float rim = pow(1 - facing, 3.0) * saturate(0.4 + sky * 0.6) * 0.22;
     float3 color = base * (1 - metallic * 0.8) * light + glint + rim * float3(0.55, 0.65, 0.85);
     color = mix(color, color * 0.35, in.surface.z);
+    color = mix(color, float3(0.05, 0.054, 0.066) + color * 0.12, frame.look.x);
     return float4(color, 1);
+}
+
+// MARK: Outline of what is picked
+
+// The far side of the shape, pushed outward on screen, so only a rim of it shows.
+vertex float4 outlineVertex(
+    uint id [[vertex_id]],
+    device const PackedVertex *points [[buffer(0)]],
+    constant FrameUniforms &frame [[buffer(1)]])
+{
+    device const PackedVertex &p = points[id];
+    float4 place = frame.clipFromWorld * (frame.worldFromObject * float4(float3(p.position), 1));
+    float3 normal = float3(short3(p.normal[0], p.normal[1], p.normal[2])) / 32767;
+    float2 out = (frame.clipFromWorld * float4((frame.worldNormalFromObject * float4(normal, 0)).xyz, 0)).xy;
+    out *= frame.look.zw;
+    float size = length(out);
+    if (size > 1e-6) { place.xy += out / size * frame.look.y * 2 / frame.look.zw * place.w; }
+    return place;
+}
+
+fragment float4 outlineFragment(float4 position [[position]], constant FrameUniforms &frame [[buffer(1)]])
+{
+    clipToCircle(position.xy, frame.circle);
+    return frame.tint;
+}
+
+// MARK: Floor
+
+struct FloorPoint {
+    float4 position [[position]];
+    float3 world;
+};
+
+vertex FloorPoint floorVertex(uint id [[vertex_id]], constant FrameUniforms &frame [[buffer(1)]])
+{
+    float2 corner = float2(id & 1, id >> 1) * 2 - 1;
+    FloorPoint out;
+    out.world = float3(corner.x * frame.floor.z, frame.floor.x, corner.y * frame.floor.z);
+    out.position = frame.clipFromWorld * float4(out.world, 1);
+    return out;
+}
+
+// Faint squares to stand on, so near and far can be told apart. They fade with distance and
+// when seen from below.
+fragment float4 floorFragment(FloorPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]])
+{
+    clipToCircle(in.position.xy, frame.circle);
+    float2 place = in.world.xz / frame.floor.y;
+    float2 width = fwidth(place);
+    float2 away = abs(fract(place - 0.5) - 0.5) / max(width, 1e-5);
+    float line = 1 - saturate(min(away.x, away.y) - 0.2);
+    // The middle line, where the mirror is.
+    float middle = 1 - saturate(abs(place.x) / max(width.x, 1e-5) - 0.6);
+    float fade = saturate(1 - length(in.world.xz) / frame.floor.z);
+    float3 sight = normalize(frame.eye.xyz - in.world);
+    fade *= fade * saturate(sight.y * 4) * saturate(1.3 - max(width.x, width.y) * 2);
+    float3 color = mix(float3(0.45, 0.5, 0.62), float3(1.0, 0.62, 0.25), middle);
+    return float4(color, max(line * 0.20, middle * 0.55) * fade);
 }
 
 // MARK: Background

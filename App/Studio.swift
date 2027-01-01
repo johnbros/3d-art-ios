@@ -19,6 +19,22 @@ final class Studio {
     private(set) var triangleCount = 0
     private(set) var bubble: Renderer.Bubble?
     private(set) var readout: Readout?
+    private(set) var hasArt = false
+    private(set) var isPicked = false
+    private(set) var isMoving = false
+    private(set) var canJoin = false
+    /// How many shapes are chosen to join with the one in hand. Nil when not joining.
+    private(set) var joinCount: Int?
+    private(set) var activeName = ""
+    private(set) var handles: [Handle] = []
+    private(set) var measure: SculptSession.Measure?
+    private(set) var snapCount = 0
+    private(set) var mirror = true
+
+    /// What is about to be sent, and what is being looked at in the room.
+    var outgoing: Outgoing?
+    var preview: URL?
+    var showsGallery = false
 
     struct Readout: Equatable {
         var framesPerSecond: Int
@@ -40,10 +56,26 @@ final class Studio {
         }
         set { withMutation(keyPath: \.brush) { session.brush = newValue } }
     }
-    var mirror = true {
+    var mode = SculptSession.Mode.sculpt {
         didSet {
-            session.mirror = mirror
-            tell(mirror ? "Mirror on: both sides change together" : "Mirror off: only the side you touch changes")
+            guard mode != oldValue else { return }
+            session.mode = mode
+            refresh()
+            wake()
+        }
+    }
+    var tool = MoveTool.move {
+        didSet {
+            session.tool = tool
+            if tool != .move { learn(.turnAndSize) }
+            refresh()
+            wake()
+        }
+    }
+    var sticks = true {
+        didSet {
+            session.sticks = sticks
+            tell(sticks ? "Stick on: shapes settle on what they touch" : "Stick off: shapes slide freely")
         }
     }
     var showsBubble = true
@@ -69,55 +101,120 @@ final class Studio {
     /// Set by the canvas: starts drawing again after a rest.
     @ObservationIgnored var wake: () -> Void = {}
 
-    @ObservationIgnored private let store: ArtStore
-    @ObservationIgnored private let folder: URL
+    /// Set by the canvas: makes a finished picture of the piece.
+    @ObservationIgnored var takePicture: (_ width: Int, _ height: Int) -> CGImage? = { _, _ in nil }
+
+    let library: Library
+    private(set) var pieceID = UUID()
+    @ObservationIgnored private var store = ArtStore(folder: .temporaryDirectory)
     @ObservationIgnored private var savedRevision = 0
     @ObservationIgnored private var seenRevision = 0
     @ObservationIgnored private var saveTimer: Task<Void, Never>?
     @ObservationIgnored private var saving: Task<Void, Never>?
 
+    private static let lastPieceKey = "lastPiece"
+
     init() {
-        folder = URL.applicationSupportDirectory.appending(path: "Current.art3d")
+        let isFresh = ProcessInfo.processInfo.arguments.contains("-startFresh")
+        library = Library(isFresh: isFresh)
         // Tests start from a clean ball.
-        if ProcessInfo.processInfo.arguments.contains("-startFresh") {
-            try? FileManager.default.removeItem(at: folder)
+        if isFresh {
             Lesson.forget()
             learned = []
         }
-        store = ArtStore(folder: folder)
     }
 
     // MARK: Opening and saving
 
+    /// Picks up where the person left off.
     func open() async {
         guard !isOpen else { return }
+        let last = UserDefaults.standard.string(forKey: Self.lastPieceKey).flatMap(UUID.init(uuidString:))
+        if let piece = library.pieces.first(where: { $0.id == last }) ?? library.pieces.first {
+            await open(piece.id)
+        } else {
+            await openNew()
+        }
+    }
+
+    func open(_ id: UUID) async {
+        await putAway()
+        store = ArtStore(folder: library.folder(of: id))
         do {
-            if let loaded = try await store.load(), !loaded.meshes.isEmpty {
-                use(SculptSession(
-                    document: ArtDocument(scene: loaded.scene, meshes: loaded.meshes),
-                    camera: loaded.camera))
-                return
-            }
+            guard let loaded = try await store.load() else { throw CocoaError(.fileNoSuchFile) }
+            use(SculptSession(
+                document: ArtDocument(scene: loaded.scene, meshes: loaded.meshes), camera: loaded.camera), as: id)
         } catch {
             // Keep the file for later rather than saving over it.
-            let aside = folder.deletingLastPathComponent()
-                .appending(path: "Could not open \(Date.now.formatted(.iso8601.dateSeparator(.omitted).timeSeparator(.omitted))).art3d")
-            try? FileManager.default.moveItem(at: folder, to: aside)
-            message = "Your last piece couldn't be opened. It was set aside, not deleted."
+            library.setAside(id)
+            message = "That piece couldn't be opened. It was set aside, not deleted."
+            await openNew()
         }
+    }
+
+    /// A new piece, which starts as a ball of clay.
+    func openNew() async {
+        await putAway()
+        let id = library.add()
+        store = ArtStore(folder: library.folder(of: id))
         let mesh = await Self.make(.ball)
         let object = SceneObject(name: "Ball", content: .mesh)
         use(SculptSession(document: ArtDocument(
-            scene: ArtCore.Scene(objects: [object]), meshes: [object.id: mesh])))
+            scene: ArtCore.Scene(objects: [object]), meshes: [object.id: mesh])), as: id)
+        mode = .sculpt
+        savedRevision = -1
+        save()
     }
 
-    private func use(_ new: SculptSession) {
+    /// Finishes with the piece on screen before another one takes its place.
+    private func putAway() async {
+        guard isOpen else { return }
+        session.touchesCancelled()
+        session.finishStroke()
+        saveTimer?.cancel()
+        updatePicture()
+        save()
+        await saving?.value
+        isOpen = false
+    }
+
+    /// The small picture the gallery shows.
+    func updatePicture() {
+        guard isOpen, let image = takePicture(480, 480),
+            let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.85)
+        else { return }
+        library.setPicture(data, of: pieceID)
+    }
+
+    func showGallery() {
+        session.finishStroke()
+        updatePicture()
+        showsGallery = true
+    }
+
+    /// Takes a piece away for good. The one on screen gives way to the newest of the rest.
+    func delete(_ id: UUID) async {
+        guard id == pieceID else { return library.delete(id) }
+        saveTimer?.cancel()
+        await saving?.value
+        isOpen = false
+        library.delete(id)
+        if let next = library.pieces.first { await open(next.id) } else { await openNew() }
+    }
+
+    private func use(_ new: SculptSession, as id: UUID) {
         new.viewport = session.viewport
         new.kind = kind
-        new.mirror = mirror
+        new.mode = mode
+        new.tool = tool
+        new.sticks = sticks
         new.raise = session.raise
         new.brushes = session.brushes
         session = new
+        pieceID = id
+        UserDefaults.standard.set(id.uuidString, forKey: Self.lastPieceKey)
+        savedRevision = new.document.revision
+        seenRevision = new.document.revision
         isOpen = true
         refresh()
         wake()
@@ -135,10 +232,14 @@ final class Studio {
         guard isOpen, !session.isStroking, session.document.revision != savedRevision else { return }
         savedRevision = session.document.revision
         let snapshot = ArtStore.snapshot(of: session.document, camera: session.camera)
+        let store = store
         let before = saving
         saving = Task {
             await before?.value
-            do { try await store.save(snapshot) } catch {
+            do {
+                try await store.save(snapshot)
+                if !library.pieces.contains(where: { $0.id == pieceID }) { library.reload() }
+            } catch {
                 savedRevision = -1
                 message = "Saving didn't work: \(error.localizedDescription)"
             }
@@ -152,6 +253,7 @@ final class Studio {
         session.finishStroke()
         refresh()
         saveTimer?.cancel()
+        updatePicture()
         save()
         guard let saving else { return }
         let time = UIApplication.shared.beginBackgroundTask(withName: "Save")
@@ -173,6 +275,18 @@ final class Studio {
         update(\.isStroking, session.isStroking)
         update(\.triangleCount, session.mesh?.triangleCount ?? 0)
         update(\.bubble, makeBubble())
+        update(\.hasArt, session.mesh != nil)
+        update(\.isPicked, session.isPicked)
+        update(\.isMoving, session.isMoving)
+        update(\.canJoin, session.canJoin)
+        update(\.joinCount, session.joining?.count)
+        update(\.activeName, session.activeObject?.name ?? "")
+        update(\.mirror, session.mirror)
+        update(\.measure, session.measure)
+        update(\.snapCount, session.snapCount)
+        update(\.handles, session.isMoving && session.heldHandle == nil ? [] : session.handles)
+        if mode != session.mode { mode = session.mode }
+        if tool != session.tool { tool = session.tool }
         for skill in session.practiced { learn(Lesson(skill)) }
         if session.document.revision != seenRevision {
             seenRevision = session.document.revision
@@ -197,17 +311,27 @@ final class Studio {
     // MARK: Explaining
 
     /// The next thing to show someone, or nil once they have tried everything.
-    var lesson: Lesson? { isOpen ? Lesson.allCases.first { !learned.contains($0) } : nil }
+    var lesson: Lesson? {
+        guard isOpen, !showsGallery, joinCount == nil else { return nil }
+        return lessons.first { !learned.contains($0) }
+    }
+
+    /// The ones for what is being done now.
+    var lessons: [Lesson] { Lesson.allCases.filter { $0.mode == mode } }
 
     func learn(_ lesson: Lesson) {
         guard !learned.contains(lesson) else { return }
         withAnimation(.snappy) { _ = learned.insert(lesson) }
         Lesson.remember(learned)
-        if self.lesson == nil { tell("That's all of it. Double tap a spot to move in close.", for: 6) }
+        guard lessons.allSatisfy(learned.contains) else { return }
+        switch mode {
+        case .sculpt: tell("That's all of it. Tap Shapes below to add arms, ears or a hat.", for: 7)
+        case .shapes: tell("That's all of it. Tap Sculpt below to shape what you built.", for: 6)
+        }
     }
 
     func skipLessons() {
-        withAnimation(.snappy) { learned = Set(Lesson.allCases) }
+        withAnimation(.snappy) { learned.formUnion(lessons) }
         Lesson.remember(learned)
     }
 
@@ -245,10 +369,89 @@ final class Studio {
         wake()
     }
 
-    func start(from shape: StartingShape) {
+    func toggleMirror() {
+        let isOn = !session.mirror
+        command { $0.mirror = isOn }
+        tell(isOn ? "Mirror on: both sides change together" : "Mirror off: only the side you touch changes")
+    }
+
+    func add(_ shape: StartingShape) {
         work {
             let mesh = await Self.make(shape)
-            self.session.start(from: shape, mesh: mesh)
+            self.session.add(shape, mesh: mesh)
+            self.learn(.addShape)
+        }
+    }
+
+    func copyActive() {
+        guard let mesh = session.mesh else { return }
+        let snapshot = mesh.snapshot(), id = session.activeID
+        work {
+            let copy = await Self.copy(snapshot)
+            self.session.addCopy(of: id, mesh: copy)
+            self.tell("Copied. Drag the new one into place.")
+        }
+    }
+
+    func deleteActive() {
+        let name = session.activeObject?.name ?? "It"
+        command { $0.deleteActive() }
+        tell("\(name) is gone. Undo brings it back.")
+    }
+
+    func beginJoining() { command { $0.beginJoining() } }
+    func cancelJoining() { command { $0.cancelJoining() } }
+
+    /// Makes the chosen shapes one piece of clay.
+    func join() {
+        guard let plan = session.planJoin() else { return }
+        work {
+            guard let mesh = await Self.build(plan) else {
+                self.session.cancelJoining()
+                self.tell("Those couldn't be joined. Shapes need an inside, like a ball has.", for: 4)
+                return
+            }
+            guard self.session.finishJoin(plan, with: mesh) else { return }
+            self.learn(.join)
+            self.tell("Joined. Tap Sculpt to smooth over the seams.", for: 4)
+        }
+    }
+
+    enum Angle { case front, side, top }
+
+    func look(from angle: Angle) {
+        command { session in
+            switch angle {
+            case .front: session.look(yaw: 0, pitch: 0)
+            case .side: session.look(yaw: .pi / 2, pitch: 0)
+            case .top: session.look(yaw: 0, pitch: .pi / 2)
+            }
+        }
+    }
+
+    // MARK: Sending
+
+    func sendModel() { makeModel { self.outgoing = Outgoing(url: $0) } }
+
+    /// Shows the model standing in the room, through the camera.
+    func showInRoom() { makeModel { self.preview = $0 } }
+
+    private func makeModel(then use: @escaping (URL) -> Void) {
+        session.finishStroke()
+        let parts = USDWriter.parts(of: session.document), title = library.title(of: pieceID)
+        guard !parts.isEmpty else { return tell("There is nothing to send yet.") }
+        work {
+            do { use(try await Sending.model(parts, title: title)) } catch {
+                self.message = "The model couldn't be made: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func sendPicture() {
+        session.finishStroke()
+        guard let image = takePicture(1500, 1500) else { return tell("There is nothing to send yet.") }
+        do { outgoing = Outgoing(url: try Sending.picture(image, title: library.title(of: pieceID))) } catch {
+            message = "The picture couldn't be made: \(error.localizedDescription)"
         }
     }
 
@@ -281,6 +484,14 @@ final class Studio {
 
     @concurrent nonisolated private static func make(_ shape: StartingShape) async -> SculptMesh {
         SculptMesh(shape.makeMesh(detail: 90))
+    }
+
+    @concurrent nonisolated private static func copy(_ snapshot: SculptMesh.Snapshot) async -> SculptMesh {
+        SculptMesh(snapshot.makeMesh())
+    }
+
+    @concurrent nonisolated private static func build(_ plan: SculptSession.JoinPlan) async -> SculptMesh? {
+        plan.build()
     }
 
     @concurrent nonisolated private static func refine(_ snapshot: SculptMesh.Snapshot) async -> SculptMesh {
