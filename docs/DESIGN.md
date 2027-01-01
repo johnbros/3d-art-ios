@@ -15,6 +15,12 @@ first, not what gets left out.
 | Animate | Move objects over time, then skeletons and posing |
 | Share | Work with Blender in both directions, and send models in Messages |
 
+**It works offline, always.** Every feature has to work with no connection: sculpting,
+painting, animating, saving, making pictures, and reading and writing files. There are no
+accounts, no downloads before a feature works, and nothing kept only online. The one thing
+that may need a connection is the act of sending something out, such as through Messages, and
+that is the system's job, not the app's. A feature that can't meet this doesn't go in.
+
 Words used here: a **mesh** is a surface made of points joined into faces. A **chunk** is a
 few hundred neighboring faces. A **dab** is one press of a brush; a stroke is a row of them.
 
@@ -132,7 +138,8 @@ USDZ is the kind Messages can open.
 
 **Blender** needs a small add-on as well as a file, because importing a file makes new objects
 next to the old ones. The add-on finds each object by its ID and replaces its mesh in place,
-so modifiers and rigs set up there stay. If both sides changed, both copies are kept and the
+so modifiers and rigs set up there stay. Files can go by AirDrop or cable, so this needs no
+internet either. If both sides changed, both copies are kept and the
 person chooses.
 
 ## Build order
@@ -164,15 +171,17 @@ The work for a dab should depend on the points under the brush, not on the size 
 
 | Triangles | Points under the brush | Four dabs and one shading update |
 | --- | --- | --- |
-| 196,608 | 566 | 0.9 ms |
-| 786,432 | 2,264 | 2.6 ms |
-| 786,432 | 20,124 | 13.9 ms |
-| 3,145,728 | 9,054 | 8.4 ms |
+| 196,608 | 566 | 0.7 ms |
+| 786,432 | 2,264 | 1.8 ms |
+| 786,432 | 20,124 | 7.8 ms |
+| 3,145,728 | 9,054 | 4.6 ms |
+| 3,145,728 | 80,461 | 29.8 ms |
 
-At 120 frames a second a frame lasts 8.3 ms. Wide brushes on dense models go over that, so
-each frame has a budget for dabs, and the rest wait for the next frame. The picture keeps moving and
-the stroke catches up. The next step, if the phone needs it, is to spread each dab over
-several cores, as the shading update already is.
+At 120 frames a second a frame lasts 8.3 ms. Only a wide brush on a very dense model goes
+over that. Each frame has a budget for dabs, and what is left waits for the next one, so the
+picture keeps moving and the stroke catches up. Finding points, bounds and shading already
+use several cores. Moving the points is next if the phone needs it. Every pull request also
+runs these timings on GitHub's Mac runners.
 
 **On the phone:** turn on Show speed, which gives frame rate, work per frame, drawing time
 and how warm the phone is. Nothing here has been measured on a phone yet, so the two-million
