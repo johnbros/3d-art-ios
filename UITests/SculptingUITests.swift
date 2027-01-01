@@ -34,8 +34,20 @@ final class SculptingUITests: XCTestCase {
 
         app.buttons["brush"].tap()
         drag(place(0.60, 0.455), place(0.67, 0.455), hold: 0.3)
-        drag(place(0.60, 0.455), place(0.67, 0.455), hold: 0.3, stay: 2.5)
+        askForPicture("held-eye")
+        drag(place(0.60, 0.455), place(0.67, 0.455), hold: 0.3, stay: 5)
         keepPicture("3 eye")
+
+        // Move in and work finer, then look at the brush size while it changes.
+        place(0.64, 0.455).doubleTap()
+        sleep(1)
+        drag(place(0.35, 0.47), place(0.6, 0.47), hold: 0.3)
+        askForPicture("held-size")
+        drag(app.buttons["brush"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+            app.buttons["brush"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -0.4)), stay: 5)
+        keepPicture("3 zoomed in")
+        app.buttons["turn"].tap()
+        sleep(1)
 
         app.buttons["brush-grab"].tap()
         drag(place(0.5, 0.49), place(0.5, 0.54), hold: 0.3)
@@ -52,7 +64,8 @@ final class SculptingUITests: XCTestCase {
         sleep(3)
         app.buttons["options"].tap()
         app.buttons["Show speed"].tap()
-        sleep(2)
+        XCTAssertTrue(app.staticTexts["speed"].waitForExistence(timeout: 5))
+        sleep(1)
         keepPicture("6 finer")
 
         undo.tap()
@@ -76,6 +89,12 @@ final class SculptingUITests: XCTestCase {
         sleep(2)
         keepPicture("9 cone")
         XCTAssertTrue(undo.isEnabled)
+    }
+
+    /// A test can't take a picture while it holds a finger down, so this leaves a note for
+    /// the script in check.yml, which takes one from outside two seconds later.
+    private func askForPicture(_ name: String) {
+        FileManager.default.createFile(atPath: "/tmp/art3d-picture", contents: Data(name.utf8))
     }
 
     @MainActor private func keepPicture(_ name: String) {

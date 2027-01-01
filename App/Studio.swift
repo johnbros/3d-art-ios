@@ -47,7 +47,10 @@ final class Studio {
     var raisesBrush = false {
         didSet { session.raise = raisesBrush ? 76 : 0 }
     }
-    var showsSpeed = false
+    var showsSpeed = false {
+        // A resting picture has to start drawing again to have a speed.
+        didSet { wake() }
+    }
     /// The size ring shown while the brush dial is turned.
     var isAdjustingBrush = false
 
