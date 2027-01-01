@@ -87,6 +87,16 @@ jobs:
           perl -e 'alarm 60; exec @ARGV' xcrun usdchecker build/model.usdz || echo "usdchecker did not pass or is missing"
           # Draws it with SceneKit, which needs no screen, to see that the file really opens.
           perl -e 'alarm 180; exec @ARGV' swift .github/preview.swift build/model.usdz build/pictures/mac-preview.png
+      # The video the app made to send, small enough to go in the log in pieces.
+      - name: Keep the video
+        if: matrix.tests == 'PieceUITests'
+        timeout-minutes: 5
+        run: |
+          data=$(xcrun simctl get_app_container 'iPhone 18 Pro' app.art3d.dev data)
+          file=$(find "$data/tmp" -name '*.mp4' | head -1)
+          mkdir -p build/pictures && ls -l "$file" && cp "$file" build/pictures/video.mp4
+          avconvert --preset Preset640x480 --source build/pictures/video.mp4 --output build/small.mp4 && ls -l build/small.mp4
+          base64 -i build/small.mp4 | fold -w 60000 | sed 's/^/video /'; echo
       # Real Blender, as a Python module. First the add-on's own tests, then the piece the app
       # just made goes in, gets a hat, and comes back to the app.
       - uses: actions/setup-python@v6

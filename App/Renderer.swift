@@ -497,6 +497,12 @@ final class Renderer {
         return items
     }
 
+    private func gatherBetweenFrames(_ session: SculptSession) -> [Item] {
+        inFlight.wait()
+        defer { inFlight.signal() }
+        return gather(session, frame % Self.framesInFlight, isPlain: true)
+    }
+
     /// The floor sits under everything, and holds still while something is being dragged.
     private func floor(_ session: SculptSession) -> Vec4 {
         if !session.isMoving || lastFloor == .zero {
@@ -682,9 +688,7 @@ final class Renderer {
             let depth = texture(.depth32Float, .renderTarget), let result = texture(.bgra8Unorm_srgb, [.renderTarget, .shaderRead], isShared: true)
         else { return nil }
 
-        inFlight.wait()
-        let items = gather(session, frame % Self.framesInFlight, isPlain: true)
-        inFlight.signal()
+        let items = gatherBetweenFrames(session)
         let ground = floor(session)
         let look = session.look, toSun = look.toSun
         let sunAcross = (abs(toSun.y) > 0.999 ? Vec3(1, 0, 0) : Vec3(0, 1, 0).cross(toSun)).normalized(), sunUpward = toSun.cross(sunAcross)

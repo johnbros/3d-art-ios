@@ -51,6 +51,16 @@ final class PieceUITests: XCTestCase {
                 turn(dial, by: CGVector(dx: 0, dy: -110 * log(wanted.0 / size[kind]!)))
                 turn(dial, by: CGVector(dx: 220 * (wanted.1 - strength[kind]!), dy: 0))
                 (size[kind], strength[kind]) = wanted
+            case "wait": sleep(UInt32(numbers[0]))
+            case "item": menuItem(rest, app).tap()
+            case "await":
+                let sign = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", rest)).firstMatch
+                XCTAssertTrue(sign.waitForExistence(timeout: 180), "never saw \(rest)")
+            case "time":
+                // The strip has a little room at each end.
+                let strip = app.descendants(matching: .any)["timeline"].firstMatch, width = strip.frame.width
+                strip.coordinate(withNormalizedOffset: CGVector(dx: (12 + numbers[0] * (width - 24)) / width, dy: 0.5)).tap()
+                usleep(500_000)
             case "picture":
                 sleep(1)
                 keepPicture(rest)

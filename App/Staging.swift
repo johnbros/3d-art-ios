@@ -85,7 +85,7 @@ struct LightBar: View {
         .glassEffect(.regular, in: .capsule)
     }
 
-    private func slider(_ value: Double, in range: ClosedRange<Double>, _ set: @escaping (Double) -> Void) -> some View {
+    private func slider(_ value: Double, in range: ClosedRange<Double>, _ set: @escaping @MainActor (Double) -> Void) -> some View {
         Slider(value: Binding(get: { min(max(value, range.lowerBound), range.upperBound) }, set: set), in: range) {
             Text(studio.lamp == nil ? "Brightness of the day" : "Brightness of the lamp")
         } minimumValueLabel: {
