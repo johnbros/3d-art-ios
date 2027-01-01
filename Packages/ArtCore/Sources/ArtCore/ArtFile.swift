@@ -59,7 +59,7 @@ public actor ArtStore {
     public init(folder: URL) { self.folder = folder }
 
     public static func snapshot(of document: ArtDocument, camera: OrbitCamera) -> Snapshot {
-        var scene = document.scene
+        var scene = document.scene.atRest
         // There is never a shape without its points. If there were, the file wouldn't open, so
         // better to lose the empty name than the piece.
         scene.objects.removeAll { $0.content == .mesh && document.meshes[$0.id] == nil }
@@ -133,6 +133,7 @@ public actor ArtStore {
         }
         for object in index.scene.objects {
             if case .drawing(let drawing) = object.content { meshes[object.id] = SculptMesh(drawing.makeMesh()) }
+            if object.light != nil { meshes[object.id] = .bulb() }
         }
         return Loaded(
             scene: index.scene, camera: index.camera, meshes: meshes, ledger: index.exchanged ?? Exchange.Ledger())

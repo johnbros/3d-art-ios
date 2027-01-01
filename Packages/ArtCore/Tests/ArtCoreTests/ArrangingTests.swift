@@ -302,14 +302,13 @@ import Testing
         s.beginJoining()
         let plan = try #require(s.planJoin()), joined = try #require(plan.build())
         #expect(s.finishJoin(plan, with: joined))
-        let (colors, owner) = joined.makeMesh().palette()
-        #expect(Set(colors) == [red, blue] && Set(owner).count == 2)
+        let counts = Dictionary(joined.colors.map { ($0, 1) }, uniquingKeysWith: +)
+        #expect(counts[red]! + counts[blue]! > joined.pointCount * 9 / 10)
         // The top ball is the red one.
         let m = joined.makeMesh(), top = m.positions.indices.max { m.positions[$0].y < m.positions[$1].y }!
         #expect(m.colors[top] == red)
-        let text = String(decoding: USDWriter.model(USDWriter.parts(of: s.document), name: "x"), as: UTF8.self)
-        #expect(text.components(separatedBy: "def GeomSubset").count == 3)
-        #expect(text.components(separatedBy: "def Material ").count == 3)
+        // The seam is blended, so the colors travel as a picture.
+        #expect(USDWriter.model(USDWriter.parts(of: s.document), name: "x").paint != nil)
     }
 
     @Test func joiningStartsWithTheWholeCharacter() {

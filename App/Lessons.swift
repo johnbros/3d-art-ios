@@ -8,6 +8,9 @@ enum Lesson: String, CaseIterable {
     case turn, moveView, size, dig, undo
     case turnAndSize, join
     case drawLine, lookAround, puff
+    case pickColor, brushColor, soften
+    case readyMove, laterPose, play, bones
+    case sky, sun, lamp, picture
 
     /// Where it is taught.
     var modes: [SculptSession.Mode] {
@@ -16,10 +19,14 @@ enum Lesson: String, CaseIterable {
         case .sculpt, .moveView, .size, .dig, .undo: [.sculpt]
         case .addShape, .moveShape, .turnAndSize, .join: [.shapes]
         case .drawLine, .lookAround, .puff: [.draw]
+        case .brushColor, .pickColor, .soften: [.paint]
+        case .readyMove, .laterPose, .play, .bones: [.animate]
+        case .sky, .sun, .lamp, .picture: [.scene]
         }
     }
 
-    init(_ skill: SculptSession.Skill) {
+    /// Nil for what is only half of something worth learning.
+    init?(_ skill: SculptSession.Skill) {
         switch skill {
         case .sculpt: self = .sculpt
         case .turn: self = .turn
@@ -27,13 +34,19 @@ enum Lesson: String, CaseIterable {
         case .undo: self = .undo
         case .moveShape: self = .moveShape
         case .draw: self = .drawLine
+        case .paint: self = .brushColor
+        case .pose: return nil
+        case .secondPose: self = .laterPose
+        case .play: self = .play
+        case .bone: return nil
+        case .bend: self = .bones
         }
     }
 
     var text: String {
         switch self {
         case .sculpt: "Drag on the clay to shape it"
-        case .turn: "Drag an empty spot, or the View dial, to look from another side"
+        case .turn: "Drag the View dial, or any empty spot, to look around. Tap the dial to see it all."
         case .moveView: "Pinch to get closer. Drag with two fingers to slide."
         case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"
@@ -44,6 +57,17 @@ enum Lesson: String, CaseIterable {
         case .drawLine: "Draw with one finger, on a shape or on empty space"
         case .lookAround: "Drag the View dial to look from another side, then draw again"
         case .puff: "Tap Puff, then draw an outline. It fills up like a balloon."
+        case .brushColor: "Brush it on, or tap for a dot. While Mirror is on, both sides get it."
+        case .pickColor: "Tap Color to choose one, and how it looks: clay, shiny, metal or glass"
+        case .soften: "Tap Soften, then rub back and forth where two colors meet to blend them"
+        case .readyMove: "Tap Ready-made to make it spin, hop or sway"
+        case .laterPose: "To add a pose, drag the orange bar to another time, then move the shape"
+        case .play: "Tap Play to watch it, over and over"
+        case .bones: "Tap Bones to make a body, arms or legs that bend"
+        case .sky: "Tap Sky to choose the time of day"
+        case .sun: "Drag the Sun dial to move the light and its shadows"
+        case .lamp: "Tap Lamp to add a light you can put anywhere"
+        case .picture: "Turn the view until you like it, then tap Picture"
         case .join: "Like how it looks? Tap Join to make it one piece of clay."
         }
     }
@@ -63,6 +87,17 @@ enum Lesson: String, CaseIterable {
         case .drawLine: "scribble.variable"
         case .lookAround: "rotate.3d"
         case .puff: "cloud"
+        case .brushColor: "paintbrush.pointed"
+        case .pickColor: "paintpalette"
+        case .soften: "drop"
+        case .readyMove: "wand.and.sparkles"
+        case .laterPose: "point.bottomleft.forward.to.point.topright.scurvepath"
+        case .play: "play"
+        case .bones: "figure.wave"
+        case .sky: "cloud.sun"
+        case .sun: "sun.max"
+        case .lamp: "lightbulb"
+        case .picture: "camera"
         }
     }
 
@@ -86,6 +121,14 @@ struct LessonCard: View {
     let studio: Studio
     let lesson: Lesson
 
+    private var text: String {
+        switch lesson {
+        case .addShape where studio.isScene: "Tap Add for a shape, or something from My art"
+        case .bones where studio.hasBones: "Now bend it: drag the dot at the end of a bone"
+        default: lesson.text
+        }
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: lesson.symbol)
@@ -93,7 +136,7 @@ struct LessonCard: View {
                 .foregroundStyle(.orange)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 5) {
-                Text(lesson == .addShape && studio.isScene ? "Tap Add for a shape, or something from My art" : lesson.text)
+                Text(text)
                     .font(.subheadline.weight(.medium))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("lesson")
@@ -119,7 +162,7 @@ struct LessonCard: View {
         .padding(.leading, 16)
         .padding(.trailing, 10)
         .padding(.vertical, 9)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.panel, in: .capsule)
         .id(lesson)
         .transition(.blurReplace)
     }
