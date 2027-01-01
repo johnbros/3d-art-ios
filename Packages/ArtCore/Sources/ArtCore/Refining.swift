@@ -158,7 +158,7 @@ extension SculptMesh {
 
         while !edges.isEmpty, triangleCount < limit {
             var fresh = Set<Int>()
-            for e in edges {
+            for e in edges where triangleCount < limit {
                 let a = UInt32(e.key >> 32), b = UInt32(truncatingIfNeeded: e.key)
                 if let new = split(a, b, &patch, &fresh) { added(a, b, new) }
             }

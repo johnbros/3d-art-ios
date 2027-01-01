@@ -432,7 +432,11 @@ final class Studio {
         update(\.hasArt, !session.document.meshes.isEmpty)
         update(\.hasSketch, session.hasSketch)
         // Only asked for while it shows, since it looks at every point.
-        if kind == .protect, !session.isStroking { update(\.hasProtection, session.hasProtection) }
+        if kind == .protect || hidesProtected, !session.isStroking {
+            update(\.hasProtection, session.hasProtection)
+            // Nothing left to hide, or something else is in hand: there would be no way back.
+            if hidesProtected, !hasProtection { hidesProtected = false }
+        }
         update(\.hiddenCount, session.hiddenCount)
         update(\.hasSheet, session.sheet != nil)
         if !isWorking, let plan = session.takePuff() { fill(plan) }
@@ -888,7 +892,7 @@ final class Studio {
         work {
             let mesh = await Self.build(plan)
             self.tell(self.session.finishEvenOut(plan, with: mesh)
-                ? "Evened out. Your finest marks are still there."
+                ? "Evened out, with your fine marks kept."
                 : "That one is too thin to even out.", for: 3)
         }
     }

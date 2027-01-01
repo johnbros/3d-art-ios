@@ -25,6 +25,13 @@ struct StudioScreen: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(studio.isOpen && !studio.isWorking)
 
+                // Names stay readable over light clay that fills the screen.
+                LinearGradient(colors: [.black.opacity(0), .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 230)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+
                 overlays.ignoresSafeArea().allowsHitTesting(false)
 
                 VStack(spacing: 0) {
@@ -32,13 +39,6 @@ struct StudioScreen: View {
                     notes
                     Spacer()
                     dock
-                }
-                // Names stay readable over light clay that fills the screen.
-                .background(alignment: .bottom) {
-                    LinearGradient(colors: [.black.opacity(0), .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 190)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
                 }
                 // Out of the way while the finger is down, but still there for the other thumb.
                 .opacity(studio.isStroking || studio.isMoving ? 0.35 : 1)

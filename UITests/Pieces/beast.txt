@@ -121,6 +121,7 @@ tap join
 tap join-now
 wait 3
 color Dark green
+picture beast joined
 add Ball
 color Dark brown
 tap tool-size

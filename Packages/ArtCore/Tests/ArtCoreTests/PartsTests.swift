@@ -167,6 +167,52 @@ import Testing
         #expect(s.activeObject!.content == .mesh)
     }
 
+    @Test func aFinelySculptedShapeFlowsIntoWhatItIsJoinedWith() throws {
+        // A ball with fine faces at the front, standing in a slab.
+        let ball = SculptMesh(StartingShape.ball.makeMesh(detail: 30))
+        var patch = ball.startPatch()
+        for _ in 0..<4 {
+            ball.refine(near: [Vec3(0, -0.75, 0.66).normalized()], radius: 0.4, edge: 0.01, limit: 300_000, into: &patch)
+        }
+        for v in 0..<ball.pointCount { ball.positions[v] = ball.positions[v].normalized() }
+        let sources = [
+            Fuse.Source(mesh: ball.makeMesh()),
+            Fuse.Source(
+                mesh: StartingShape.slab.makeMesh(detail: 20),
+                matrix: Transform(position: Vec3(0, -0.8, 0), scale: Vec3(2, 1.5, 2)).matrix),
+        ]
+        let cell = try #require(Fuse.cellSize(for: sources, triangleLimit: 60_000))
+        let even = try #require(Fuse.fuse(sources, cell: cell))
+        let new = Fuse.restoringDetail(even, of: sources, cell: cell, triangleLimit: 100_000)
+        #expect(new.triangleCount > even.triangleCount * 11 / 10 && new.triangleCount < 100_100)
+        // No neighbors fold over each other, along the seam or anywhere else.
+        var ways: [SIMD2<UInt32>: Vec3] = [:], folds = 0
+        for t in 0..<new.triangleCount {
+            let (a, b, c) = new.corners(t), p = new.positions[Int(a)]
+            let way = (new.positions[Int(b)] - p).cross(new.positions[Int(c)] - p).normalized(or: .zero)
+            for (x, y) in [(a, b), (b, c), (c, a)] {
+                let key = SIMD2(min(x, y), max(x, y))
+                if let other = ways[key], other.dot(way) < 0 { folds += 1 }
+                ways[key] = way
+            }
+        }
+        #expect(folds == 0)
+    }
+
+    @Test func aFewLargeFacesAreNoTroubleToJoin() throws {
+        let corners = (0..<8).map { Vec3($0 & 1 == 0 ? -2 : 2, $0 & 2 == 0 ? -2 : 2, $0 & 4 == 0 ? -2 : 2) }
+        let faces: [[UInt32]] = [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]]
+        let box = Mesh(positions: corners, faces: faces)
+        let sources = [
+            Fuse.Source(mesh: box, matrix: Transform(rotation: Quat(angle: 0.7, axis: Vec3(1, 0.4, 0.2).normalized())).matrix),
+            Fuse.Source(mesh: StartingShape.ball.makeMesh(detail: 30), matrix: Transform(position: Vec3(0, 4.5, 0)).matrix),
+        ]
+        let cell = try #require(Fuse.cellSize(for: sources, triangleLimit: 60_000))
+        let even = try #require(Fuse.fuse(sources, cell: cell)), start = ContinuousClock.now
+        _ = Fuse.restoringDetail(even, of: sources, cell: cell, triangleLimit: 100_000)
+        #expect(ContinuousClock.now - start < .seconds(8))
+    }
+
     @Test(arguments: [false, true]) func whatWasCarvedUpCloseSurvivesANewSurface(joins: Bool) throws {
         let s = session(detail: 30)
         // A fine ridge, made from close by.

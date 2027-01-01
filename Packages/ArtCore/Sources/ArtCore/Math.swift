@@ -225,6 +225,10 @@ public struct Bounds: Equatable, Sendable {
         return b
     }
 
+    @inlinable public func intersects(_ b: Bounds) -> Bool {
+        min.x <= b.max.x && max.x >= b.min.x && min.y <= b.max.y && max.y >= b.min.y && min.z <= b.max.z && max.z >= b.min.z
+    }
+
     @inlinable public func distanceSquared(to p: Vec3) -> Float {
         (pointwiseMin(pointwiseMax(p, min), max) - p).lengthSquared
     }
