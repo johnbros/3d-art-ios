@@ -52,6 +52,17 @@ jobs:
         run: |
           mkdir -p build/pictures
           xcrun xcresulttool export attachments --path build/result.xcresult --output-path build/pictures || true
+      # Small copies in the log, for reviewers who can read logs but not download files.
+      - name: Small pictures
+        if: always()
+        working-directory: build/pictures
+        run: |
+          for f in *.png; do
+            sips -s format jpeg -s formatOptions 45 --resampleWidth 402 "$f" --out small.jpg > /dev/null
+            echo "picture $f $(base64 -i small.jpg)"
+          done
+          echo "manifest $(base64 -i manifest.json)"
+          rm -f small.jpg
       - uses: actions/upload-artifact@v7
         if: always()
         with:
