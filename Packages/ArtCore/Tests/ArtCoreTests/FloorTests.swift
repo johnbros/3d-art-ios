@@ -123,6 +123,23 @@ import Testing
         }
     }
 
+    @Test func aTableTopFindsTheMiddleOfItsLeg() {
+        let s = session()
+        s.add(.tube, mesh: mesh(.tube))
+        let leg = s.activeID
+        var scene = s.document.scene
+        scene[leg]!.transform = Transform(position: Vec3(1.5, 0.5, 0), scale: Vec3(repeating: 0.5))
+        s.document.perform(.scene(scene))
+        let top = box(s, leg).max.y
+        s.add(.slab, mesh: mesh(.slab))
+        let p = s.activeObject!.transform.position
+        // Aimed a little to one side and a little low, as a thumb would.
+        let aim = screen(s, Vec3(1.6, top - 0.1, 0.4))
+        drag(s, from: screen(s, p), to: screen(s, p) + aim - screen(s, Vec3(p.x, 0, p.z)))
+        let b = box(s)
+        #expect(abs(b.min.y - top) < 1e-3 && abs(b.center.x - 1.5) < 0.01 && abs(b.center.z) < 0.01, "\(b) \(top)")
+    }
+
     /// A room with a block in the middle of it.
     private func furnished() -> SculptSession {
         let s = session()

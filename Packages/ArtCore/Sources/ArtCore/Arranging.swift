@@ -476,11 +476,11 @@ extension SculptSession {
         func offset(_ q: Quat) -> Vec3 {
             q.rotate((document.meshes[m.object]?.bounds.center ?? .zero) * m.start.scale)
         }
-        if sticks, let hit = supportHit(camera.ray(through: point, viewport), skipping: m.object) {
-            var position = hit.position, normal = steadyNormal(around: point, hit, skipping: m.object)
+        if sticks, let rest = restingPlace(under: point, half, &m) {
+            var position = rest.position, normal = rest.normal
             if m.isTwin { position = position.mirroredX; normal = normal.mirroredX }
             if m.before[m.object]?.mirrors == true {
-                let slack = middleSlack(m.object, t, at: hit.position)
+                let slack = middleSlack(m.object, t, at: rest.position)
                 let isClose = abs(position.x) < slack
                 if isClose { position.x = 0; normal = Vec3(0, normal.y, normal.z).normalized() }
                 note("middle", isClose ? "" : nil, &m)
@@ -526,6 +526,33 @@ extension SculptSession {
         if m.isTwin { middle = middle.mirroredX }
         t.position = middle - offset(t.rotation)
         centerIfClose(&t, &m)
+    }
+
+    /// Where a shape being dragged comes to rest.
+    private func restingPlace(under point: Vec2, _ half: Vec3, _ m: inout LiveMove) -> (position: Vec3, normal: Vec3)? {
+        guard var hit = supportHit(camera.ray(through: point, viewport), skipping: m.object) else { return nil }
+        guard let floor = m.before.floor, hit.object != Self.floorID else {
+            return (hit.position, steadyNormal(around: point, hit, skipping: m.object))
+        }
+        let support = bounds { $0 == hit.object }
+        // Near the top of something's side means on top of it, which is easier than having to
+        // hit the top itself.
+        if abs(hit.normal.y) < 0.5, m.before[hit.object]?.isLocked != true {
+            for step: Float in [10, 20, 30] {
+                guard let above = sceneHit(camera.ray(through: point - Vec2(0, step), viewport), skipping: m.object),
+                    above.object == hit.object, above.normal.y > 0.7
+                else { continue }
+                hit = above
+                break
+            }
+        }
+        // Something bigger than what holds it up, such as a table top on its leg, goes in the
+        // middle of it.
+        let isCentered = hit.normal.y > 0.7 && support.max.y - floor > 0.05
+            && support.size.x < half.x * 2 && support.size.z < half.z * 2
+        note("leg", isCentered ? "" : nil, &m)
+        return isCentered ? (Vec3(support.center.x, support.max.y, support.center.z), Vec3(0, 1, 0))
+            : (hit.position, steadyNormal(around: point, hit, skipping: m.object))
     }
 
     /// The nearest thing that could hold a shape up: another shape, or the floor.

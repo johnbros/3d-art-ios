@@ -165,7 +165,7 @@ final class ShapesUITests: XCTestCase {
         use("move")
         finger.drag(0.563, 0.49, to: 0.76, 0.53, hold: 0.2)
         addShape("Slab")
-        finger.drag(0.629, 0.576, to: 0.765, 0.52, hold: 0.2)
+        finger.drag(0.562, 0.512, to: 0.77, 0.525, hold: 0.2)
         sleep(1)
         keepPicture("r5 furniture")
 
