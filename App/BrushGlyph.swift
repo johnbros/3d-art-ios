@@ -90,7 +90,7 @@ extension BrushKind {
         switch self {
         case .build: "Build adds clay. Tap the Size dial to dig."
         case .smooth: "Smooth evens out bumps"
-        case .grab: "Grab pulls the clay along with your finger"
+        case .grab: "Grab pulls the clay along with your finger, at the same distance from you"
         case .crease: "Crease cuts a thin line"
         case .flatten: "Flatten presses clay into a flat spot"
         case .inflate: "Inflate puffs the clay up"

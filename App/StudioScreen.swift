@@ -51,6 +51,16 @@ struct StudioScreen: View {
                 // Out of the way while the finger is down, but still there for the other thumb.
                 .opacity(studio.isStroking || studio.isMoving ? 0.35 : 1)
                 .animation(.easeInOut(duration: 0.2), value: studio.isStroking || studio.isMoving)
+
+                // Stays bright while the finger is down, since it is for the other thumb then.
+                Group {
+                    if studio.canSteer { DepthBar(studio: studio).transition(.opacity) }
+                }
+                .animation(.easeInOut(duration: 0.2), value: studio.canSteer)
+                .padding(.horizontal, 16)
+                .padding(.bottom, Self.dockHeight - 2)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .allowsHitTesting(!studio.isChanging)
             }
         }
         .preferredColorScheme(.dark)
@@ -94,6 +104,8 @@ struct StudioScreen: View {
             if studio.mode == .shapes || studio.mode == .animate || studio.mode == .scene { HandlesOverlay(studio: studio) }
             if studio.mode == .animate { BonesOverlay(studio: studio) }
             BubbleRim(studio: studio)
+            SpotMark(studio: studio)
+            SideWindowFrame(studio: studio)
             if studio.isAdjustingBrush {
                 if studio.mode == .draw { PenPreview(studio: studio) } else { BrushPreview(brush: studio.brush) }
             }

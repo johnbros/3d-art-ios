@@ -154,11 +154,17 @@ public final class SculptSession {
     public internal(set) var practiced: Set<Skill> = []
 
     private var touches = TouchInterpreter()
-    private var live: LiveStroke?
+    private(set) var live: LiveStroke?
+    /// The last pull, for as long as it can still be pushed nearer or farther.
+    private var lastPull: LastPull?
+    /// What is happening seen from the side, while how near or far it is can't be told otherwise.
+    /// See Depth.swift.
+    public internal(set) var sideView: SideView?
+    var sideWatch: SideWatch?
     /// The scene as it was before a control started changing it.
     var adjusting: Scene?
     private var protection: (mesh: SculptMesh, revision: UInt64, isAny: Bool)?
-    private struct LiveStroke {
+    struct LiveStroke {
         var stroke: SculptStroke
         var kind: BrushKind
         var mirrors: Bool
@@ -171,7 +177,21 @@ public final class SculptSession {
         var toWorld: Mat4
         /// Object size of one world unit.
         var scale: Float
-        var grab: (anchor: Vec3, finger: Vec2)?
+        var hold: Hold?
+        /// How big the brush is in the world, for what it holds.
+        var radius: Float = 0
+    }
+    private struct LastPull {
+        var object: ObjectID
+        var isTwin: Bool
+        var brush: Brush
+        var start: Vec3
+        var tip: Vec3
+        var radius: Float
+        /// Nothing else may have happened since.
+        var revision: Int
+        /// False when a spot was only touched, and there is nothing to take back yet.
+        var isRecorded: Bool
     }
 
     private var flight: (from: OrbitCamera, to: OrbitCamera, start: Double?)?
@@ -255,7 +275,7 @@ public final class SculptSession {
                 switch mode {
                 case .shapes, .scene: pick(at: p)
                 case .animate: pickPose(at: p)
-                case .sculpt: break
+                case .sculpt: touchSpot(at: p)
                 case .paint: touchUp(at: p)
                 case .draw: dot(at: p)
                 }
@@ -375,18 +395,33 @@ public final class SculptSession {
         guard let hit = sceneHit(raised(finger)), let object = document.scene[hit.object],
             mode == .paint || !object.isLocked
         else { return }
-        activeID = hit.object
-        isOnTwin = hit.isTwin
+        cursor = Cursor(finger: finger, point: raised(finger))
+        guard var new = makeStroke(on: hit.object, isTwin: hit.isTwin, with: brush, kind, at: finger) else { return }
+        if kind == .grab {
+            takeHold(
+                &new, of: Hold(hit.position, at: raised(finger), camera), radius: brushRadius(.grab, at: hit.position))
+        } else {
+            new.waiting = [finger]
+        }
+        live = new
+    }
+
+    /// Gets an object ready to be brushed.
+    private func makeStroke(
+        on id: ObjectID, isTwin: Bool, with b: Brush, _ kind: BrushKind, at finger: Vec2
+    ) -> LiveStroke? {
+        guard let object = document.scene[id] else { return nil }
+        activeID = id
+        isOnTwin = isTwin
         // Once it is sculpted, a drawing is clay.
         if let scene = sceneWithClay(activeID) { document.prepare(.scene(scene)) }
         evenOutScale()
-        guard let mesh = document.meshes[activeID] else { return }
+        guard let mesh = document.meshes[activeID] else { return nil }
         let toWorld = activeMatrix
         // A twin follows by itself. Only an object in the middle needs both sides brushed.
         let bothSides = object.mirrors && !document.scene.isPair(activeID)
         let toObject = toWorld.affineInverse
-        let b = brush
-        var new = LiveStroke(
+        return LiveStroke(
             stroke: SculptStroke(
                 on: mesh, brush: b, mirror: bothSides,
                 detailLimit: addsDetail ? Self.triangleLimit : 0, paint: paint),
@@ -395,19 +430,58 @@ public final class SculptSession {
             path: StrokePath(start: finger, spacing: b.screenRadius * SculptStroke.spacing),
             waiting: [], toObject: toObject, toWorld: toWorld,
             scale: toObject.transformVector(Vec3(1, 1, 1).normalized()).length)
-        cursor = Cursor(finger: finger, point: raised(finger))
-        if b.kind == .grab {
-            guard let dab = dab(at: finger, new) else {
-                cursor = nil
-                document.dropPrepared()
-                return
-            }
-            new.stroke.beginGrab(dab)
-            new.grab = (toWorld.transformPoint(dab.center), finger)
-        } else {
-            new.waiting = [finger]
-        }
+    }
+
+    // MARK: Pulling
+
+    var hold: Hold? { live?.hold }
+    var isHolding: Bool { live?.hold != nil }
+    var hasLastPull: Bool { lastPull?.revision == document.revision && document.scene[lastPull!.object]?.isVisible == true }
+
+    /// Where the last pull ended, while it can still be changed.
+    public var lastPulled: Vec3? { live == nil && canSteer ? lastPull?.tip : nil }
+
+    private func takeHold(_ new: inout LiveStroke, of hold: Hold, radius: Float) {
+        new.hold = hold
+        new.radius = radius
+        new.stroke.beginGrab(.init(
+            center: new.toObject.transformPoint(hold.start), normal: Vec3(0, 0, 1), radius: radius * new.scale))
+    }
+
+    /// A tap with Grab chooses a spot to push or pull without dragging it first.
+    private func touchSpot(at p: Vec2) {
+        finishStroke()
+        guard kind == .grab, let hit = sceneHit(raised(p)), document.scene[hit.object]?.isLocked != true else { return }
+        lastPull = LastPull(
+            object: hit.object, isTwin: hit.isTwin, brush: brush, start: hit.position, tip: hit.position,
+            radius: brushRadius(.grab, at: hit.position), revision: document.revision, isRecorded: false)
+    }
+
+    /// Takes the last pull back up where it ended, without a finger on it.
+    private func reopenPull() {
+        guard live == nil, hasLastPull, let pull = lastPull else { return }
+        if pull.isRecorded { document.undo() }
+        guard var new = makeStroke(on: pull.object, isTwin: pull.isTwin, with: pull.brush, .grab, at: .zero) else { return }
+        takeHold(&new, of: Hold(pull.start, at: nil, tip: pull.tip, camera), radius: pull.radius)
         live = new
+    }
+
+    func steerPull(by points: Float) {
+        if live == nil { reopenPull() }
+        guard let hold = live?.hold else { return }
+        live!.hold!.follow(camera, viewport)
+        live!.hold!.push(points * camera.worldPerPoint(at: hold.tip, viewport))
+    }
+
+    func endSteeringPull() {
+        if let hold, hold.finger == nil { finishStroke() }
+    }
+
+    /// Ends a pull. Nil when it went nowhere, which is a way to choose a spot.
+    private func endPull(_ current: LiveStroke, _ hold: Hold) -> SculptDelta? {
+        let isStill = (hold.tip - hold.start).length < 0.5 * camera.worldPerPoint(at: hold.start, viewport)
+        if isStill { current.stroke.cancel() }
+        return isStill ? nil : current.stroke.finish()
     }
 
     /// A shape that was stretched one way would stretch every mark made on it too. So its
@@ -475,8 +549,8 @@ public final class SculptSession {
         guard live != nil else { return }
         cursor?.finger = finger
         cursor?.point = raised(finger)
-        if live!.grab != nil {
-            live!.grab!.finger = finger
+        if live!.hold != nil {
+            live!.hold!.finger = raised(finger)
         } else {
             live!.waiting += live!.path.move(to: finger)
         }
@@ -484,7 +558,7 @@ public final class SculptSession {
 
     private func endStroke() {
         guard live != nil else { return }
-        if live!.grab == nil { live!.waiting += live!.path.finish() }
+        if live!.hold == nil { live!.waiting += live!.path.finish() }
         live!.ended = true
     }
 
@@ -555,13 +629,11 @@ public final class SculptSession {
         guard var current = live else { return }
         let start = ContinuousClock.now
         var done = 0
-        if let grab = current.grab {
-            let tip = camera.unproject(raised(grab.finger), facingPlaneThrough: grab.anchor, viewport)
-            current.stroke.moveGrab(to: current.toObject.transformVector(tip - grab.anchor))
-            showCursor(
-                Cursor.Spot(
-                    position: tip, normal: camera.back,
-                    radius: brushRadius(current.kind, at: grab.anchor)), current)
+        if var hold = current.hold {
+            hold.follow(camera, viewport)
+            current.hold = hold
+            current.stroke.moveGrab(to: current.toObject.transformVector(hold.tip - hold.start))
+            if cursor != nil { showCursor(.init(position: hold.tip, normal: hold.pane.normal, radius: current.radius), current) }
         } else {
             while done < current.waiting.count {
                 if let dab = dab(at: current.waiting[done], current) { current.stroke.apply(dab) }
@@ -572,11 +644,18 @@ public final class SculptSession {
         }
         current.stroke.finishBatch()
         if current.ended, current.waiting.isEmpty {
-            if let delta = current.stroke.finish() {
+            let delta = current.hold.map { endPull(current, $0) } ?? current.stroke.finish()
+            if let delta {
                 practiced.insert(mode == .paint ? .paint : .sculpt)
                 document.record(delta, on: current.object)
             } else {
                 document.dropPrepared()
+            }
+            if let hold = current.hold {
+                lastPull = LastPull(
+                    object: current.object, isTwin: isOnTwin, brush: current.stroke.brush, start: hold.start,
+                    tip: delta == nil ? hold.start : hold.tip, radius: current.radius, revision: document.revision,
+                    isRecorded: delta != nil)
             }
             live = nil
             cursor = nil
@@ -595,6 +674,7 @@ public final class SculptSession {
         workOnStroke(budget: strokeBudget)
         workOnLine(time: time)
         play(time)
+        let isWatching = watchFromTheSide(time)
         if var f = flight {
             let start = f.start ?? time
             f.start = start
@@ -602,7 +682,7 @@ public final class SculptSession {
             camera = .blend(f.from, f.to, smoothstep(0, 1, t))
             flight = t < 1 ? f : nil
         }
-        return live != nil || isPlaying || boneDrag != nil || move != nil || line != nil || flight != nil || !touches.isIdle
+        return live != nil || isWatching || isPlaying || boneDrag != nil || move != nil || line != nil || flight != nil || !touches.isIdle
     }
 
     /// Zooming moves toward what the view turns around. Far away that is the middle of the

@@ -456,6 +456,14 @@ fragment float4 sheetFragment(
     constant FrameUniforms &frame [[buffer(1)]])
 {
     clipToCircle(in.position.xy, frame.circle);
+    if (sheet.thickness.x > 0) {
+        // Only around the finger, so there are no edges to take for something real.
+        float2 squares = in.place * 4 + sheet.thickness.yz;
+        float2 far = abs(fract(squares - 0.5) - 0.5) / max(fwidth(squares), 1e-5);
+        float ink = 1 - saturate(min(far.x, far.y) - 0.2);
+        float fade = 1 - smoothstep(0.35, 1.0, length(in.place));
+        return float4(sheet.color.rgb, (0.10 + ink * 0.22) * fade);
+    }
     float2 place = in.place * 8;
     float2 width = max(fwidth(place), 1e-5);
     float2 away = abs(fract(place - 0.5) - 0.5) / width;

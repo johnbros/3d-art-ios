@@ -1,0 +1,186 @@
+import ArtCore
+import SwiftUI
+
+/// The round window that shows what the finger is doing from the side, which is the only place
+/// near and far can be seen.
+struct SideWindow: Equatable {
+    static let diameter: CGFloat = 128
+
+    var view: SideView
+    /// On screen.
+    var center: CGPoint
+    /// The way to the viewer, as the window shows it. Mostly to the left.
+    var toViewer: CGVector
+
+    /// Keeps to the side of the screen the finger isn't on, out of the way of the hand, which
+    /// comes from below.
+    init(_ view: SideView, finger: Vec2, seenFrom camera: OrbitCamera, before: SideWindow?, in viewport: Viewport) {
+        self.view = view
+        let r = Self.diameter / 2, width = CGFloat(viewport.size.x)
+        let y = CGFloat(viewport.topInset) + r + 4, left = 16 + r, right = width - 16 - r
+        func isClear(_ x: CGFloat) -> Bool { hypot(CGFloat(finger.x) - x, CGFloat(finger.y) - y) > r + 34 }
+        if let before, isClear(before.center.x) {
+            center = CGPoint(x: before.center.x, y: y)
+        } else {
+            center = CGPoint(x: CGFloat(finger.x) > width / 2 ? left : right, y: y)
+        }
+        let away = camera.position - view.tip
+        let way = CGVector(dx: CGFloat(away.dot(view.camera.right)), dy: -CGFloat(away.dot(view.camera.up)))
+        let length = max(hypot(way.dx, way.dy), 0.0001)
+        toViewer = CGVector(dx: way.dx / length, dy: way.dy / length)
+    }
+
+    /// Where a place shows on screen.
+    fileprivate func point(_ p: Vec3) -> CGPoint? {
+        view.place(p, inWindow: Float(Self.diameter)).map {
+            CGPoint(x: center.x - Self.diameter / 2 + CGFloat($0.x), y: center.y - Self.diameter / 2 + CGFloat($0.y))
+        }
+    }
+}
+
+/// What is drawn over the window: the pane seen from its edge, the way the clay went, and who is
+/// looking from where. The picture itself is drawn by the renderer.
+struct SideWindowFrame: View {
+    let studio: Studio
+
+    var body: some View {
+        if let window = studio.sideWindow {
+            let r = SideWindow.diameter / 2
+            SwiftUI.Canvas { context, _ in
+                let circle = Path(ellipseIn: CGRect(
+                    x: window.center.x - r, y: window.center.y - r, width: r * 2, height: r * 2))
+                context.drawLayer { layer in
+                    layer.clip(to: circle)
+                    draw(window, in: &layer)
+                }
+                context.drawLayer { layer in
+                    layer.addFilter(.shadow(color: .black.opacity(0.5), radius: 8))
+                    layer.stroke(circle, with: .color(.white.opacity(0.8)), lineWidth: 2)
+                }
+            }
+            .overlay {
+                Image(systemName: "eye.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(.black.opacity(0.75), in: .circle)
+                    .overlay { Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1.5) }
+                    .position(x: window.center.x + window.toViewer.dx * r, y: window.center.y + window.toViewer.dy * r)
+                Text("From the side")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(.black.opacity(0.75), in: .capsule)
+                    .position(x: window.center.x, y: window.center.y + r - 2)
+            }
+            .transition(.opacity)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("From the side")
+            .accessibilityIdentifier("side-view")
+        }
+    }
+
+    private func draw(_ window: SideWindow, in context: inout GraphicsContext) {
+        let side = window.view
+        guard let tip = window.point(side.tip) else { return }
+        let reach = side.camera.distance * 0.5
+        if let a = window.point(side.tip - side.pane.upward * reach), let b = window.point(side.tip + side.pane.upward * reach) {
+            var line = Path()
+            line.move(to: a)
+            line.addLine(to: b)
+            context.stroke(line, with: .color(Color(red: 0.75, green: 0.82, blue: 1).opacity(0.7)), lineWidth: 1.5)
+        }
+        if let start = side.start.flatMap(window.point) {
+            var way = Path()
+            way.move(to: start)
+            way.addLine(to: tip)
+            context.stroke(way, with: .color(.black.opacity(0.5)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            context.stroke(way, with: .color(.orange), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            context.fill(Path(ellipseIn: CGRect(x: start.x - 3, y: start.y - 3, width: 6, height: 6)), with: .color(.white))
+        }
+        let dot = Path(ellipseIn: CGRect(x: tip.x - 5.5, y: tip.y - 5.5, width: 11, height: 11))
+        context.fill(dot, with: .color(.orange))
+        context.stroke(dot, with: .color(.white), lineWidth: 1.5)
+    }
+}
+
+/// A dot on the spot that the depth bar moves, once the finger has let go of it.
+struct SpotMark: View {
+    let studio: Studio
+
+    var body: some View {
+        if let spot = studio.steeredSpot {
+            Circle()
+                .fill(.orange)
+                .overlay { Circle().strokeBorder(.white, lineWidth: 1.5) }
+                .shadow(color: .black.opacity(0.5), radius: 3)
+                .frame(width: 13, height: 13)
+                .position(spot)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Pushes what was pulled or drawn nearer or farther. It rolls like a wheel under the thumb: it
+/// has no end, and each slide goes on from the last.
+struct DepthBar: View {
+    let studio: Studio
+    @State private var last: CGFloat?
+    @State private var rolled: CGFloat = 0
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("Nearer")
+            ticks
+            Text("Farther")
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.9))
+        .padding(.horizontal, 18)
+        .frame(height: 46)
+        .contentShape(.capsule)
+        .glassEffect(.panel.interactive(), in: .capsule)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    let step = drag.translation.width - (last ?? 0)
+                    last = drag.translation.width
+                    guard step != 0 else { return }
+                    rolled += step
+                    studio.steer(by: step)
+                }
+                .onEnded { _ in
+                    last = nil
+                    studio.endSteering()
+                }
+        )
+        .sensoryFeedback(.selection, trigger: Int((rolled / 12).rounded()))
+        .accessibilityElement()
+        .accessibilityLabel("Nearer or farther")
+        .accessibilityIdentifier("depth")
+        .accessibilityAdjustableAction { direction in
+            studio.steer(by: direction == .increment ? 12 : -12)
+            studio.endSteering()
+        }
+    }
+
+    private var ticks: some View {
+        SwiftUI.Canvas { context, size in
+            let gap: CGFloat = 12, middle = size.width / 2
+            var x = (middle + rolled).truncatingRemainder(dividingBy: gap)
+            while x < size.width {
+                // Like the edge of a wheel: closer together and fainter toward the ends.
+                let way = (x - middle) / middle
+                let at = middle + sin(way * .pi / 2) * middle
+                var tick = Path()
+                tick.move(to: CGPoint(x: at, y: size.height * 0.28))
+                tick.addLine(to: CGPoint(x: at, y: size.height * 0.72))
+                context.stroke(
+                    tick, with: .color(.orange.opacity(0.25 + 0.75 * cos(way * .pi / 2))),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                x += gap
+            }
+        }
+    }
+}

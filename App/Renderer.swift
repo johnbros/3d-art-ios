@@ -89,6 +89,8 @@ final class Renderer {
 
     /// One object in one place, ready to draw.
     private struct Item {
+        /// Nil for a line that isn't part of the art yet.
+        var object: ObjectID?
         var mesh: GPUMesh
         var points: any MTLBuffer
         var indices: any MTLBuffer
@@ -322,7 +324,7 @@ final class Renderer {
         self.ignore = ignore
     }
 
-    func draw(_ session: SculptSession, bubble: Bubble?, in view: MTKView) {
+    func draw(_ session: SculptSession, bubble: Bubble?, side: SideWindow?, in view: MTKView) {
         guard session.viewport.size.x > 0 else { return }
         inFlight.wait()
         let slot = frame % Self.framesInFlight
@@ -367,6 +369,7 @@ final class Renderer {
                 uniforms, lighting, session: session, items: items,
                 lineScale: 1 / Float(bubble.magnification), encoder)
         }
+        if let side { drawFromTheSide(side, uniforms, lighting, session, items, pixels, encoder) }
         encoder.endEncoding()
         commands.present(drawable)
         let done = inFlight, time = gpuSeconds
@@ -375,6 +378,28 @@ final class Renderer {
             done.signal()
         }
         commands.commit()
+    }
+
+    /// The whole picture once more, as someone standing to the right would see it.
+    private func drawFromTheSide(
+        _ window: SideWindow, _ frame: FrameUniforms, _ lighting: Lighting, _ session: SculptSession, _ items: [Item],
+        _ pixels: Float, _ encoder: any MTLRenderCommandEncoder
+    ) {
+        let diameter = Float(SideWindow.diameter), radius = diameter / 2 * pixels
+        let middle = Vec2(Float(window.center.x), Float(window.center.y)) * pixels
+        let square = Viewport(size: Vec2(diameter, diameter)), view = Self.uniforms(window.view.camera, square, square.size * pixels)
+        var frame = frame
+        frame.clipFromWorld = view.clipFromWorld
+        frame.eye = view.eye
+        frame.keyLight = view.keyLight
+        frame.up = view.up
+        frame.circle = Vec4(middle.x, middle.y, radius, frame.circle.w)
+        encoder.setViewport(MTLViewport(
+            originX: Double(middle.x - radius), originY: Double(middle.y - radius),
+            width: Double(radius * 2), height: Double(radius * 2), znear: 0, zfar: 1))
+        drawPicture(
+            frame, lighting, session: nil, items: items.filter { !window.view.hidden.contains($0.object ?? ObjectID()) },
+            lineScale: 1, encoder)
     }
 
     /// A finished picture of the whole piece, without handles or outlines. The view keeps its
@@ -486,7 +511,7 @@ final class Renderer {
             guard let now = onChip.update(slot) else { continue }
             let isActive = object.id == session.activeID, bent = bones(of: object, session)
             for matrix in scene.places(of: object.id) {
-                var item = Item(mesh: onChip, points: now.points, indices: now.indices, matrix: matrix)
+                var item = Item(object: object.id, mesh: onChip, points: now.points, indices: now.indices, matrix: matrix)
                 item.bones = bent
                 if let light = object.light { item.glow = light.color }
                 if !isPlain, session.mode == .scene || session.mode == .animate {
@@ -922,12 +947,34 @@ final class Renderer {
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
 
+        if let glass = session?.glass, let session { drawGlass(glass.pane, around: glass.tip, session, frame, encoder) }
+
         guard let session, let cursor = session.cursor, let spot = cursor.surface else { return }
         encoder.setRenderPipelineState(pipelines.ring)
         encoder.setDepthStencilState(ignore)
         encoder.setCullMode(.none)
         drawRing(spot, opacity: 0.95, session, lineScale, encoder)
         if let other = cursor.mirrored { drawRing(other, opacity: 0.3, session, lineScale, encoder) }
+    }
+
+    /// The pane the finger slides along, fading out around it. What is nearer than the pane hides
+    /// it, and what is farther shows through.
+    private func drawGlass(
+        _ pane: Pane, around tip: Vec3, _ session: SculptSession, _ frame: FrameUniforms, _ encoder: any MTLRenderCommandEncoder
+    ) {
+        encoder.setRenderPipelineState(live.sheet)
+        encoder.setDepthStencilState(peek)
+        encoder.setCullMode(.none)
+        let size = 150 * session.camera.worldPerPoint(at: tip, session.viewport)
+        // Its squares stay where they are while it follows the finger.
+        func slide(_ way: Vec3) -> Float { (tip.dot(way) / size * 4).truncatingRemainder(dividingBy: 1) }
+        var place = RingUniforms(
+            center: Vec4(tip, 1), across: Vec4(pane.across * size, 0), upward: Vec4(pane.upward * size, 0),
+            color: Vec4(0.75, 0.82, 1, 1), thickness: Vec4(1, slide(pane.across), slide(pane.upward), 0))
+        let length = MemoryLayout<RingUniforms>.stride
+        encoder.setVertexBytes(&place, length: length, index: 0)
+        encoder.setFragmentBytes(&place, length: length, index: 0)
+        encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
     }
 
     private func drawRing(

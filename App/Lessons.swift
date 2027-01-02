@@ -7,6 +7,7 @@ enum Lesson: String, CaseIterable {
     case sculpt, addShape, moveShape
     case turn, moveView, size, dig, undo
     case turnAndSize, join
+    case steer
     case drawLine, lookAround, puff
     case pickColor, brushColor, soften
     case readyMove, laterPose, play, bones
@@ -18,6 +19,8 @@ enum Lesson: String, CaseIterable {
         case .turn: [.shapes, .sculpt]
         case .sculpt, .moveView, .size, .dig, .undo: [.sculpt]
         case .addShape, .moveShape, .turnAndSize, .join: [.shapes]
+        // Comes up by itself with the tool it is about.
+        case .steer: []
         case .drawLine, .lookAround, .puff: [.draw]
         case .brushColor, .pickColor, .soften: [.paint]
         case .readyMove, .laterPose, .play, .bones: [.animate]
@@ -50,6 +53,7 @@ enum Lesson: String, CaseIterable {
         case .moveView: "Pinch to get closer. Drag with two fingers to slide."
         case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"
+        case .steer: "Pull some clay. Or tap one spot, to push or pull just that."
         case .undo: "Tap with two fingers, or tap the arrow, to undo"
         case .addShape: "Tap Add to bring in another shape"
         case .moveShape: "Drag a shape where you want it. It settles on what it touches."
@@ -79,6 +83,7 @@ enum Lesson: String, CaseIterable {
         case .moveView: "arrow.up.left.and.arrow.down.right"
         case .size: "arrow.up.and.down"
         case .dig: "plus.forwardslash.minus"
+        case .steer: "arrow.left.and.right"
         case .undo: "arrow.uturn.backward"
         case .addShape: "plus"
         case .moveShape: "hand.point.up.left"
@@ -124,6 +129,7 @@ struct LessonCard: View {
     private var text: String {
         switch lesson {
         case .addShape where studio.isScene: "Tap Add for a shape, or something from My art"
+        case .steer where studio.canSteer: "Slide the bar below to push it farther in or pull it out"
         case .bones where studio.hasBones: "Now bend it: drag the end of a bone"
         default: lesson.text
         }
