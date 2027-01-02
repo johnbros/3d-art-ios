@@ -27,7 +27,9 @@ public enum Fuse {
         for m in placed { box.add(m.bounds) }
         guard !box.isEmpty, cell > 0, let grid = Grid(around: box, cell: cell) else { return nil }
         let fields = placed.map { Field($0, grid) }
-        return Skin(fields: fields, grid: grid, blend: blend * cell).mesh
+        var mesh = Skin(fields: fields, grid: grid, blend: blend * cell).mesh
+        if placed.count > 1 { mesh?.easeColors() }
+        return mesh
     }
 
     /// A surface around every place where `depth` is above zero. It should grow at about one

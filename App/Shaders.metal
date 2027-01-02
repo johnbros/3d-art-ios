@@ -23,6 +23,7 @@ struct FrameUniforms {
     float4 floor;   // x: height, y: spacing of the lines, z: how far they reach, w: 1 for a solid floor
     float4x4 sunFromWorld;
     float4 sun;     // xyz: the way to the light, w: size of one sample of its shadows, 0 for none
+    float4 glass;   // x: 1 draws only what is see-through, 0 only what isn't
 };
 
 struct RingUniforms {
@@ -40,7 +41,7 @@ struct ModelPoint {
     float3 world;
     float3 normal;
     float3 color;
-    float3 surface;
+    float4 surface;
 };
 
 vertex ModelPoint modelVertex(
@@ -57,7 +58,7 @@ vertex ModelPoint modelVertex(
     float3 normal = float3(short3(p.normal[0], p.normal[1], p.normal[2])) / 32767;
     out.normal = (frame.worldNormalFromObject * float4(normal, 0)).xyz;
     out.color = pow(srgb, 2.2);
-    out.surface = float3(uchar3(p.surface[0], p.surface[1], p.surface[2])) / 255;
+    out.surface = float4(uchar4(p.surface)) / 255;
     return out;
 }
 
@@ -108,8 +109,12 @@ fragment float4 modelFragment(
         uint2 spot = uint2(in.position.xy) % 9;
         if (any(spot > 1)) { discard_fragment(); }
     }
+    float clearness = in.surface.w;
+    if ((clearness > 0.05) != (frame.glass.x > 0)) { discard_fragment(); }
     float3 n = normalize(in.normal);
     float3 v = normalize(frame.eye.xyz - in.world);
+    // The inside of the far wall of something made of glass.
+    if (frame.glass.x > 0 && dot(n, v) < 0) { n = -n; }
     float3 l = frame.keyLight.xyz;
     float3 h = normalize(l + v);
 
@@ -131,13 +136,23 @@ fragment float4 modelFragment(
     float3 fresnel = mirrorTint + (1 - mirrorTint) * pow(1 - facing, 5.0) * (1 - roughness);
     float3 glint = fresnel * pow(saturate(dot(n, h)), shine) * (shine + 2) * 0.16 * key;
 
+    // A made-up room to reflect: dark below, a bright sky above with a soft edge between.
+    float3 away = reflect(-v, n);
+    float high = dot(away, frame.up.xyz);
+    float blur = 0.15 + roughness;
+    float3 around = mix(float3(0.07, 0.06, 0.055), float3(0.72, 0.80, 0.95), smoothstep(-blur, blur + 0.35, high));
+    around *= (1 - roughness) * (1 - roughness * 0.5);
+
     float rim = pow(1 - facing, 3.0) * saturate(0.4 + sky * 0.6) * 0.22;
-    float3 color = base * (1 - metallic * 0.8) * light + glint + rim * float3(0.55, 0.65, 0.85);
+    float3 color = base * (1 - metallic * 0.75) * light + glint + around * fresnel + rim * float3(0.55, 0.65, 0.85);
     // What is protected looks as if it were under a blue cloth, whatever color it is.
     float3 cloth = float3(0.05, 0.13, 0.27) * (0.35 + 1.3 * dot(color, float3(0.3, 0.5, 0.2)));
     color = mix(color, cloth, frame.circle.w < 0 ? 0 : in.surface.z);
     color = mix(color, float3(0.05, 0.054, 0.066) + color * 0.12, frame.look.x);
-    return float4(color, 1);
+    // Glass takes its color from what it lets through, and is most solid at its edges.
+    float alpha = frame.glass.x > 0
+        ? saturate(1 - clearness * (0.95 - 0.55 * pow(1 - facing, 2.5)) + dot(glint + around * fresnel, float3(0.5))) : 1;
+    return float4(color, alpha);
 }
 
 // MARK: Outline of what is picked

@@ -95,8 +95,7 @@ final class ShapesUITests: XCTestCase {
         sleep(12)
         keepPicture("13 video")
         XCTAssertTrue(isOpen)
-        app.swipeDown(velocity: .fast)
-        sleep(2)
+        closeShareSheet(app)
         // Last, because check.yml looks at the file this leaves behind.
         app.buttons["send"].tap()
         menuItem("3D model", app).tap()

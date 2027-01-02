@@ -16,6 +16,9 @@ final class Renderer {
     private let ringPipeline: any MTLRenderPipelineState
     private let outlinePipeline: any MTLRenderPipelineState
     private let floorPipeline: any MTLRenderPipelineState
+    private let glassPipeline: any MTLRenderPipelineState
+    /// Only says how near something see-through is, without showing it.
+    private let coverPipeline: any MTLRenderPipelineState
     private let sheetPipeline: any MTLRenderPipelineState
     private let sunPipeline: any MTLRenderPipelineState
     /// How far everything is from the sun, for shadows.
@@ -57,6 +60,7 @@ final class Renderer {
         var floor = Vec4.zero
         var sunFromWorld = Mat4.identity
         var sun = Vec4.zero
+        var glass = Vec4.zero
     }
 
     /// One object in one place, ready to draw.
@@ -83,6 +87,9 @@ final class Renderer {
         let source: SculptMesh
         private var slots: [Slot]
         private let device: any MTLDevice
+        /// Chunks with something see-through in them.
+        private var glass: Set<Int> = []
+        var hasGlass: Bool { !glass.isEmpty }
 
         /// One copy for each frame that may still be on its way to the screen.
         private struct Slot {
@@ -131,7 +138,14 @@ final class Renderer {
             let triangles = s.indices.contents()
             source.triangleIndices.withUnsafeBytes { from in
                 for (i, chunk) in source.chunks.enumerated() {
-                    if chunk.revision > s.drawn { source.pack(chunk: i, into: out) }
+                    if chunk.revision > s.drawn {
+                        source.pack(chunk: i, into: out)
+                        if source.surfaces[chunk.points].contains(where: { $0.clearness > 12 }) {
+                            glass.insert(i)
+                        } else {
+                            glass.remove(i)
+                        }
+                    }
                     if chunk.triangleRevision > s.drawn, !chunk.triangles.isEmpty {
                         let range = chunk.triangles.lowerBound * 12..<chunk.triangles.upperBound * 12
                         triangles.advanced(by: range.lowerBound)
@@ -139,6 +153,7 @@ final class Renderer {
                     }
                 }
             }
+            glass = glass.filter { $0 < source.chunks.count }
             s.drawn = source.revision
             slots[slot] = s
             return (s.points, s.indices)
@@ -165,7 +180,7 @@ final class Renderer {
         #endif
         view.framebufferOnly = true
 
-        func pipeline(_ vertex: String, _ fragment: String, blends: Bool) -> (any MTLRenderPipelineState)? {
+        func pipeline(_ vertex: String, _ fragment: String, blends: Bool, shows: Bool = true) -> (any MTLRenderPipelineState)? {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
             d.fragmentFunction = library.makeFunction(name: fragment)
@@ -174,6 +189,7 @@ final class Renderer {
             let color = d.colorAttachments[0]!
             color.pixelFormat = view.colorPixelFormat
             color.isBlendingEnabled = blends
+            if !shows { color.writeMask = [] }
             color.sourceRGBBlendFactor = .sourceAlpha
             color.destinationRGBBlendFactor = .oneMinusSourceAlpha
             color.sourceAlphaBlendFactor = .one
@@ -194,6 +210,8 @@ final class Renderer {
         shadowMap.usage = [.renderTarget, .shaderRead]
         shadowMap.storageMode = .private
         guard let model = pipeline("modelVertex", "modelFragment", blends: false),
+            let glass = pipeline("modelVertex", "modelFragment", blends: true),
+            let cover = pipeline("modelVertex", "modelFragment", blends: false, shows: false),
             let background = pipeline("backgroundVertex", "backgroundFragment", blends: false),
             let ring = pipeline("ringVertex", "ringFragment", blends: true),
             let outline = pipeline("outlineVertex", "outlineFragment", blends: false),
@@ -203,11 +221,14 @@ final class Renderer {
             let shadows = device.makeTexture(descriptor: shadowMap),
             let lower = depth(.less, writes: true),
             let nearer = depth(.greater, writes: true),
-            let peek = depth(.greater, writes: false),
+            // What covered its own place still has to show.
+            let peek = depth(.greaterEqual, writes: false),
             let overwrite = depth(.always, writes: true),
             let ignore = depth(.always, writes: false)
         else { return nil }
         modelPipeline = model
+        glassPipeline = glass
+        coverPipeline = cover
         backgroundPipeline = background
         ringPipeline = ring
         outlinePipeline = outline
@@ -418,7 +439,7 @@ final class Renderer {
         encoder.setRenderPipelineState(sunPipeline)
         encoder.setDepthStencilState(lower)
         encoder.setCullMode(.none)
-        for item in items {
+        for item in items where !item.mesh.hasGlass {
             frame.worldFromObject = item.matrix
             encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
             encoder.setVertexBuffer(item.points, offset: 0, index: 0)
@@ -484,6 +505,14 @@ final class Renderer {
         drawItems(items, farSide: false)
         let outlined = items.filter(\.isOutlined)
         if !outlined.isEmpty {
+            // The outline is all that sticks out behind the near side, so glass needs one too.
+            let clear = outlined.filter(\.mesh.hasGlass)
+            if !clear.isEmpty {
+                frame.glass.x = 1
+                encoder.setRenderPipelineState(coverPipeline)
+                drawItems(clear, farSide: false)
+                frame.glass.x = 0
+            }
             encoder.setRenderPipelineState(outlinePipeline)
             drawItems(outlined, farSide: true)
         }
@@ -492,6 +521,22 @@ final class Renderer {
             encoder.setDepthStencilState(peek)
             encoder.setCullMode(.none)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+        // Glass goes over everything else, the far side of each thing before its near side.
+        let eye = Vec3(frame.eye.x, frame.eye.y, frame.eye.z)
+        let clear = items.filter(\.mesh.hasGlass)
+            .map { ($0, ($0.matrix.transformPoint($0.mesh.source.bounds.center) - eye).lengthSquared) }
+            .sorted { $0.1 > $1.1 }.map(\.0)
+        if !clear.isEmpty {
+            frame.glass.x = 1
+            encoder.setRenderPipelineState(glassPipeline)
+            encoder.setDepthStencilState(peek)
+            encoder.setCullMode(.back)
+            for item in clear {
+                drawItems([item], farSide: true)
+                drawItems([item], farSide: false)
+            }
+            frame.glass.x = 0
         }
 
         if let sheet = session?.sheet {

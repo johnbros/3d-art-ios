@@ -14,12 +14,22 @@ public enum BrushKind: String, CaseIterable, Codable, Sendable {
     case inflate
     /// Covers a part so that no other brush changes it, or uncovers it.
     case protect
+    /// Lays color on.
+    case paint
+    /// Blends colors that meet.
+    case soften
+
+    /// The ones that change the form, in the order they are offered.
+    public static let sculpting: [BrushKind] = [.build, .smooth, .grab, .crease, .flatten, .inflate, .protect]
+
+    /// Whether the form stays as it is.
+    var isForColor: Bool { self == .paint || self == .soften }
 
     /// Whether pulling the other way means something for this brush.
     public var canReverse: Bool {
         switch self {
         case .build, .crease, .inflate, .protect: true
-        case .smooth, .grab, .flatten: false
+        case .smooth, .grab, .flatten, .paint, .soften: false
         }
     }
 }
@@ -49,6 +59,8 @@ public struct Brush: Equatable, Codable, Sendable {
         case .flatten: Brush(kind: kind, screenRadius: 40, strength: 0.5)
         case .inflate: Brush(kind: kind, screenRadius: 40, strength: 0.5)
         case .protect: Brush(kind: kind, screenRadius: 34, strength: 1)
+        case .paint: Brush(kind: kind, screenRadius: 18, strength: 1)
+        case .soften: Brush(kind: kind, screenRadius: 30, strength: 0.8)
         }
     }
 }

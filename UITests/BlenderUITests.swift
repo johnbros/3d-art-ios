@@ -30,9 +30,7 @@ final class BlenderUITests: XCTestCase {
         app.buttons["Send the add-on"].tap()
         sleep(8)
         keepPicture("b3 add-on")
-        // The share sheet belongs to the system. Swiping it away is how a person closes it.
-        app.swipeDown(velocity: .fast)
-        sleep(2)
+        closeShareSheet(app, backTo: "Send Piece 1")
         app.buttons["Send Piece 1"].tap()
         sleep(8)
         keepPicture("b4 piece")

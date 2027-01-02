@@ -8,6 +8,7 @@ enum Lesson: String, CaseIterable {
     case turn, moveView, size, dig, undo
     case turnAndSize, join
     case drawLine, lookAround, puff
+    case pickColor, brushColor, soften
 
     /// Where it is taught.
     var modes: [SculptSession.Mode] {
@@ -16,6 +17,7 @@ enum Lesson: String, CaseIterable {
         case .sculpt, .moveView, .size, .dig, .undo: [.sculpt]
         case .addShape, .moveShape, .turnAndSize, .join: [.shapes]
         case .drawLine, .lookAround, .puff: [.draw]
+        case .brushColor, .pickColor, .soften: [.paint]
         }
     }
 
@@ -27,13 +29,14 @@ enum Lesson: String, CaseIterable {
         case .undo: self = .undo
         case .moveShape: self = .moveShape
         case .draw: self = .drawLine
+        case .paint: self = .brushColor
         }
     }
 
     var text: String {
         switch self {
         case .sculpt: "Drag on the clay to shape it"
-        case .turn: "Drag the View dial, or any empty spot, to look around. Tap the dial to see it all."
+        case .turn: "Drag the View dial to look around. Tap it to see it all."
         case .moveView: "Pinch to get closer. Drag with two fingers to slide."
         case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"
@@ -44,6 +47,9 @@ enum Lesson: String, CaseIterable {
         case .drawLine: "Draw with one finger, on a shape or on empty space"
         case .lookAround: "Drag the View dial to look from another side, then draw again"
         case .puff: "Tap Puff, then draw an outline. It fills up like a balloon."
+        case .brushColor: "Brush it on, or tap for a dot. While Mirror is on, both sides get it."
+        case .pickColor: "Tap Color to choose one, and how it looks: clay, shiny, metal or glass"
+        case .soften: "Tap Soften, then rub back and forth where two colors meet to blend them"
         case .join: "Like how it looks? Tap Join to make it one piece of clay."
         }
     }
@@ -63,6 +69,9 @@ enum Lesson: String, CaseIterable {
         case .drawLine: "scribble.variable"
         case .lookAround: "rotate.3d"
         case .puff: "cloud"
+        case .brushColor: "paintbrush.pointed"
+        case .pickColor: "paintpalette"
+        case .soften: "drop"
         }
     }
 
@@ -120,7 +129,23 @@ struct LessonCard: View {
         .padding(.trailing, 10)
         .padding(.vertical, 9)
         .glassEffect(.panel, in: .capsule)
+        .modifier(StepsAside(studio: studio))
         .id(lesson)
         .transition(.blurReplace)
+    }
+}
+
+/// Fades a tip that lies over one of the handles, so that the handle can be seen and reached.
+struct StepsAside: ViewModifier {
+    let studio: Studio
+    @State private var bottom: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        let isInTheWay = studio.mode == .shapes && studio.handles.contains { $0.knob.map { CGFloat($0.y) < bottom + 6 } ?? false }
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom = $0 }
+            .opacity(isInTheWay ? 0.12 : 1)
+            .allowsHitTesting(!isInTheWay)
+            .animation(.easeInOut(duration: 0.25), value: isInTheWay)
     }
 }
