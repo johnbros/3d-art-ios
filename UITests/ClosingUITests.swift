@@ -71,18 +71,23 @@ final class ClosingUITests: XCTestCase {
 
         // Something else can't take its place, and it says why.
         app.buttons["pieces"].tap()
+        XCTAssertTrue(app.buttons["new-piece"].waitForExistence(timeout: 10))
+        sleep(2)
         app.buttons["new-piece"].tap()
+        XCTAssertTrue(menuItem("Character or object", app).waitForExistence(timeout: 10))
+        sleep(1)
         menuItem("Character or object", app).tap()
         XCTAssertTrue(app.alerts.buttons["OK"].waitForExistence(timeout: 30))
         keepPicture("q5 stays open")
         app.alerts.buttons["OK"].tap()
-        while app.buttons["Back"].exists { app.buttons["Back"].tap() }
         app.buttons["Close"].tap()
+        sleep(2)
         XCTAssertLessThan(distance(moved, try place(of: canvas)), 0.01, "It is still there")
 
         // There is room again.
         try FileManager.default.removeItem(atPath: full)
-        app.buttons["try now"].tap()
+        // It may have tried by itself meanwhile.
+        if app.buttons["try now"].exists { app.buttons["try now"].tap() }
         XCTAssertTrue(app.buttons["try now"].waitForNonExistence(timeout: 30))
         XCTAssertLessThan(distance(moved, try reopened(app, canvas)), 0.01, "And now it is safe")
     }

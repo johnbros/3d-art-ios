@@ -9,16 +9,18 @@ struct Gallery: View {
     var choose: ((PieceShelf.Piece) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var path: [Place] = []
+    /// On the way to another piece. What there is to say then is said over there.
+    @State private var isOpening = false
 
     /// Where in the gallery someone is.
     enum Place: Hashable { case folder(UUID), deleted }
 
     var body: some View {
         NavigationStack(path: $path) {
-            ShelfPage(studio: studio, folder: nil, choose: choose, close: { dismiss() })
+            ShelfPage(studio: studio, folder: nil, choose: choose, isOpening: $isOpening, close: { dismiss() })
                 .navigationDestination(for: Place.self) { place in
                     switch place {
-                    case .folder(let id): ShelfPage(studio: studio, folder: id, choose: choose, close: { dismiss() })
+                    case .folder(let id): ShelfPage(studio: studio, folder: id, choose: choose, isOpening: $isOpening, close: { dismiss() })
                     case .deleted: DeletedPage(library: studio.library)
                     }
                 }
@@ -28,7 +30,7 @@ struct Gallery: View {
         .preferredColorScheme(.dark)
         .tint(.orange)
         .alert(
-            "Something went wrong", isPresented: Binding(get: { studio.message != nil }, set: { if !$0 { studio.message = nil } })
+            "Something went wrong", isPresented: Binding(get: { studio.message != nil && !isOpening }, set: { if !$0 { studio.message = nil } })
         ) {
             Button("OK") {}
         } message: {
@@ -48,6 +50,7 @@ private struct ShelfPage: View {
     let studio: Studio
     let folder: UUID?
     let choose: ((PieceShelf.Piece) -> Void)?
+    @Binding var isOpening: Bool
     let close: () -> Void
 
     private enum Item: Identifiable {
@@ -263,10 +266,11 @@ private struct ShelfPage: View {
 
     private func open(_ body: @escaping () async -> Void) {
         let before = studio.pieceID
+        isOpening = true
         Task {
             await body()
             // It stays when the piece that is open couldn't be put away.
-            if studio.pieceID != before { close() }
+            if studio.pieceID != before { close() } else { isOpening = false }
         }
     }
 

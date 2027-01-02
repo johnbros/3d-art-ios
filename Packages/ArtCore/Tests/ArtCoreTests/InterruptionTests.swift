@@ -195,6 +195,27 @@ import Testing
         #expect(!text.contains("def Mesh \"Materials\"") && text.contains("def Scope \"Materials\""))
     }
 
+    @Test func namesAndProjectsWaitForRoomOnAFullPhone() throws {
+        let root = temporaryFolder(), shelf = PieceShelf(root: root), files = FileManager.default
+        let id = shelf.addPiece(in: nil, isScene: false)
+        try Data("{}".utf8).write(to: shelf.place(of: id).appendingPathComponent("index.json"))
+        // A folder where a file has to go keeps it from being written, as a full phone would.
+        shelf.reload()
+        let inTheWay = [root.appendingPathComponent("projects.json"), shelf.place(of: id).appendingPathComponent("info.json")]
+        for place in inTheWay { try? files.removeItem(at: place) }
+        for place in inTheWay { try files.createDirectory(at: place.appendingPathComponent("full"), withIntermediateDirectories: true) }
+        let game = shelf.addFolder("Game")
+        shelf.move(piece: id, to: game)
+        shelf.rename(piece: id, to: "Troll")
+        shelf.reload()
+        #expect(shelf.piece(id)?.title == "Troll" && shelf.piece(id)?.folder == game)
+        #expect(PieceShelf(root: root).piece(id)?.title != "Troll", "None of it is on disk yet")
+        for place in inTheWay { try? files.removeItem(at: place) }
+        shelf.reload()
+        let later = PieceShelf(root: root)
+        #expect(later.piece(id)?.title == "Troll" && later.piece(id)?.folder == game && later.folder(game)?.name == "Game")
+    }
+
     @Test func aDamagedListOfProjectsIsKept() throws {
         let root = temporaryFolder(), shelf = PieceShelf(root: root)
         shelf.addFolder("Game")

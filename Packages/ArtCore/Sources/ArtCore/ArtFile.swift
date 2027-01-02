@@ -152,7 +152,7 @@ public actor ArtStore {
         guard files.fileExists(atPath: indexFile.path) || files.fileExists(atPath: earlierIndexFile.path) else { return nil }
         do {
             let loaded: Loaded
-            do { loaded = try load(indexFile) } catch let error as CocoaError where files.fileExists(atPath: indexFile.path) {
+            do { loaded = try load(indexFile) } catch let error as CocoaError {
                 // The phone couldn't read it just now, which says nothing about what is in it.
                 guard error.code != .fileReadCorruptFile, let again = try? load(indexFile) else { throw error }
                 loaded = again

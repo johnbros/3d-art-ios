@@ -17,6 +17,10 @@ struct StudioScreen: View {
     /// jump when one comes or goes.
     private static let noteHeight: CGFloat = 62
 
+    /// While My art is up, and until it has slid all the way out of sight. An alert that comes
+    /// meanwhile would get lost.
+    @State private var isCovered = false
+
     var body: some View {
         GeometryReader { screen in
             ZStack {
@@ -54,9 +58,10 @@ struct StudioScreen: View {
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .bottom)
         .sensoryFeedback(.impact(weight: .light), trigger: studio.snapCount)
-        .fullScreenCover(isPresented: $studio.showsGallery) { Gallery(studio: studio) }
-        .sheet(isPresented: $studio.isChoosingPiece) { Gallery(studio: studio, choose: studio.place) }
+        .fullScreenCover(isPresented: $studio.showsGallery, onDismiss: { isCovered = false }) { Gallery(studio: studio) }
+        .sheet(isPresented: $studio.isChoosingPiece, onDismiss: { isCovered = false }) { Gallery(studio: studio, choose: studio.place) }
         .sheet(item: $studio.outgoing) { ShareSheet(url: $0.url).presentationDetents([.medium, .large]).ignoresSafeArea() }
+        .onChange(of: studio.showsGallery || studio.isChoosingPiece) { _, isUp in if isUp { isCovered = true } }
         .quickLookPreview($studio.preview)
         .fullScreenCover(item: $studio.finished) { FinishedPicture(finished: $0) }
         .sheet(isPresented: $studio.showsBlender) { BlenderSheet(studio: studio) }
@@ -72,7 +77,7 @@ struct StudioScreen: View {
         .sheet(item: $studio.merging) { MergeSheet(studio: studio, merging: $0).interactiveDismissDisabled() }
         .alert(
             "Something went wrong",
-            isPresented: Binding(get: { studio.message != nil && !studio.showsBlender && !studio.showsGallery }, set: { if !$0 { studio.message = nil } })
+            isPresented: Binding(get: { studio.message != nil && !studio.showsBlender && !isCovered }, set: { if !$0 { studio.message = nil } })
         ) {
             Button("OK") {}
         } message: {

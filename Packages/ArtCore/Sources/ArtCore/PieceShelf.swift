@@ -81,16 +81,24 @@ public final class PieceShelf {
     public func picture(of id: UUID) -> URL { place(of: id).appendingPathComponent("picture.jpg") }
     private func card(of id: UUID) -> URL { place(of: id).appendingPathComponent("info.json") }
 
+    /// What a full phone had no room for. It is tried again with every look at the disk, which
+    /// comes after every save that works.
+    private var unwritten: [UUID: Card] = [:]
+    private var isListUnwritten = false
+
     private func write(_ card: Card, of id: UUID) {
-        if let data = try? JSONEncoder().encode(card) { try? ArtStore.write(data, to: self.card(of: id)) }
+        let isWritten = (try? ArtStore.write(JSONEncoder().encode(card), to: self.card(of: id))) != nil
+        unwritten[id] = isWritten ? nil : card
     }
 
     private func saveList() {
-        if let data = try? JSONEncoder().encode(List(folders: everyFolder)) { try? ArtStore.write(data, to: listFile) }
+        isListUnwritten = (try? ArtStore.write(JSONEncoder().encode(List(folders: everyFolder)), to: listFile)) == nil
     }
 
     /// Reads the shelf again from disk.
     public func reload() {
+        for (id, card) in unwritten { write(card, of: id) }
+        if isListUnwritten { saveList() }
         let found = (try? files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         everyPiece = found.compactMap { folder in
             guard folder.pathExtension == "art3d",
@@ -101,7 +109,8 @@ public final class PieceShelf {
                 }).first,
                 let changed = about[.modificationDate] as? Date
             else { return nil }
-            let card = (try? Data(contentsOf: self.card(of: id))).flatMap { try? JSONDecoder().decode(Card.self, from: $0) }
+            let card = unwritten[id]
+                ?? (try? Data(contentsOf: self.card(of: id))).flatMap { try? JSONDecoder().decode(Card.self, from: $0) }
             return Piece(
                 id: id, title: card?.title ?? "Untitled", folder: card?.folder, changed: changed,
                 deleted: card?.deleted, isScene: card?.isScene ?? false)
@@ -248,6 +257,7 @@ public final class PieceShelf {
     public func erase(piece id: UUID) {
         guard piece(id)?.deleted != nil else { return }
         try? files.removeItem(at: place(of: id))
+        unwritten[id] = nil
         everyPiece.removeAll { $0.id == id }
     }
 
