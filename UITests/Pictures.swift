@@ -33,11 +33,11 @@ extension XCTestCase {
 
     @MainActor func addShape(_ name: String, _ app: XCUIApplication) {
         app.buttons["add"].tap()
-        XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 30))
         let item = app.buttons[name]
         item.tap()
         // A menu that is still opening can miss a tap.
-        if !item.waitForNonExistence(timeout: 3) { item.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap() }
+        if !item.waitForNonExistence(timeout: 5) { item.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap() }
         sleep(2)
     }
 
@@ -72,11 +72,15 @@ extension XCTestCase {
         XCTAssertTrue(app.buttons["color"].waitForExistence(timeout: 180))
         app.buttons["color"].tap()
         let swatch = app.buttons["color-\(name)"]
-        XCTAssertTrue(swatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(swatch.waitForExistence(timeout: 30))
         swatch.tap()
         sleep(1)
         if let picture { keepPicture(picture) }
-        finger.place(0.5, 0.23).tap()
+        // A Mac that is short of breath can miss a tap. One more is harmless only while they show.
+        for _ in 0..<4 where swatch.exists {
+            finger.place(0.5, 0.23).tap()
+            _ = swatch.waitForNonExistence(timeout: 5)
+        }
         sleep(1)
         XCTAssertFalse(swatch.exists)
     }

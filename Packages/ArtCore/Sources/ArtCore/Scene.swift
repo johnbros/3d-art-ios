@@ -23,6 +23,8 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
     /// How much it was stretched before that went into its points, for when a newer version,
     /// which was never stretched, takes their place.
     public var stretch: Vec3?
+    /// What bends it, once someone has put bones in.
+    public var skeleton: Skeleton?
     public var content: Content
 
     public enum Content: Equatable, Codable, Sendable {
@@ -58,6 +60,7 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
         source = try c.decodeIfPresent(UUID.self, forKey: .source)
         sourceChanged = try c.decodeIfPresent(Date.self, forKey: .sourceChanged)
         stretch = try c.decodeIfPresent(Vec3.self, forKey: .stretch)
+        skeleton = try c.decodeIfPresent(Skeleton.self, forKey: .skeleton)
         content = try c.decode(Content.self, forKey: .content)
     }
 }
@@ -181,17 +184,17 @@ extension Scene {
     /// How far from the middle an object may stand and still count as being on it.
     static let middle: Float = 1e-4
 
-    /// Whether an object has a twin on the other side right now.
+    /// Whether an object has a twin on the other side. For something that moves, where it starts
+    /// decides, so that it never splits in two or melts into one on its way.
     public func isPair(_ id: ObjectID) -> Bool {
         guard let object = self[id], object.mirrors else { return false }
-        return abs(worldMatrix(of: id).c3.x) > Self.middle
+        return abs(worldMatrix(of: id, at: motion.isEmpty ? nil : 0).c3.x) > Self.middle
     }
 
     /// Where an object shows up: once, or once on each side.
     public func places(of id: ObjectID) -> [Mat4] {
         let matrix = worldMatrix(of: id)
-        guard let object = self[id], object.mirrors, abs(matrix.c3.x) > Self.middle else { return [matrix] }
-        return [matrix, .mirrorX * matrix]
+        return isPair(id) ? [matrix, .mirrorX * matrix] : [matrix]
     }
 
     /// A name nothing else has: "Ball", then "Ball 2".
@@ -202,60 +205,5 @@ extension Scene {
         let words = base.split(separator: " ")
         let base = words.count > 1 && words.last!.allSatisfy(\.isNumber) ? words.dropLast().joined(separator: " ") : base
         return (2...).lazy.map { "\(base) \($0)" }.first { !taken.contains($0) }!
-    }
-}
-
-/// Movement over time.
-public struct Motion: Equatable, Codable, Sendable {
-    public struct Key: Equatable, Codable, Sendable {
-        public var time: Double
-        public var transform: Transform
-
-        public init(time: Double, transform: Transform) {
-            self.time = time; self.transform = transform
-        }
-    }
-
-    /// Keys for one object, in order of time.
-    public struct Track: Equatable, Codable, Sendable {
-        public var object: ObjectID
-        public private(set) var keys: [Key]
-
-        public init(object: ObjectID, keys: [Key]) {
-            self.object = object
-            self.keys = keys.sorted { $0.time < $1.time }
-        }
-
-        /// Replaces a key already at that time.
-        public mutating func set(_ key: Key) {
-            keys.removeAll { $0.time == key.time }
-            keys.insert(key, at: keys.firstIndex { $0.time > key.time } ?? keys.count)
-        }
-
-        /// Eases in and out between keys and holds still outside them.
-        public func transform(at time: Double) -> Transform? {
-            guard let first = keys.first, let last = keys.last else { return nil }
-            if time <= first.time { return first.transform }
-            if time >= last.time { return last.transform }
-            let i = keys.firstIndex { $0.time > time }!
-            let a = keys[i - 1], b = keys[i]
-            let t = smoothstep(0, 1, Float((time - a.time) / (b.time - a.time)))
-            return Transform(
-                position: mix(a.transform.position, b.transform.position, t),
-                rotation: .slerp(a.transform.rotation, b.transform.rotation, t),
-                scale: mix(a.transform.scale, b.transform.scale, t))
-        }
-    }
-
-    /// In seconds.
-    public var duration: Double
-    public var tracks: [Track]
-
-    public init(duration: Double = 2, tracks: [Track] = []) {
-        self.duration = duration; self.tracks = tracks
-    }
-
-    public func transform(of id: ObjectID, at time: Double, rest: Transform) -> Transform {
-        tracks.first { $0.object == id }?.transform(at: time) ?? rest
     }
 }

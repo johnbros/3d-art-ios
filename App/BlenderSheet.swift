@@ -19,7 +19,8 @@ struct BlenderSheet: View {
                         do { outgoing = Outgoing(url: try Sending.addOn()) } catch { problem = error.localizedDescription }
                     }
                 }
-                step(2, "Send this piece", "Send it to the computer the same way. In Blender, open File, Import, 3D Art piece. Sending it again later updates it there, and keeps what you added.") {
+                step(2, "Send this piece", "Send it to the computer the same way. In Blender, open File, Import, 3D Art piece. Sending it again later updates it there, and keeps what you added."
+                    + (studio.hasLife ? " Its bones and movement stay here. To take those along, send the 3D model instead and import that." : "")) {
                     Button("Send \(studio.title)", systemImage: "square.and.arrow.up") {
                         isMakingFile = true
                         Task {

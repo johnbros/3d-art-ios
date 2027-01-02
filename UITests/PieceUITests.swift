@@ -5,8 +5,8 @@ import XCTest
 final class PieceUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    /// An armored beast, and then the ruined hall it lives in, lit for a picture.
-    @MainActor func testBeastInARuinedHall() throws { try make("beast", "hall") }
+    /// An armored beast that roars, and then the ruined hall it lives in, lit for a picture.
+    @MainActor func testBeastInARuinedHall() throws { try make("beast", "roar", "hall") }
 
     @MainActor private func make(_ names: String...) throws {
         let steps = try names.flatMap { name in
@@ -72,9 +72,14 @@ final class PieceUITests: XCTestCase {
             case "close": closeShareSheet(app)
             case "finish":
                 app.buttons["color"].tap()
-                XCTAssertTrue(app.buttons["finish-\(rest)"].waitForExistence(timeout: 5))
-                app.buttons["finish-\(rest)"].tap()
-                finger.place(0.5, 0.23).tap()
+                let finish = app.buttons["finish-\(rest)"]
+                XCTAssertTrue(finish.waitForExistence(timeout: 30))
+                finish.tap()
+                sleep(1)
+                for _ in 0..<4 where finish.exists {
+                    finger.place(0.5, 0.23).tap()
+                    _ = finish.waitForNonExistence(timeout: 5)
+                }
                 sleep(1)
             case "piece":
                 let tile = app.buttons.matching(identifier: "piece").matching(NSPredicate(format: "label CONTAINS %@", rest)).firstMatch

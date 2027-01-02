@@ -22,6 +22,7 @@ public actor ArtStore {
     public struct Snapshot: Sendable {
         var scene: Scene
         var camera: OrbitCamera
+        var time: Double
         var ledger: Exchange.Ledger
         var meshes: [ObjectID: (instance: UUID, revision: UInt64, content: SculptMesh.Snapshot)]
     }
@@ -29,6 +30,8 @@ public actor ArtStore {
     public struct Loaded: Sendable {
         public var scene: Scene
         public var camera: OrbitCamera
+        /// The moment that was being shown, for what moves.
+        public var time: Double
         public var meshes: [ObjectID: SculptMesh]
         public var ledger: Exchange.Ledger
 
@@ -44,6 +47,7 @@ public actor ArtStore {
         var version: Int
         var scene: Scene
         var camera: OrbitCamera
+        var time: Double?
         /// File name for each object that has a mesh.
         var meshFiles: [String: String]
         /// What has gone to Blender and come back.
@@ -58,13 +62,13 @@ public actor ArtStore {
 
     public init(folder: URL) { self.folder = folder }
 
-    public static func snapshot(of document: ArtDocument, camera: OrbitCamera) -> Snapshot {
-        var scene = document.scene
+    public static func snapshot(of document: ArtDocument, camera: OrbitCamera, time: Double = 0) -> Snapshot {
+        var scene = document.scene.atRest
         // There is never a shape without its points. If there were, the file wouldn't open, so
         // better to lose the empty name than the piece.
         scene.objects.removeAll { $0.content == .mesh && document.meshes[$0.id] == nil }
         return Snapshot(
-            scene: scene, camera: camera, ledger: document.ledger,
+            scene: scene, camera: camera, time: time, ledger: document.ledger,
             // What can be made again from something smaller isn't saved.
             meshes: document.meshes.filter { scene[$0.key]?.content == .mesh }
                 .mapValues { ($0.instance, $0.revision, $0.snapshot()) })
@@ -90,7 +94,7 @@ public actor ArtStore {
         }
         let index = Index(
             format: Self.formatName, version: Self.formatVersion, scene: snapshot.scene,
-            camera: snapshot.camera,
+            camera: snapshot.camera, time: snapshot.time == 0 ? nil : snapshot.time,
             meshFiles: Dictionary(uniqueKeysWithValues: current.map { ($0.key.uuidString, $0.value.file) }),
             exchanged: snapshot.ledger.shapes.isEmpty ? nil : snapshot.ledger)
         let encoder = JSONEncoder()
@@ -136,7 +140,7 @@ public actor ArtStore {
             if object.light != nil { meshes[object.id] = .bulb() }
         }
         return Loaded(
-            scene: index.scene, camera: index.camera, meshes: meshes, ledger: index.exchanged ?? Exchange.Ledger())
+            scene: index.scene, camera: index.camera, time: index.time ?? 0, meshes: meshes, ledger: index.exchanged ?? Exchange.Ledger())
     }
 }
 
