@@ -10,6 +10,12 @@ final class PieceUITests: PieceMaker {
 /// Builds a room with a roof that fits it exactly, in straight views.
 final class RoomUITests: PieceMaker {
     @MainActor func testACeilingOnTheWalls() throws { try make("room") }
+
+    /// Two side walls out of a room's corner, and a ceiling over them that is pulled up into an arch.
+    @MainActor func testAnArchedCeiling() throws { try make("arched") }
+
+    /// A hall under half a circle, whose back wall grows to fill it.
+    @MainActor func testAVaultedHall() throws { try make("vault") }
 }
 
 /// Plays a written list of finger moves and taps.
