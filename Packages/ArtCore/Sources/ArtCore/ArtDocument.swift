@@ -26,6 +26,8 @@ public final class ArtDocument {
 
     public enum Change {
         case sculpt(ObjectID, SculptDelta)
+        /// Gives every point of an object's mesh its color.
+        case color(ObjectID, [PointColor])
         /// Gives an object a whole new mesh, or takes its mesh away.
         case mesh(ObjectID, SculptMesh?)
         case scene(Scene)
@@ -36,6 +38,7 @@ public final class ArtDocument {
         var byteCount: Int {
             switch self {
             case .sculpt(_, let delta): delta.byteCount
+            case .color(_, let colors): colors.count * 4
             case .mesh(_, let mesh): mesh?.approximateByteCount ?? 0
             case .scene(let scene): scene.objects.count * 512
             case .ledger(let ledger): ledger.shapes.count * 1024
@@ -78,15 +81,7 @@ public final class ArtDocument {
     public var canRedo: Bool { !future.isEmpty }
     public var undoByteCount: Int { past.reduce(0) { $0 + $1.byteCount } }
 
-    public func perform(_ change: Change) {
-        remember(apply(change))
-        followMotion()
-    }
-
-    /// While animating, a change of place is a pose and not a new place to start from.
-    var isAnimating = false
-
-    private func followMotion() { if !isAnimating { scene = scene.followed() } }
+    public func perform(_ change: Change) { remember(apply(change)) }
 
     /// Records a stroke that has already happened.
     public func record(_ delta: SculptDelta, on id: ObjectID) {
@@ -101,20 +96,6 @@ public final class ArtDocument {
         self.scene = scene
     }
 
-    /// Places and poses what moves as it is at a moment. Nothing changes by that, since where
-    /// things are follows from the motion, so it neither counts as an edit nor needs saving.
-    func pose(_ scene: Scene) {
-        guard scene != self.scene else { return }
-        poseCount += 1
-        self.scene = scene
-    }
-
-    func looksDifferent() { poseCount += 1 }
-
-    /// Goes up whenever things are shown posed in another way, for what is kept from picture to
-    /// picture.
-    public private(set) var poseCount = 0
-
     /// Shows a mesh while a finger is still deciding, in the same way.
     func preview(_ mesh: SculptMesh?, of id: ObjectID) {
         revision += 1
@@ -128,7 +109,6 @@ public final class ArtDocument {
         guard scene != before || !old.isEmpty else { return }
         revision += 1
         remember(old.isEmpty ? .scene(before) : .group(old.map { .mesh($0.key, $0.value) } + [.scene(before)]))
-        followMotion()
     }
 
     public func undo() {
@@ -150,18 +130,9 @@ public final class ArtDocument {
         prepared = nil
         future.removeAll()
         past.append(Entry(change: change, byteCount: change.byteCount))
-        forgetUndo(past: undoByteLimit)
-    }
-
-    /// Lets go of the oldest changes, for when memory runs short. The latest can always be undone,
-    /// however big it is.
-    public func forgetUndo(past limit: Int) {
-        var total = undoByteCount, count = 0
-        while total > limit, count < past.count - 1 {
-            total -= past[count].byteCount
-            count += 1
-        }
-        past.removeFirst(count)
+        var total = undoByteCount
+        // The latest change can always be undone, however big it is.
+        while total > undoByteLimit, past.count > 1 { total -= past.removeFirst().byteCount }
     }
 
     /// Makes a change and returns the one that takes it back.
@@ -171,6 +142,11 @@ public final class ArtDocument {
         case .sculpt(let id, let delta):
             guard let mesh = meshes[id] else { return change }
             return .sculpt(id, mesh.exchange(delta))
+        case .color(let id, let colors):
+            guard let mesh = meshes[id], mesh.pointCount == colors.count else { return change }
+            let old = mesh.colors
+            mesh.recolor(colors)
+            return .color(id, old)
         case .mesh(let id, let mesh):
             let old = meshes[id]
             meshes[id] = mesh

@@ -38,9 +38,8 @@ public final class SculptStroke {
     /// The gap between dabs, as a share of the brush radius.
     public static let spacing: Float = 0.2
 
-    let mesh: SculptMesh
-    let brush: Brush
-    private let paint: Paint
+    private let mesh: SculptMesh
+    private let brush: Brush
     private let mirror: Bool
     /// How many triangles adding detail may lead to. Zero leaves the points as they are.
     private let detailLimit: Int
@@ -52,8 +51,8 @@ public final class SculptStroke {
     private var movedStamp: [Bool]
 
     // Scratch reused by every dab.
-    private(set) var points: [UInt32] = []
-    private(set) var weights: [Vec2] = []
+    private var points: [UInt32] = []
+    private var weights: [Vec2] = []
     private var targets: [Vec3] = []
     private var slotPoints: [UInt32] = []
     private var slotWeights: [Vec2] = []
@@ -69,14 +68,8 @@ public final class SculptStroke {
 
     /// The length of a triangle's side where a brush adds detail, as a share of its radius.
     static let detailShare: Float = 1 / 7
-    /// The edge of a painted line has to look sharp, so paint needs more points than clay.
-    static let paintShare: Float = 1 / 11
 
-    public init(
-        on mesh: SculptMesh, brush: Brush, mirror: Bool, detailLimit: Int = 0,
-        paint: Paint = Paint(color: Mesh.clayColor)
-    ) {
-        self.paint = paint
+    public init(on mesh: SculptMesh, brush: Brush, mirror: Bool, detailLimit: Int = 0) {
         self.detailLimit = detailLimit
         self.mesh = mesh
         self.brush = brush
@@ -95,17 +88,11 @@ public final class SculptStroke {
             protect(dabs)
             return
         }
-        if ![.smooth, .flatten, .soften].contains(brush.kind) { addDetail(dabs) }
+        if brush.kind != .smooth, brush.kind != .flatten { addDetail(dabs) }
         // Smoothing has to reach round a thin edge; the others must not push the far side
         // of a thin shape.
         gather(dabs, facingOnly: brush.kind != .smooth)
         guard !points.isEmpty else { return }
-        if brush.kind.isForColor {
-            for c in touchedChunks() { saveColors(c) }
-            if brush.kind == .paint { lay(paint) } else { soften() }
-            mesh.markChanged(points)
-            return
-        }
 
         switch brush.kind {
         case .smooth: smooth()
@@ -225,7 +212,7 @@ public final class SculptStroke {
                     move += (n * (-sign * 0.065 * r) + sideways * 0.14) * (s * w[k] * w[k])
                 case .flatten:
                     move -= n * ((p[v] - m).dot(n) * min(1, 0.6 * s * w[k]))
-                case .smooth, .grab, .protect, .paint, .soften:
+                case .smooth, .grab, .protect:
                     break
                 }
             }
@@ -335,13 +322,6 @@ public final class SculptStroke {
         if saved[c] == nil { saved[c] = .init(chunk: c, positions: Array(mesh.positions[mesh.chunks[c].points])) }
     }
 
-    private func saveColors(_ c: Int) {
-        if let patch, c >= patch.chunkCount { return }
-        guard saved[c] == nil else { return }
-        let range = mesh.chunks[c].points
-        saved[c] = .init(chunk: c, colors: Array(mesh.colors[range]), surfaces: Array(mesh.surfaces[range]))
-    }
-
     /// Adds points where pulling stretched the surface thin.
     private func fillIn(_ grab: Grab) {
         self.grab = nil
@@ -360,9 +340,8 @@ public final class SculptStroke {
         var new = patch ?? mesh.startPatch()
         patch = nil
         let radius = dabs[0].radius
-        let share = brush.kind == .paint ? Self.paintShare : Self.detailShare
         let isFiner = mesh.refine(
-            near: dabs.map(\.center), radius: radius, edge: radius * share, limit: detailLimit, into: &new)
+            near: dabs.map(\.center), radius: radius, edge: radius * Self.detailShare, limit: detailLimit, into: &new)
         if isFiner || !isFirst { patch = new }
         guard isFiner else { return }
         movedStamp += Array(repeating: false, count: mesh.pointCount - movedStamp.count)

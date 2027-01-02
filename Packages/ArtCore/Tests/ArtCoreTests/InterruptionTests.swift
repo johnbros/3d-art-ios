@@ -175,7 +175,7 @@ import Testing
         s.place(SculptMesh(far), name: "Materials", from: UUID(), changed: .now)
         #expect(abs(middle(s).x) < 0.01 && abs(s.bounds { $0 == s.activeID }.min.y) < 1e-3)
         // The name is one the file format needs for itself.
-        let text = String(decoding: USDWriter.model(USDWriter.parts(of: s.document), name: "x").text, as: UTF8.self)
+        let text = String(decoding: USDWriter.model(USDWriter.parts(of: s.document), name: "x"), as: UTF8.self)
         #expect(!text.contains("def Mesh \"Materials\"") && text.contains("def Scope \"Materials\""))
     }
 
