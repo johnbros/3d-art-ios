@@ -29,6 +29,8 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
     public var arch: Arch?
     /// The arch whose underside its top follows.
     public var meets: ObjectID?
+    /// How its points were raised to do that.
+    var filling: Filling?
     public var content: Content
 
     public enum Content: Equatable, Codable, Sendable {
@@ -67,6 +69,7 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
         skeleton = try c.decodeIfPresent(Skeleton.self, forKey: .skeleton)
         arch = try c.decodeIfPresent(Arch.self, forKey: .arch)
         meets = try c.decodeIfPresent(ObjectID.self, forKey: .meets)
+        filling = try c.decodeIfPresent(Filling.self, forKey: .filling)
         content = try c.decode(Content.self, forKey: .content)
     }
 }

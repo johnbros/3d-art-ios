@@ -171,7 +171,9 @@ because that is what an arch on two walls does, and it never has to be fitted ag
 keeps its ends level with the wall tops and flush with their outsides, and something thick bends like
 a pipe. How it was bowed is kept with the shape, so an arch can be made higher, lower or flat again
 later, with whatever was sculpted on it since. An arch over an end wall leaves a gap, and a tip offers
-to fill it. From then on that wall follows the arch.
+to fill it. From then on that wall follows the arch. It is the same
+wall, drawn up at the top, and how it was drawn up is kept too, so a flat ceiling gives back the
+very wall there was.
 
 A place has a sun that stays put and throws soft shadows, because without them nobody can tell
 what stands where. A form on its own has light that follows the viewer, and no shadows, so it

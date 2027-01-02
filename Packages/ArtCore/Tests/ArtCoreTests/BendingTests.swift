@@ -81,12 +81,12 @@ import Testing
         // Pulled back down it is flat again, exactly as it was.
         let steps = s.document.stepCount
         s.bend(to: .flat)
-        #expect(s.document.stepCount == steps + 1 && s.activeObject?.arch == nil)
+        #expect(s.document.stepCount == steps + 1 && s.activeObject?.arch?.height == 0)
         #expect(zip(s.mesh!.positions, points).allSatisfy { ($0 - $1).length < 1e-4 })
         s.undo()
-        #expect(box(s) == bowed && s.activeObject?.arch != nil)
+        #expect(box(s) == bowed && s.activeObject?.arch?.height ?? 0 > 0)
         s.undo()
-        #expect(s.activeObject?.arch == nil && s.mesh!.positions == points)
+        #expect(s.activeObject?.arch?.height == 0 && s.mesh!.positions == points)
     }
 
     private func expectSound(_ mesh: SculptMesh) {
@@ -136,7 +136,7 @@ import Testing
     }
 
     @Test func endWallsReachUpToTheArchAndFollowIt() {
-        let s = room(detail: 60), back = id(s, "Back wall"), was = box(s, back)
+        let s = room(detail: 60), back = id(s, "Back wall"), was = box(s, back), level = s.document.meshes[back]!.positions
         _ = s.addCeiling(mesh(.slab, 48))
         settle(s)
         s.look(yaw: 0, pitch: 0)
@@ -160,10 +160,196 @@ import Testing
         expectFilled()
         s.bend(to: .low)
         expectFilled()
+        // Across and back, pulled below flat and up again, it is the very wall it was.
+        s.turnArch()
+        #expect(near(box(s, back), was))
+        s.turnArch()
+        for _ in 0..<4 { s.bend(to: .flat); s.bend(to: .round) }
+        expectFilled()
         s.bend(to: .flat)
-        #expect(abs(box(s, back).max.y - 3.11) < 0.11, "\(box(s, back))")
-        s.undo(); s.undo(); s.undo()
+        #expect(near(box(s, back), was) && zip(s.document.meshes[back]!.positions, level).allSatisfy { ($0 - $1).length < 2e-4 })
+        let knob = s.handles.first!.knob!
+        drag(s, from: knob, to: knob + Vec2(0, 30))
+        #expect(s.activeObject!.arch!.height < 0 && near(box(s, back), was), "\(box(s, back))")
+        while s.document.scene[back]!.meets != nil { s.undo() }
         #expect(s.gaps == [back] && box(s, back) == was)
+    }
+
+    private func near(_ a: Bounds, _ b: Bounds) -> Bool { (a.min - b.min).length < 1e-3 && (a.max - b.max).length < 1e-3 }
+
+    private func filled(_ s: SculptSession) -> ObjectID {
+        _ = s.addCeiling(mesh(.slab, 48))
+        settle(s)
+        s.look(yaw: 0, pitch: 0)
+        settle(s)
+        s.bend(to: .round)
+        s.fillGaps()
+        return id(s, "Back wall")
+    }
+
+    private func top(_ s: SculptSession, _ wall: ObjectID, at x: Float) -> Float {
+        let m = s.document.scene.worldMatrix(of: wall)
+        return s.document.meshes[wall]!.positions.map(m.transformPoint).filter { abs($0.x - x) < 0.15 }.map(\.y).max()!
+    }
+
+    @Test func aFilledWallKeepsUpWithACeilingThatIsMovedOrSized() {
+        let s = room(detail: 60), back = filled(s), steps = s.document.stepCount
+        // Taller.
+        s.tool = .size
+        let up = s.handles.first { $0.direction.y > 0.9 }!.knob!
+        drag(s, from: up, to: up - Vec2(0, 40))
+        #expect(s.document.stepCount == steps + 1)
+        let b = box(s)
+        #expect(b.max.y > 6.8 && top(s, back, at: 0) > b.max.y - 0.35 && top(s, back, at: 0) < b.max.y, "\(b) \(top(s, back, at: 0))")
+        s.undo()
+        #expect(abs(top(s, back, at: 0) - 6.41) < 0.05)
+        // Off to one side, and back.
+        var scene = s.document.scene
+        scene[s.activeID]!.transform.position.x += 12
+        s.document.perform(.scene(scene))
+        s.tool = .bend
+        s.bend(to: .flat)
+        #expect(abs(top(s, back, at: 0) - 6.41) < 0.05, "what is elsewhere is left alone")
+        scene = s.document.scene
+        scene[s.activeID]!.transform.position.x -= 12
+        s.document.perform(.scene(scene))
+        s.bend(to: .low)
+        #expect(abs(top(s, back, at: 0) - box(s).max.y + 0.1) < 0.05, "\(top(s, back, at: 0)) \(box(s))")
+    }
+
+    @Test func anotherCeilingStartsFromLevelWalls() {
+        let s = room(), side = box(s, id(s, "Side wall")), back = filled(s), first = s.activeID
+        // There is one already, so that one is picked.
+        let count = s.document.scene.objects.count
+        #expect(s.addCeiling(mesh(.slab, 48)) && s.activeID == first && s.document.scene.objects.count == count)
+        s.deleteActive()
+        #expect(abs(box(s, back).max.y - side.max.y) < 1e-3 && s.document.scene[back]!.meets == nil)
+        s.undo()
+        #expect(box(s, back).max.y > 6 && s.document.scene[back]!.meets == first)
+        s.redo()
+        #expect(s.addCeiling(mesh(.slab, 48)))
+        let b = box(s)
+        #expect(abs(b.min.y - side.max.y) < 1e-3 && b.size.z > 5 && b.size.x > 6.9, "\(b)")
+    }
+
+    @Test func aCeilingFitsOneWallAndTurnedOnes() {
+        let s = room(), side = id(s, "Side wall"), back = id(s, "Back wall")
+        var scene = s.document.scene
+        let all = scene.objects.map(\.id), turn = Quat(angle: 0.5, axis: Vec3(0, 1, 0))
+        for id in all where !scene.isPair(id) {
+            scene[id]!.transform.position = turn.rotate(scene[id]!.transform.position)
+            scene[id]!.transform.rotation = (turn * scene[id]!.transform.rotation).normalized
+        }
+        s.document.perform(.scene(scene))
+        #expect(s.addCeiling(mesh(.slab, 48)))
+        #expect(abs(abs(s.activeObject!.transform.rotation.rotate(Vec3(1, 0, 0)).x) - cos(0.5)) < 0.01)
+        #expect(s.activeObject!.transform.scale.x > 2.9 && s.activeObject!.transform.scale.z > 2.9, "\(s.activeObject!.transform.scale)")
+        s.undo(); s.undo()
+        scene = s.document.scene
+        scene[side] = nil
+        s.document.perform(.scene(scene))
+        #expect(s.addCeiling(mesh(.slab, 48)))
+        #expect(box(s).size.z > 4 && abs(box(s).min.z - box(s, back).min.z) < 1e-3, "\(box(s))")
+    }
+
+    @Test func aStraightLineBends() {
+        let s = SculptSession(document: ArtDocument(scene: Scene(floor: 0)), camera: OrbitCamera(distance: 9, yaw: 0, pitch: 0.2))
+        s.viewport = phone
+        s.mode = .shapes
+        // A rod with points at its ends only.
+        s.add(.tube, mesh: mesh(.tube))
+        let rod = s.mesh!
+        for i in 0..<rod.pointCount { rod.positions[i].y = rod.positions[i].y > 0 ? 1 : -1 }
+        rod.refreshBounds(movedIn: rod.chunks.indices)
+        var scene = s.document.scene
+        scene[s.activeID]!.transform.scale = Vec3(0.2, 1, 0.2)
+        s.document.perform(.scene(scene))
+        s.tool = .bend
+        let was = rod.pointCount
+        s.bend(to: .round)
+        #expect(s.mesh!.pointCount > was && box(s).size.x > 0.9, "\(box(s))")
+        s.undo()
+        #expect(s.mesh! === rod && rod.pointCount == was)
+    }
+
+    @Test func aReadyArchNeverFoldsAndHasAWayBack() {
+        for (shape, size) in [(StartingShape.block, Vec3(0.55, 1.5, 1)), (.ball, Vec3(0.55, 1.5, 1)), (.cone, Vec3(1, 1.4, 1))] {
+            let s = SculptSession(document: ArtDocument(shape: shape, detail: 24))
+            s.viewport = phone
+            s.mode = .shapes
+            var scene = s.document.scene
+            scene[s.activeID]!.transform.scale = size
+            s.document.perform(.scene(scene))
+            s.tool = .bend
+            let points = s.mesh!.positions
+            for ready in [ReadyArch.low, .round] {
+                s.bend(to: ready)
+                expectSound(s.mesh!)
+                s.bend(to: .flat)
+                #expect(zip(s.mesh!.positions, points).allSatisfy { ($0 - $1).length < 2e-3 }, "\(shape) \(ready)")
+            }
+        }
+    }
+
+    @Test func theTwinOfAShapeBendsToo() {
+        let s = SculptSession(document: ArtDocument(shape: .ball, detail: 24))
+        s.viewport = phone
+        s.mode = .shapes
+        s.add(.tube, mesh: mesh(.tube))
+        var scene = s.document.scene
+        scene[s.activeID]!.transform = Transform(position: Vec3(1.2, 0.5, 0), scale: Vec3(0.12, 0.6, 0.12))
+        s.document.perform(.scene(scene))
+        s.isOnTwin = true
+        s.tool = .bend
+        let knob = s.handles.first!.knob!, root = s.camera.project(s.activeMatrix.transformPoint(.zero), s.viewport)!
+        let steps = s.document.stepCount
+        let way: Vec2 = knob - root
+        drag(s, from: knob, to: knob + way * (40 / way.length))
+        #expect(s.document.stepCount == steps + 1 && abs(s.activeObject?.arch?.height ?? 0) > 0.1 && s.isOnTwin)
+    }
+
+    @Test func aPipeTurnsTheOtherWay() {
+        let s = SculptSession(document: ArtDocument(scene: Scene(floor: 0)), camera: OrbitCamera(distance: 9, yaw: 0, pitch: 0.2))
+        s.viewport = phone
+        s.mode = .shapes
+        s.add(.tube, mesh: mesh(.tube))
+        var scene = s.document.scene
+        scene[s.activeID]!.transform.scale = Vec3(0.3, 1, 0.3)
+        s.document.perform(.scene(scene))
+        s.tool = .bend
+        s.bend(to: .round)
+        let b = box(s)
+        s.turnArch()
+        #expect(abs(box(s).size.z - b.size.x) < 0.02 && abs(box(s).size.x - b.size.z) < 0.02)
+    }
+
+    @Test func whatStandsComesDownWithItsArch() {
+        let s = SculptSession(document: ArtDocument(scene: Scene(floor: 0)), camera: OrbitCamera(distance: 9, yaw: 0, pitch: 0.1))
+        s.viewport = phone
+        s.mode = .shapes
+        s.add(.slab, mesh: mesh(.slab, 48))
+        s.tool = .bend
+        settle(s)
+        let was = box(s), knob = s.handles.first!.knob!
+        drag(s, from: knob, to: knob + Vec2(0, 60))
+        #expect(s.activeObject!.arch!.height < 0 && abs(box(s).min.y - was.min.y) < 1e-3)
+        s.bend(to: .flat)
+        #expect(near(box(s), was), "\(was) \(box(s))")
+    }
+
+    @Test func aBumpUnderACeilingLeavesItsEndsOnTheWalls() {
+        let s = room(), side = box(s, id(s, "Side wall"))
+        _ = s.addCeiling(mesh(.slab, 48))
+        settle(s)
+        let m = s.mesh!, low = m.positions.indices.min { abs(m.positions[$0].x) + abs(m.positions[$0].z) + m.positions[$0].y < abs(m.positions[$1].x) + abs(m.positions[$1].z) + m.positions[$1].y }!
+        m.positions[low].y -= 0.6
+        m.refreshBounds(movedIn: m.chunks.indices)
+        for _ in 0..<2 {
+            s.bend(to: .round)
+            let p = s.mesh!.positions.map(s.activeMatrix.transformPoint), foot = p.filter { $0.x > 3.3 }.map(\.y).min()!
+            #expect(abs(foot - side.max.y) < 2e-3, "\(foot) \(side.max.y)")
+            s.bend(to: .flat)
+        }
     }
 
     @Test func longThingsBendLikeAPipe() {

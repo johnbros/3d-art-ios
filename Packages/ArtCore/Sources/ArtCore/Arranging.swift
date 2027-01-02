@@ -371,7 +371,7 @@ extension SculptSession {
             if abs(low - ground) < 0.03 { new.footing = ground }
         }
         if new.tool == .bend {
-            guard canBend, !isTwin, let live = beginBend() else { return }
+            guard canBend, let live = beginBend() else { return }
             bending = live
             new.bentFrom = live.arch.height
         }
@@ -519,7 +519,11 @@ extension SculptSession {
         move = nil
         moveStart = nil
         measure = nil
-        if mode == .animate { keepPose(m.object, since: m.before) } else { document.keepPreview(since: m.before) }
+        if mode == .animate {
+            keepPose(m.object, since: m.before)
+        } else {
+            document.keepPreview(since: m.before, meshes: document.scene == m.before ? [:] : document.followArches(around: m.object))
+        }
         // Let go of something half behind the controls, and the view backs up to show it.
         if mode != .animate, document.scene.floor == nil, document.scene != m.before, isCovered(m.object) { frameAll(animated: true) }
         if document.scene != m.before { practiced.insert(.moveShape) }
@@ -734,7 +738,9 @@ extension SculptSession {
         guard !m.isTwin, t.rotation == m.start.rotation else { return }
         let was = measure, offset = t.position - m.start.position
         measure = nil
-        let new = linedUp(offset, along: [0, 2], &m)
+        // In the middle it stays there, or it would become two.
+        let isCentered = m.before[m.object]?.mirrors == true && t.position.x == 0
+        let new = linedUp(offset, along: isCentered ? [2] : [0, 2], &m)
         if measure == nil { measure = was }
         guard new != offset else { return }
         t.position = m.start.position + new
@@ -863,6 +869,8 @@ extension SculptSession {
         }
         let reach = Self.reach(mesh, t, along: way)
         reaches.insert((mesh, mesh.revision, local, reach), at: 0)
+        // What was only shown for a moment isn't kept in memory by this.
+        reaches.removeAll { known in !document.meshes.values.contains { $0 === known.mesh } }
         if reaches.count > 16 { reaches.removeLast() }
         return reach
     }
@@ -1079,7 +1087,7 @@ extension SculptSession {
             scene[object.id]?.transform = t
             scene[object.id]?.sourceChanged = changed
             scene[object.id]?.stretch = nil
-            scene[object.id]?.arch = nil
+            (scene[object.id]!.arch, scene[object.id]!.meets, scene[object.id]!.filling) = (nil, nil, nil)
             scene[object.id]?.content = .mesh
             changes.append(.mesh(object.id, new))
         }
@@ -1124,7 +1132,9 @@ extension SculptSession {
         var scene = document.scene
         scene[activeID] = nil
         for i in scene.objects.indices where scene.objects[i].parent == activeID { scene.objects[i].parent = nil }
-        document.perform(.group([.mesh(activeID, nil), .scene(scene)]))
+        // Walls that reached up to it are level again, for the next ceiling.
+        let walls = document.lower(scene.objects.filter { $0.meets == activeID }.map(\.id), in: &scene)
+        document.perform(.group([.mesh(activeID, nil)] + walls.map { .mesh($0.key, $0.value) } + [.scene(scene)]))
         isPicked = false
         isOnTwin = false
         if let other = scene.objects.last(where: { document.meshes[$0.id] != nil && $0.light == nil }) { activeID = other.id }
