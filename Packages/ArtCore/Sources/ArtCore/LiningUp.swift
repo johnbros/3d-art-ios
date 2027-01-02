@@ -23,7 +23,7 @@ struct Neighbor {
 
 extension SculptSession {
     /// How near counts as meant, in points on screen.
-    private static let lineSlack: Float = 8
+    private static let lineSlack: Float = 6
 
     /// Outlines of what the shape in hand has clicked into line with, on screen.
     public var guides: [[Vec2]] {
@@ -125,6 +125,9 @@ extension SculptSession {
                     consider(axis == 1 ? .onTop : .touching, box.min[axis], other.box.max[axis], other, cost: 0)
                     consider(axis == 1 ? .under : .touching, box.max[axis], other.box.min[axis], other, cost: 0)
                 }
+                // Far apart nobody would mean it, and in a full room there is always something.
+                let gap = pointwiseMax(pointwiseMax(box.min - other.box.max, other.box.min - box.max), .zero).length
+                guard gap < 0.8 * min(box.radius, other.box.radius) else { continue }
                 consider(.level, box.min[axis], other.box.min[axis], other, cost: 1)
                 consider(.level, box.max[axis], other.box.max[axis], other, cost: 1)
                 if axis != 1 { consider(.middle, box.center[axis], other.box.center[axis], other, cost: 2) }
