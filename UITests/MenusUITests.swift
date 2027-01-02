@@ -72,7 +72,7 @@ final class MenusUITests: XCTestCase {
         keepPicture("m4 a room")
         // Every straight view, each told by the dial too.
         let dial = app.descendants(matching: .any)["turn"].firstMatch
-        for (view, said) in [("front", "From the front"), ("side", "From the side"), ("top", "From above"), ("angle", "At an angle")] {
+        for (view, said) in [("front", "From the front"), ("side", "From the side"), ("top", "From above"), ("3d", "At an angle")] {
             app.buttons["look-\(view)"].tap()
             sleep(1)
             XCTAssertEqual(dial.value as? String, said)

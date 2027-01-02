@@ -931,7 +931,7 @@ final class Studio {
             case .front: "Front"
             case .side: "Side"
             case .top: "Top"
-            case .usual: "Angle"
+            case .usual: "3D"
             }
         }
 

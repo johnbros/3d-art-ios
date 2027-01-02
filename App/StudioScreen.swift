@@ -172,7 +172,7 @@ struct StudioScreen: View {
                             Button("Front", systemImage: "person.fill") { studio.look(from: .front) }
                             Button("Side", systemImage: "person.fill.turn.right") { studio.look(from: .side) }
                             Button("Top", systemImage: "arrow.down.to.line") { studio.look(from: .top) }
-                            Button("Angle", systemImage: "rotate.3d") { studio.look(from: .usual) }
+                            Button("3D", systemImage: "rotate.3d") { studio.look(from: .usual) }
                         }
                         if studio.mode == .shapes {
                             Toggle("Keep this shape still", systemImage: "pin", isOn: Binding(

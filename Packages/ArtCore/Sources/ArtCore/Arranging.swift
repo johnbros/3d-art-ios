@@ -26,6 +26,8 @@ public struct Handle: Equatable, Sendable {
     public var isNear: [Bool]
     /// The part to take hold of. Nil for rings, which can be held anywhere.
     public var knob: Vec2?
+    /// For one that stretches, whether the far side goes as well, to keep left and right alike.
+    public var isTwoSided = false
     /// The way a straight one points, in the world.
     var direction = Vec3.zero
     /// Set for one that points almost straight at the viewer, where there would be nothing to drag
@@ -271,10 +273,12 @@ extension SculptSession {
                 var direction = long.normalized()
                 if axis != 1, direction.dot(camera.back) < 0 { direction = direction * -1 }
                 let half = mesh.bounds.size[axis] / 2 * long.length
-                let near = straight(.stretch, axis, direction, half)
+                let isTwoSided = growsBothWays(along: direction)
+                var near = straight(.stretch, axis, direction, half)
+                near?.isTwoSided = isTwoSided
                 // What is alike on both sides of the middle grows both ways anyway, and what stands on
                 // something grows upward.
-                if growsBothWays(along: direction) || isStanding && direction.y > 0.7 { return [near].compactMap(\.self) }
+                if isTwoSided || isStanding && direction.y > 0.7 { return [near].compactMap(\.self) }
                 return [near, straight(.stretch, axis, direction * -1, half)].compactMap(\.self)
             }
         case .turn:
