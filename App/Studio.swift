@@ -25,6 +25,25 @@ final class Studio {
     /// Whether there is something that can be pushed nearer or farther, and the spot on screen.
     private(set) var canSteer = false
     private(set) var steeredSpot: CGPoint?
+    private(set) var hasLastMark = false
+    private(set) var lineFooting: LineFooting?
+    var steersNext = true {
+        didSet {
+            guard session.steersNext != steersNext else { return }
+            session.steersNext = steersNext
+            refresh()
+        }
+    }
+    /// Whether lines follow what they touch.
+    var linesStick = true {
+        didSet {
+            guard session.linesStick != linesStick else { return }
+            session.linesStick = linesStick
+            tell(linesStick
+                ? "Stick on: lines follow what they touch"
+                : "Stick off: lines stay as near or far as you set them below, whatever they touch", for: 4)
+        }
+    }
     private(set) var readout: Readout?
     private(set) var hasArt = false
     private(set) var hasSketch = false
@@ -474,6 +493,7 @@ final class Studio {
         new.mode = mode
         new.tool = tool
         new.sticks = sticks
+        new.linesStick = linesStick
         new.addsDetail = addsDetail
         new.paint = paint
         new.paintTool = paintTool
@@ -584,6 +604,13 @@ final class Studio {
         update(\.bubble, makeBubble())
         update(\.sideWindow, makeSideWindow())
         update(\.canSteer, session.canSteer)
+        update(\.hasLastMark, session.hasLastMark)
+        update(\.lineFooting, session.lineFooting)
+        if steersNext != session.steersNext { steersNext = session.steersNext }
+        if linesStick != session.linesStick {
+            linesStick = session.linesStick
+            if !linesStick { tell("The next line goes there. Tap Stick to draw on things again.", for: 5) }
+        }
         update(\.steeredSpot, session.lastPulled.flatMap { session.camera.project($0, session.viewport) }
             .map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) })
         update(\.hasArt, session.document.scene.objects.contains { $0.light == nil && session.document.meshes[$0.id] != nil })
@@ -698,7 +725,7 @@ final class Studio {
 
     func endSteering(isLearned: Bool = true) {
         command { $0.endSteering() }
-        if isLearned { learn(.steer) }
+        if isLearned { learn(mode == .draw ? .lineDepth : .steer) }
     }
 
     // MARK: Explaining

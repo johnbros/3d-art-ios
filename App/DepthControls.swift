@@ -132,6 +132,40 @@ struct DepthBar: View {
     @State private var rolled: CGFloat = 0
 
     var body: some View {
+        HStack(spacing: 8) {
+            if studio.mode == .draw { target }
+            wheel
+        }
+    }
+
+    /// Whether it moves the last line, or only where the next one goes.
+    private var target: some View {
+        HStack(spacing: 0) {
+            choice("Last", isOn: studio.hasLastMark, isChosen: !studio.steersNext) { studio.steersNext = false }
+            choice("Next", isOn: true, isChosen: studio.steersNext) { studio.steersNext = true }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 46)
+        .glassEffect(.panel.interactive(), in: .capsule)
+    }
+
+    private func choice(_ title: String, isOn: Bool, isChosen: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isChosen ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(isOn ? 0.8 : 0.3)))
+                .frame(width: 46, height: 38)
+                .background { if isChosen { Capsule().fill(.white.opacity(0.13)) } }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!isOn)
+        .accessibilityLabel(title == "Last" ? "Move the last line" : "Move where the next line goes")
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+        .accessibilityIdentifier("depth-\(title.lowercased())")
+    }
+
+    private var wheel: some View {
         HStack(spacing: 10) {
             Text("Nearer")
             ticks
@@ -139,7 +173,7 @@ struct DepthBar: View {
         }
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(.white.opacity(0.9))
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 16)
         .frame(height: 46)
         .contentShape(.capsule)
         .glassEffect(.panel.interactive(), in: .capsule)

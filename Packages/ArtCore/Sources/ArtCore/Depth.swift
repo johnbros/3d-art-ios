@@ -147,21 +147,174 @@ struct SideWatch {
     var until: Double?
 }
 
+/// What was drawn last.
+struct LastMark {
+    enum What: Equatable {
+        /// Where it is in the world.
+        case line(Drawing.Line)
+        case puff(ObjectID)
+    }
+    var what: What
+    var center: Vec3
+    /// Nothing else may have happened since.
+    var revision: Int
+    /// What came nearer together with it.
+    var approach: Approach?
+}
+
+/// The depth bar is moving what was drawn last, or nothing but where the next line goes.
+struct MarkSteering {
+    var before: Scene
+    var what: LastMark.What?
+    /// The line is out of the sketch while it moves.
+    var isTakenBack = false
+    var approach: Approach?
+}
+
+extension Drawing.Line {
+    var center: Vec3 {
+        var box = Bounds.empty
+        for p in points { box.add(p.position) }
+        return box.isEmpty ? .zero : box.center
+    }
+}
+
 extension SculptSession {
     // MARK: Nearer and farther
 
     /// Whether there is anything to push nearer or farther: what a finger is pulling, or has
     /// just pulled.
-    public var canSteer: Bool { mode == .sculpt && kind == .grab && (isHolding || hasLastPull) }
+    public var canSteer: Bool {
+        switch mode {
+        case .sculpt: kind == .grab && (isHolding || hasLastPull)
+        case .draw: pen != .erase
+        default: false
+        }
+    }
 
     /// Pushes what is in hand farther away, or nearer when negative, in points of the screen.
     public func steer(by points: Float) {
-        guard mode == .sculpt, kind == .grab else { return }
-        steerPull(by: points)
+        guard canSteer else { return }
+        if mode == .sculpt { steerPull(by: points) } else { steerMark(by: points) }
     }
 
     /// The thumb let go of the control.
-    public func endSteering() { endSteeringPull() }
+    public func endSteering() {
+        endSteeringPull()
+        endSteeringMark()
+    }
+
+    // MARK: Lines and puffs
+
+    /// Whether pushing leaves what was drawn last alone, and decides where the next line goes.
+    public var steersNext: Bool {
+        get { wantsNext || !hasLastMark }
+        set {
+            endSteeringMark()
+            wantsNext = newValue
+        }
+    }
+    public var hasLastMark: Bool { lastMark?.revision == document.revision || markSteering?.what != nil }
+
+    /// What the line under the finger goes by, once it is more than a dot.
+    public var lineFooting: LineFooting? {
+        guard let line, line.pen != .erase, line.places.count > 3, sheet == nil else { return nil }
+        return line.footing
+    }
+
+    private func steerMark(by points: Float) {
+        func size(at p: Vec3) -> Float { points * camera.worldPerPoint(at: p, viewport) }
+        if let sheet, line != nil || steersNext {
+            let isFromBehind = (camera.position - sheet.center).dot(sheet.normal) < 0
+            self.sheet!.center -= sheet.normal * (isFromBehind ? -size(at: sheet.center) : size(at: sheet.center))
+            return
+        }
+        if let l = line { return steerLine(by: size(at: l.places.last?.position ?? l.anchor)) }
+        if markSteering == nil { beginSteeringMark() }
+        switch markSteering?.what {
+        case .line(var moved):
+            let away = Pane(through: .zero, facing: camera).normal * -size(at: moved.center)
+            for i in moved.points.indices { moved.points[i].position += away }
+            markSteering!.what = .line(moved)
+            lineMesh = SculptMesh(Drawing(lines: [moved]).makeMesh())
+        case .puff(let id):
+            guard var object = document.scene[id] else { return }
+            var way = Pane(through: .zero, facing: camera).normal * size(at: object.transform.position)
+            // One that is alike on both sides stays in the middle, or it would turn into two.
+            if object.mirrors, !document.scene.isPair(id) { way.x = 0 }
+            object.transform.position -= way
+            var scene = document.scene
+            scene[id] = object
+            document.preview(scene)
+        case nil:
+            guard markSteering != nil else { return }
+            let now = depthOfNext
+            drawDepth = now - Pane(through: now, facing: camera).normal * size(at: now)
+            // What was set on purpose counts more than whatever happens to be under the finger.
+            linesStick = false
+        }
+    }
+
+    /// Pushes the line under the finger on from where it has come to.
+    private func steerLine(by distance: Float) {
+        guard let l = line, l.pen != .erase else { return }
+        // From where it has come to, which may be out in front of the pane.
+        if !l.isSteered, l.pen == .line, let last = l.places.last { line!.pane = Pane(through: last.position, facing: camera) }
+        line!.pane.push(distance)
+        line!.isSteered = true
+        line!.footing = .air
+        line!.followsSurface = false
+        line!.touches = []
+        line!.pushed += distance
+        line!.needsMesh = true
+        if l.pen == .puff {
+            // An outline is flat, so all of it goes along.
+            let pane = line!.pane
+            line!.places = l.trail.compactMap { at in
+                pane.meet(camera.ray(through: at, viewport)).map { .init(position: $0, radius: l.radius) }
+            }
+            line!.settled = []
+            line!.settledCount = 0
+        } else if l.isStraight {
+            line!.needsStraightening = true
+        } else if abs(line!.pushed) > l.radius, let at = l.trail.last, let p = line!.pane.meet(camera.ray(through: at, viewport)) {
+            line!.trail.append(at)
+            line!.places.append(.init(position: p, radius: l.radius))
+            line!.pushed = 0
+        }
+    }
+
+    private func beginSteeringMark() {
+        guard !steersNext, let mark = lastMark else {
+            markSteering = MarkSteering(before: document.scene)
+            return
+        }
+        markSteering = MarkSteering(before: document.scene, what: mark.what)
+        if case .line = mark.what {
+            markSteering!.isTakenBack = true
+            markSteering!.approach = mark.approach
+            document.undo()
+            // Shown as if it were under a finger until it is put back.
+            keepActiveObject()
+        }
+    }
+
+    func endSteeringMark() {
+        guard let steering = markSteering else { return }
+        markSteering = nil
+        switch steering.what {
+        case .line(let line):
+            lineMesh = nil
+            addLine(line, steering.approach)
+            if linesStick { drawDepth = line.points.last?.position }
+        case .puff(let id):
+            document.keepPreview(since: steering.before)
+            if let object = document.scene[id] {
+                lastMark = LastMark(what: .puff(id), center: object.transform.position, revision: document.revision)
+            }
+        case nil: break
+        }
+    }
 
     // MARK: Seen from the side
 
@@ -172,7 +325,19 @@ extension SculptSession {
         if let hold, hold.finger == nil || (hold.tip - hold.start).length > 3 * camera.worldPerPoint(at: hold.start, viewport) {
             return (hold.start, hold.tip, hold.pane)
         }
-        return nil
+        if let line, line.pen != .erase, line.places.count > 3, !line.followsSurface, sheet == nil {
+            return (nil, line.places.last!.position, line.pane)
+        }
+        guard let markSteering else { return nil }
+        let spot: Vec3 = switch markSteering.what {
+        case .line(let line): line.center
+        case .puff(let id): document.scene[id]?.transform.position ?? depthOfNext
+        case nil: depthOfNext
+        }
+        let pane = Pane(through: spot, facing: camera)
+        // Nothing is there yet, so the middle of the screen stands for where it will be.
+        let tip = markSteering.what == nil ? pane.meet(camera.ray(through: viewport.center, viewport)) ?? spot : spot
+        return (nil, tip, pane)
     }
 
     /// The pane to show while something slides along it, with the place on it.

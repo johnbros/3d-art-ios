@@ -104,6 +104,18 @@ public final class SculptSession {
     public internal(set) var lineMesh: SculptMesh?
     /// How near or far the last line was, so the next one joins it.
     var drawDepth: Vec3?
+    /// Whether lines follow what they touch. Otherwise each stays on the pane, in front of things or
+    /// behind them.
+    public var linesStick = true
+    /// What was drawn last, for as long as it can be pushed nearer or farther.
+    var lastMark: LastMark?
+    /// What was drawn in a row, for as long as more may be added to it. See Sketching.swift.
+    var figure: Figure?
+    /// What it was before each part of it, for undo.
+    var figurePast: [Figure?] = []
+    var markSteering: MarkSteering?
+    /// The depth bar was told to leave the last line alone.
+    var wantsNext = false
     /// A finished outline, waiting to be filled.
     var puffs: [PuffPlan] = []
 
@@ -221,7 +233,7 @@ public final class SculptSession {
     }
 
     public var mesh: SculptMesh? { document.meshes[activeID] }
-    public var isStroking: Bool { live != nil }
+    public var isStroking: Bool { live != nil || markSteering?.isTakenBack == true }
     public var canUndo: Bool { document.canUndo || live?.stroke.hasChanges == true }
 
     // MARK: Fingers
@@ -445,7 +457,7 @@ public final class SculptSession {
     var hasLastPull: Bool { lastPull?.revision == document.revision && document.scene[lastPull!.object]?.isVisible == true }
 
     /// Where the last pull ended, while it can still be changed.
-    public var lastPulled: Vec3? { live == nil && canSteer ? lastPull?.tip : nil }
+    public var lastPulled: Vec3? { live == nil && mode == .sculpt && canSteer ? lastPull?.tip : nil }
 
     private func takeHold(_ new: inout LiveStroke, of hold: Hold, radius: Float) {
         new.hold = hold
@@ -598,6 +610,7 @@ public final class SculptSession {
         endMove()
         endBone()
         endLine()
+        endSteeringMark()
     }
 
     /// The press the brush makes at a place on the screen, and the cursor to go with it.
@@ -698,7 +711,7 @@ public final class SculptSession {
             camera = .blend(f.from, f.to, smoothstep(0, 1, t))
             flight = t < 1 ? f : nil
         }
-        return live != nil || isWatching || isPlaying || boneDrag != nil || move != nil || line != nil || flight != nil || !touches.isIdle
+        return live != nil || isWatching || markSteering != nil || isPlaying || boneDrag != nil || move != nil || line != nil || flight != nil || !touches.isIdle
     }
 
     /// Zooming moves toward what the view turns around. Far away that is the middle of the
@@ -791,7 +804,9 @@ public final class SculptSession {
     public func undo() {
         finishTouch()
         joining = nil
+        let revision = document.revision
         document.undo()
+        takeBackFigure(after: revision)
         keepActiveObject()
         poseNow()
     }
