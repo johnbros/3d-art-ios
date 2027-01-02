@@ -947,7 +947,7 @@ final class Renderer {
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         }
 
-        if let glass = session?.glass, let session { drawGlass(glass.pane, around: glass.tip, session, frame, encoder) }
+        if let glass = session?.glass, let session { drawGlass(glass.pane, around: glass.tip, isWide: glass.isWide, session, frame, encoder) }
 
         guard let session, let cursor = session.cursor, let spot = cursor.surface else { return }
         encoder.setRenderPipelineState(pipelines.ring)
@@ -960,17 +960,17 @@ final class Renderer {
     /// The pane the finger slides along, fading out around it. What is nearer than the pane hides
     /// it, and what is farther shows through.
     private func drawGlass(
-        _ pane: Pane, around tip: Vec3, _ session: SculptSession, _ frame: FrameUniforms, _ encoder: any MTLRenderCommandEncoder
+        _ pane: Pane, around tip: Vec3, isWide: Bool, _ session: SculptSession, _ frame: FrameUniforms, _ encoder: any MTLRenderCommandEncoder
     ) {
         encoder.setRenderPipelineState(live.sheet)
         encoder.setDepthStencilState(peek)
         encoder.setCullMode(.none)
-        let size = 150 * session.camera.worldPerPoint(at: tip, session.viewport)
+        let size = 150 * session.camera.worldPerPoint(at: tip, session.viewport), times: Float = isWide ? 2.4 : 1
         // Its squares stay where they are while it follows the finger.
         func slide(_ way: Vec3) -> Float { (tip.dot(way) / size * 4).truncatingRemainder(dividingBy: 1) }
         var place = RingUniforms(
-            center: Vec4(tip, 1), across: Vec4(pane.across * size, 0), upward: Vec4(pane.upward * size, 0),
-            color: Vec4(0.75, 0.82, 1, 1), thickness: Vec4(1, slide(pane.across), slide(pane.upward), 0))
+            center: Vec4(tip, 1), across: Vec4(pane.across * size * times, 0), upward: Vec4(pane.upward * size * times, 0),
+            color: Vec4(0.75, 0.82, 1, 1), thickness: Vec4(4 * times, slide(pane.across), slide(pane.upward), 0))
         let length = MemoryLayout<RingUniforms>.stride
         encoder.setVertexBytes(&place, length: length, index: 0)
         encoder.setFragmentBytes(&place, length: length, index: 0)

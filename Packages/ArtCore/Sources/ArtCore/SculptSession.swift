@@ -106,7 +106,7 @@ public final class SculptSession {
     var drawDepth: Vec3?
     /// Whether lines follow what they touch. Otherwise each stays on the pane, in front of things or
     /// behind them.
-    public var linesStick = true
+    public var linesStick = true { didSet { if linesStick { wantsNext = false } } }
     /// What was drawn last, for as long as it can be pushed nearer or farther.
     var lastMark: LastMark?
     /// What was drawn in a row, for as long as more may be added to it. See Sketching.swift.
@@ -457,7 +457,10 @@ public final class SculptSession {
     var hasLastPull: Bool { lastPull?.revision == document.revision && document.scene[lastPull!.object]?.isVisible == true }
 
     /// Where the last pull ended, while it can still be changed.
-    public var lastPulled: Vec3? { live == nil && mode == .sculpt && canSteer ? lastPull?.tip : nil }
+    public var lastPulled: Vec3? {
+        guard mode == .sculpt, canSteer else { return nil }
+        return live == nil ? lastPull?.tip : hold?.finger == nil ? hold?.tip : nil
+    }
 
     private func takeHold(_ new: inout LiveStroke, of hold: Hold, radius: Float) {
         new.hold = hold

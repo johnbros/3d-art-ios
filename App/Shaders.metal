@@ -458,7 +458,7 @@ fragment float4 sheetFragment(
     clipToCircle(in.position.xy, frame.circle);
     if (sheet.thickness.x > 0) {
         // Only around the finger, so there are no edges to take for something real.
-        float2 squares = in.place * 4 + sheet.thickness.yz;
+        float2 squares = in.place * sheet.thickness.x + sheet.thickness.yz;
         float2 far = abs(fract(squares - 0.5) - 0.5) / max(fwidth(squares), 1e-5);
         float ink = 1 - saturate(min(far.x, far.y) - 0.2);
         float fade = 1 - smoothstep(0.35, 1.0, length(in.place));

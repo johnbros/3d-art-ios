@@ -184,7 +184,7 @@ extension SculptSession {
     // MARK: Where a pen touches
 
     /// The nearest surface that can be drawn on.
-    private func paper(under point: Vec2) -> SceneHit? {
+    func paper(under point: Vec2) -> SceneHit? {
         let ray = camera.ray(through: point, viewport)
         let object = sceneHit(ray, throughLines: true)
         guard let floor = floorHit(ray), floor.distance < object?.distance ?? .infinity else { return object }
@@ -621,7 +621,13 @@ extension SculptSession {
         if l.pen == .puff { return fill(l, stroke) }
 
         wantsNext = false
-        var points = l.isStraight && !l.followsSurface ? [first, l.places.last!] : Drawing.tidy(l.places)
+        // Two ends are all a straight line needs, unless it went over something in between.
+        let end = l.places.last!, way = (end.position - first.position).normalized()
+        let isStraightThrough = l.isStraight && !l.followsSurface && (l.isSteered || l.places.allSatisfy {
+            let p = $0.position - first.position
+            return (p - way * p.dot(way)).length < l.radius * 0.5
+        })
+        var points = isStraightThrough ? [first, end] : Drawing.tidy(l.places)
         if isClosed, points.count > 3 { points.removeLast() }
         addLine(.init(points: points, color: penColor, isClosed: isClosed, isMirrored: mirrorsLines), approach, stroke)
     }

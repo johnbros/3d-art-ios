@@ -26,7 +26,13 @@ final class Studio {
     private(set) var canSteer = false
     private(set) var steeredSpot: CGPoint?
     private(set) var hasLastMark = false
+    private(set) var isLastPuff = false
     private(set) var lineFooting: LineFooting?
+    /// Where the next line goes is being shown, and whether that is behind something.
+    private(set) var showsNext = false
+    private(set) var isNextHidden = false
+    /// Goes up each time there is something else for the depth bar to move.
+    private(set) var markCount = 0
     var steersNext = true {
         didSet {
             guard session.steersNext != steersNext else { return }
@@ -605,13 +611,16 @@ final class Studio {
         update(\.sideWindow, makeSideWindow())
         update(\.canSteer, session.canSteer)
         update(\.hasLastMark, session.hasLastMark)
+        update(\.isLastPuff, session.isLastPuff)
         update(\.lineFooting, session.lineFooting)
         if steersNext != session.steersNext { steersNext = session.steersNext }
         if linesStick != session.linesStick {
             linesStick = session.linesStick
-            if !linesStick { tell("The next line goes there. Tap Stick to draw on things again.", for: 5) }
         }
-        update(\.steeredSpot, session.lastPulled.flatMap { session.camera.project($0, session.viewport) }
+        update(\.showsNext, session.showsNext)
+        update(\.isNextHidden, session.isNextHidden)
+        update(\.markCount, session.document.revision)
+        update(\.steeredSpot, session.steeredPlace.flatMap { session.camera.project($0, session.viewport) }
             .map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) })
         update(\.hasArt, session.document.scene.objects.contains { $0.light == nil && session.document.meshes[$0.id] != nil })
         update(\.hasSketch, session.hasSketch)
@@ -722,6 +731,9 @@ final class Studio {
 
     /// Pushes what is in hand farther away, or nearer when negative.
     func steer(by points: CGFloat) { command { $0.steer(by: Float(points)) } }
+
+    /// Shows where the next line goes. Asked again with nothing else to choose, it stops showing it.
+    func aimNext() { command { $0.steersNext = $0.hasLastMark || !$0.showsNext } }
 
     func endSteering(isLearned: Bool = true) {
         command { $0.endSteering() }

@@ -164,8 +164,10 @@ far the line is, and a word at the top says which:
 None of this changes what the picture looks like from where it was drawn. An end that touches another
 line meets it in depth as well.
 
-The Nearer and Farther wheel moves the last line, or, told so, only where the next one goes. Setting
-that turns **Stick** off, and lines then stay at that depth whatever they touch. During a line the
+The Nearer and Farther wheel moves the last line, or, told so, only where the next one goes. Then a
+wide see-through sheet and the picture from the side stay up until something is drawn, because there is
+nothing else to see it by, and a note says so if the sheet is behind things. Setting it turns
+**Stick** off, and lines then stay at that depth whatever they touch. During a line the
 other thumb can take it away from the viewer or closer, which draws in all three directions at once. A
 flat sheet of paper can be put out to keep every line in one plane, like tracing paper. The View dial
 turns things while a pen is out, because the finger is busy.
