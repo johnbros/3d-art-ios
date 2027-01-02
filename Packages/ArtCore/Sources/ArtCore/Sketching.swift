@@ -212,7 +212,7 @@ extension SculptSession {
         guard ray.direction.y < -1e-4 else { return nil }
         let distance = ((line.level ?? line.anchor.y) + line.radius * 0.35 - ray.origin.y) / ray.direction.y
         // Near the horizon it runs off to nowhere useful.
-        return distance > 0 && distance < camera.distance * 3 ? ray.at(distance) : nil
+        return distance > 0 && distance < camera.distance * (camera.lens + 2) ? ray.at(distance) : nil
     }
 
     /// What is drawn on the ground stands on its lowest point, wherever it was begun, unless it is
@@ -642,7 +642,7 @@ extension SculptSession {
     private func join(_ stroke: FigureStroke?) -> (approach: Approach?, leave: Float) {
         guard let stroke, stroke.stands, isPartOfFigure(stroke), let figure else { return (nil, 1) }
         let share = Figure.share(stroke.camera, stroke.pane, of: figure.pane)
-        return share < 0.999 ? (Approach(figure: figure, share: share), 1) : (nil, 1 / share)
+        return share < 0.99999 ? (Approach(figure: figure, share: share), 1) : (nil, 1 / share)
     }
 
     /// Notes what was added, before the document changes. The result is for after.

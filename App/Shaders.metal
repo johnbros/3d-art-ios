@@ -25,7 +25,7 @@ struct FrameUniforms {
     float4x4 clipFromWorld;
     float4x4 worldFromObject;
     float4x4 worldNormalFromObject;
-    float4 eye;
+    float4 eye;     // w: how many times farther back the eye is than in the usual view
     float4 keyLight;
     float4 up;
     float4 circle;  // center and radius in pixels; radius 0 draws everywhere. w: 1 hides protected parts, -1 shows them like the rest
@@ -365,7 +365,8 @@ vertex float4 outlineVertex(
     float size = length(out);
     if (size > 1e-6) { place.xy += out / size * frame.look.y * 2 / frame.look.zw * place.w; }
     // A touch nearer, so the floor or wall it rests against doesn't hide the line.
-    place.z *= 1.004;
+    // The eye of a flat view is so far back that the same share would be many steps.
+    place.z *= 1 + 0.004 / frame.eye.w;
     return place;
 }
 

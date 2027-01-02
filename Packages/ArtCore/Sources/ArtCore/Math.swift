@@ -205,6 +205,7 @@ public struct Bounds: Equatable, Sendable {
     public var center: Vec3 { isEmpty ? .zero : (min + max) * 0.5 }
     public var size: Vec3 { isEmpty ? .zero : max - min }
     public var radius: Float { size.length * 0.5 }
+    var mirroredX: Bounds { Bounds(min: Vec3(-max.x, min.y, min.z), max: Vec3(-min.x, max.y, max.z)) }
 
     @inlinable public mutating func add(_ p: Vec3) {
         min = pointwiseMin(min, p)

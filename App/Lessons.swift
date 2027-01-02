@@ -49,7 +49,7 @@ enum Lesson: String, CaseIterable {
     var text: String {
         switch self {
         case .sculpt: "Drag on the clay to shape it"
-        case .turn: "Drag the View dial to look around. Tap it to see it all."
+        case .turn: "Drag the View dial to look around. Tap it to go back to the usual view."
         case .moveView: "Pinch to get closer. Drag with two fingers to slide."
         case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"

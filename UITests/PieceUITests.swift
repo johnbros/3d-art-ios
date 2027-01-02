@@ -2,13 +2,21 @@ import XCTest
 
 /// Makes bigger pieces, from a written list of finger moves and taps. Each was worked out on
 /// the core first and holds only what a person could do.
-final class PieceUITests: XCTestCase {
-    override func setUp() { continueAfterFailure = false }
-
+final class PieceUITests: PieceMaker {
     /// An armored beast that roars, and then the ruined hall it lives in, lit for a picture.
     @MainActor func testBeastInARuinedHall() throws { try make("beast", "roar", "hall") }
+}
 
-    @MainActor private func make(_ names: String...) throws {
+/// Builds a room with a roof that fits it exactly, in straight views.
+final class RoomUITests: PieceMaker {
+    @MainActor func testACeilingOnTheWalls() throws { try make("room") }
+}
+
+/// Plays a written list of finger moves and taps.
+class PieceMaker: XCTestCase {
+    override func setUp() { continueAfterFailure = false }
+
+    @MainActor func make(_ names: String...) throws {
         let steps = try names.flatMap { name in
             let list = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "txt"))
             return try String(contentsOf: list, encoding: .utf8).split(separator: "\n").map(String.init)

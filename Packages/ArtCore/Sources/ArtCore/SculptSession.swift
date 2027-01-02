@@ -214,6 +214,7 @@ public final class SculptSession {
 
     private var flight: (from: OrbitCamera, to: OrbitCamera, start: Double?)?
     static let flightTime = 0.3
+    private var lensTick: Double?
 
     /// - Parameters:
     ///   - camera: the view to keep exactly as it is.
@@ -711,7 +712,23 @@ public final class SculptSession {
             camera = .blend(f.from, f.to, smoothstep(0, 1, t))
             flight = t < 1 ? f : nil
         }
-        return live != nil || isWatching || markSteering != nil || isPlaying || boneDrag != nil || move != nil || line != nil || flight != nil || !touches.isIdle
+        easeLens(time)
+        return live != nil || isWatching || markSteering != nil || isPlaying || boneDrag != nil || move != nil || line != nil || flight != nil || camera.lens != restingLens
+            || !touches.isIdle
+    }
+
+    /// A straight view is flat until it is turned, and any other view never is.
+    private var restingLens: Float { camera.lens > 1 && camera.isStraight ? OrbitCamera.flatLens : 1 }
+
+    /// Lets depth come back little by little once a flat view is turned.
+    private func easeLens(_ time: Double) {
+        defer { lensTick = time }
+        let goal = restingLens
+        guard flight == nil, camera.lens != goal else { return }
+        // At least one picture's worth, so that it gets there whatever the clock says.
+        let step = Float(clamp(time - (lensTick ?? time), 1.0 / 120, 0.1) / Self.flightTime) * log(OrbitCamera.flatLens)
+        let left = log(goal / camera.lens)
+        camera.lens = abs(left) <= step ? goal : camera.lens * exp(left < 0 ? -step : step)
     }
 
     /// Zooming moves toward what the view turns around. Far away that is the middle of the
@@ -722,18 +739,37 @@ public final class SculptSession {
         guard !box.isEmpty, let hit = sceneHit(point) else { return }
         let eye = camera.position, forward = -camera.back
         let depth = (hit.position - eye).dot(forward)
-        let goal = depth < box.radius * 0.8 ? depth : (box.center - eye).dot(forward)
-        guard goal > OrbitCamera.distanceRange.lowerBound, goal < OrbitCamera.distanceRange.upperBound else { return }
-        camera.distance = goal
+        // As near as it will be once a flat view is turned and the eye comes back.
+        let near = depth - camera.distance * (camera.lens - 1)
+        let goal = near < box.radius * 0.8 ? depth : (box.center - eye).dot(forward)
+        guard OrbitCamera.distanceRange.contains(goal / camera.lens) else { return }
+        camera.distance = goal / camera.lens
         camera.target = eye + forward * goal
     }
 
-    /// Swings round to a set angle, such as straight from the front.
+    /// Swings round to a set angle. Straight from one side or from above, near and far look the
+    /// same size, so that what is in line looks in line. Asking for the view there already is brings
+    /// everything into it.
     public func look(yaw: Float, pitch: Float) {
         var destination = camera
         destination.yaw = yaw
         destination.pitch = pitch
+        destination.lens = destination.isStraight ? OrbitCamera.flatLens : 1
+        if flight == nil, camera.isFlat, abs((yaw - camera.yaw).remainder(dividingBy: 2 * .pi)) < 1e-3, abs(pitch - camera.pitch) < 1e-3 {
+            return frameAll(animated: true)
+        }
         fly(to: destination)
+    }
+
+    /// Back to where looking began: a little from above and to one side, with everything in view.
+    public func resetView() {
+        guard viewport.size != .zero else { return }
+        let from = camera
+        camera = document.scene.floor == nil ? OrbitCamera() : .overAPlace
+        frameAll(animated: false)
+        let home = camera
+        camera = from
+        fly(to: home)
     }
 
     /// Where things stand, in numbers, for a test that plays a finger: how many changes there have
@@ -741,7 +777,7 @@ public final class SculptSession {
     public var standing: String {
         let t = activeObject?.transform ?? Transform()
         let numbers = [t.position.x, t.position.y, t.position.z, t.scale.x, t.scale.y, t.scale.z].map { String(format: "%.3f", $0) }
-        return "\(document.revision) \(document.stepCount)|\(flight == nil && touches.isIdle ? "still" : "moving")|\(numbers.joined(separator: " "))"
+        return "\(document.revision) \(document.stepCount)|\(flight == nil && camera.lens == restingLens && touches.isIdle ? "still" : "moving")|\(numbers.joined(separator: " "))"
     }
 
     func fly(to destination: OrbitCamera) { flight = (camera, destination, nil) }
@@ -758,7 +794,9 @@ public final class SculptSession {
         guard !box.isEmpty else { return }
         hasFramed = true
         let destination = camera.framing(
-            box, viewport, isWide: isPlace, headroom: mode == .shapes ? Self.handleRoom : 0)
+            box, viewport, isWide: isPlace, headroom: mode == .shapes ? Self.handleRoom : 0,
+            // A wall is pulled wider by a handle beside it, and the finger has to have somewhere to go.
+            sideroom: mode == .shapes && isPlace && camera.isFlat ? Self.handleRoom : 0)
         if animated { fly(to: destination) } else { camera = destination }
     }
 

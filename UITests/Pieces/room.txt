@@ -1,0 +1,37 @@
+tap pieces
+wait 1
+tap new-piece
+tap Room or scene
+wait 3
+tap add a room
+wait 2
+touch 0.1879 0.4434
+has -3.400 1.510 0.100 3.400 1.500 1.000
+tap copy
+wait 1
+look Front
+look Front
+drag 0.1546 0.4895 0.8767 0.4941
+is 3.400 1.510 0.100 3.400 1.500 1.000
+add Slab
+look Front
+picture room 1 slab
+drag 0.5000 0.5594 0.5075 0.4073
+is 0.000 3.110 0.000 1.000 1.000 1.000
+picture room 2 up
+tap tool-size
+drag 0.6932 0.4096 0.9652 0.4096
+is 1.250 3.110 0.000 2.250 1.000 1.000
+drag 0.3068 0.4096 0.0348 0.4096
+is 0.000 3.110 0.000 3.500 1.000 1.000
+look Side
+drag 0.3068 0.4096 0.0348 0.4096
+is 0.000 3.110 1.250 3.500 1.000 2.250
+drag 0.6932 0.4096 0.9652 0.4096
+is 0.000 3.110 0.000 3.500 1.000 3.500
+tap tool-move
+look Front
+picture room 3 wide
+look Front
+tap turn
+picture room 4 roofed

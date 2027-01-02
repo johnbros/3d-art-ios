@@ -248,4 +248,222 @@ import Testing
             #expect(mesh.volume > 0.75 && mesh.volume < 0.81)
         }
     }
+
+    // MARK: A ceiling
+
+    /// Two side walls with a flat piece in the air over them, seen almost straight on.
+    private func roofless() -> SculptSession {
+        let s = session()
+        s.addRoom(floor: mesh(.slab), back: mesh(.wall), side: mesh(.wall))
+        s.add(.slab, mesh: mesh(.slab))
+        var scene = s.document.scene
+        // The back wall has been moved over to the other side.
+        scene.objects[1].transform = Transform(
+            position: Vec3(3.4, 1.51, 0), rotation: Quat(angle: .pi / 2, axis: Vec3(0, 1, 0)), scale: Vec3(3.5, 1.5, 1))
+        scene.objects[1].isLocked = false
+        scene[s.activeID]!.transform = Transform(position: Vec3(0.3, 4.2, 0.4), scale: Vec3(3.5, 1, 3.5))
+        s.document.perform(.scene(scene))
+        s.camera = OrbitCamera(target: Vec3(0, 2, 0), distance: 13, yaw: 0.02, pitch: 0.12)
+        return s
+    }
+
+    @Test func aCeilingInTheAirKeepsItsDepth() {
+        let s = roofless(), p = s.activeObject!.transform.position
+        let from = screen(s, p + Vec3(0.8, 0, 3.4))
+        drag(s, from: from, to: from + Vec2(20, 30))
+        let now = s.activeObject!.transform.position
+        #expect(now.z == p.z, "\(now)")
+        #expect(now.x > p.x && now.y < p.y && now.y > 3)
+        // The same from higher up and from the side, where another direction is the depth.
+        s.camera = OrbitCamera(target: Vec3(0, 2, 0), distance: 13, yaw: 1.3, pitch: 0.4)
+        drag(s, from: screen(s, now), to: screen(s, now) + Vec2(-25, -30))
+        #expect(s.activeObject!.transform.position.x == now.x && s.activeObject!.transform.position.y > now.y)
+    }
+
+    @Test func aCeilingClicksOntoTheWalls() {
+        let s = roofless()
+        s.camera.yaw = 0
+        s.camera.pitch = 0
+        s.camera.lens = OrbitCamera.flatLens
+        let wall = box(s, s.document.scene.objects[2].id), p = s.activeObject!.transform.position
+        let from = screen(s, p), to = screen(s, Vec3(0, wall.max.y + 0.1, p.z)) + Vec2(4, -5)
+        s.touchBegan(.init(id: 1, point: from, time: 0))
+        for i in 1...20 {
+            s.touchMoved(.init(id: 1, point: from + (to - from) * (Float(i) / 20), time: Double(i) * 0.01))
+            s.tick(time: Double(i) * 0.01)
+        }
+        #expect(s.guides.count == 2)
+        guard case .lined(let lineup)? = s.measure else { return #expect(Bool(false), "\(String(describing: s.measure))") }
+        #expect(lineup.kind == .onTop)
+        s.touchEnded(.init(id: 1, point: to, time: 0.3))
+        s.tick(time: 100)
+        let b = box(s)
+        #expect(abs(b.min.y - wall.max.y) < 1e-4 && abs(b.center.x) < 1e-4, "\(b)")
+        #expect(s.activeObject!.transform.position.z == p.z)
+        #expect(s.guides.isEmpty)
+    }
+
+    @Test func depthHasAHandleSeenStraightOn() {
+        let s = roofless()
+        s.camera.yaw = 0
+        s.camera.pitch = 0
+        s.camera.lens = OrbitCamera.flatLens
+        let handle = s.handles.first { $0.axis == 2 }!
+        #expect(handle.isSlanting && s.handles.count == 3)
+        let p = s.activeObject!.transform.position
+        drag(s, from: handle.knob!, to: handle.knob! + Vec2(-20, 16))
+        let now = s.activeObject!.transform.position
+        #expect(now.z > p.z + 0.3 && now.x == p.x && now.y == p.y, "\(now)")
+    }
+
+    @Test func seenFromAboveAThingGoesOnStanding() {
+        let s = session()
+        s.add(.slab, mesh: mesh(.slab))
+        let rug = s.activeID
+        s.add(.block, mesh: mesh(.block))
+        s.camera = OrbitCamera(target: .zero, distance: 12, yaw: 0, pitch: .pi / 2)
+        s.camera.lens = OrbitCamera.flatLens
+        let p = s.activeObject!.transform.position
+        for to in [Vec3(2.9, 0, 2.3), Vec3(0.1, 0, 0.3)] {
+            let now = s.activeObject!.transform.position
+            drag(s, from: screen(s, now), to: screen(s, Vec3(to.x, now.y, to.z)))
+            let after = s.activeObject!.transform.position, isOnRug = box(s, rug).min.x < after.x && after.x < box(s, rug).max.x
+            #expect(abs(box(s).min.y - (isOnRug ? box(s, rug).max.y : 0)) < 1e-3, "\(after)")
+        }
+        #expect(s.activeObject!.transform.position != p)
+    }
+
+    @Test func pullingOneSideLeavesTheOtherWhereItIs() {
+        let s = roofless()
+        s.tool = .size
+        for axis in 0..<3 {
+            let before = box(s), handle = s.handles.first { $0.axis == axis }!
+            let way = handle.knob! - handle.line[0], out = way / way.length
+            drag(s, from: handle.knob!, to: handle.knob! + out * 30)
+            let after = box(s)
+            let moved = [after.min[axis] - before.min[axis], after.max[axis] - before.max[axis]].filter { abs($0) > 1e-3 }
+            #expect(moved.count == 1, "\(axis) \(before) \(after)")
+        }
+        // What is alike on both sides grows both ways.
+        let pet = SculptSession(document: ArtDocument(shape: .ball, detail: 16))
+        pet.viewport = phone
+        pet.mode = .shapes
+        pet.tool = .size
+        let handle = pet.handles.first { $0.axis == 0 }!
+        drag(pet, from: handle.knob!, to: handle.knob! + Vec2(30, 0))
+        let b = box(pet)
+        #expect(b.max.x > 1.1 && abs(b.min.x + b.max.x) < 1e-4)
+    }
+
+    @Test func aPulledSideStopsLevelWithWhatIsThere() {
+        let s = roofless()
+        s.tool = .size
+        s.camera.yaw = 0
+        let wall = box(s, s.document.scene.objects[1].id).max.x
+        let handle = s.handles.first { $0.axis == 0 }!, right = handle.knob!.x > handle.line[0].x
+        #expect(right)
+        let point = s.camera.worldPerPoint(at: box(s).center, phone)
+        drag(s, from: handle.knob!, to: handle.knob! + Vec2((wall - box(s).max.x) / point + 4, 0))
+        #expect(abs(box(s).max.x - wall) < 1e-4, "\(box(s)) \(wall)")
+    }
+
+    @Test func theViewCanBeTurnedBack() {
+        let s = roofless(), home = OrbitCamera.overAPlace
+        func rest() { for i in 0..<60 { s.tick(time: 10 + Double(i) * 0.016) } }
+        s.look(yaw: 0, pitch: .pi / 2)
+        rest()
+        #expect(s.camera.isFlat)
+        s.turn(by: Vec2(60, 0))
+        rest()
+        #expect(!s.camera.isFlat && s.camera.lens == 1 && s.camera.pitch < 1.2)
+        s.resetView()
+        rest()
+        #expect(abs(s.camera.yaw - home.yaw) < 1e-4 && abs(s.camera.pitch - home.pitch) < 1e-4)
+    }
+
+    /// A camera that sees everything the same size, whatever its depth.
+    private func flat(yaw: Float = 0, pitch: Float = 0) -> OrbitCamera {
+        var c = OrbitCamera(target: Vec3(0, 1, 0), distance: 14, yaw: yaw, pitch: pitch)
+        c.lens = OrbitCamera.flatLens
+        return c
+    }
+
+    @Test func straightViewsStillHaveWallsAndAFloor() {
+        let s = furnished()
+        s.camera = flat()
+        let p = s.activeObject!.transform.position
+        drag(s, from: screen(s, p), to: screen(s, p) + Vec2(-230, 20))
+        #expect(box(s).min.x > -3.31 && box(s).min.x < -3.2, "\(box(s))")
+        #expect(box(s).min.y > -1e-3)
+    }
+
+    @Test func seenFromAboveAThingLandsOnATable() {
+        let s = session()
+        s.add(.block, mesh: mesh(.block))
+        let table = s.activeID
+        s.add(.ball, mesh: mesh(.ball))
+        var scene = s.document.scene
+        scene[table]!.transform.position = Vec3(0, 0.85, 0)
+        scene[s.activeID]!.transform = Transform(position: Vec3(2, 0.3, 0), scale: Vec3(repeating: 0.3))
+        s.document.perform(.scene(scene))
+        s.camera = flat(pitch: .pi / 2)
+        drag(s, from: screen(s, Vec3(2, 0.3, 0)), to: screen(s, Vec3(0.1, 0.3, 0.1)))
+        #expect(abs(box(s).min.y - box(s, table).max.y) < 1e-3)
+    }
+
+    @Test func aTwinIsDraggedAlongTheFloorToo() {
+        let s = session()
+        s.add(.block, mesh: mesh(.block))
+        var scene = s.document.scene
+        scene[s.activeID]!.mirrors = true
+        scene[s.activeID]!.transform.position = Vec3(2.5, 0.85, 0)
+        s.document.perform(.scene(scene))
+        let at = screen(s, Vec3(-2.5, 0.85, 0))
+        drag(s, from: at, to: at + Vec2(0, 60))
+        #expect(s.isOnTwin && s.activeObject!.transform.position.z > 0.5, "\(s.isOnTwin) \(s.activeObject!.transform.position)")
+        #expect(abs(box(s).min.y) < 1e-3, "\(box(s))")
+    }
+
+    @Test func turningTheViewWhileAShapeIsHeldDoesntFlingIt() {
+        let s = roofless()
+        let at = screen(s, s.activeObject!.transform.position)
+        s.touchBegan(.init(id: 1, point: at, time: 0))
+        for i in 1...20 {
+            s.touchMoved(.init(id: 1, point: at + Vec2(Float(i) * 4, 0), time: Double(i) * 0.01))
+            s.tick(time: Double(i) * 0.01)
+        }
+        let held = s.activeObject!.transform.position
+        for i in 0..<14 {
+            s.turn(by: Vec2(15, 0))
+            s.touchMoved(.init(id: 1, point: at + Vec2(80 + Float(i % 2), 0), time: 0.3 + Double(i) * 0.01))
+            #expect((s.activeObject!.transform.position - held).length < 0.4, "\(i) \(s.activeObject!.transform.position)")
+        }
+    }
+
+    @Test func aStraightViewThatWasZoomedTurnsAroundWhatIsNear() {
+        let s = SculptSession(document: ArtDocument(shape: .ball, detail: 24))
+        s.viewport = phone
+        s.look(yaw: 0, pitch: 0)
+        for i in 0..<60 { s.tick(time: Double(i) * 0.016) }
+        #expect(s.camera.isFlat)
+        var t = 10.0
+        let c = screen(s, .zero)
+        for _ in 0..<2 {
+            for (id, side) in [(1, Float(-1)), (2, 1)] { s.touchBegan(.init(id: id, point: c + Vec2(side * 30, 0), time: t)) }
+            for i in 1...20 {
+                t += 0.016
+                for (id, side) in [(1, Float(-1)), (2, 1)] { s.touchMoved(.init(id: id, point: c + Vec2(side * Float(30 + i * 4), 0), time: t)) }
+                s.tick(time: t)
+            }
+            for (id, side) in [(1, Float(-1)), (2, 1)] { s.touchEnded(.init(id: id, point: c + Vec2(side * 110, 0), time: t)) }
+            t += 1
+            s.tick(time: t)
+        }
+        for _ in 0..<60 {
+            t += 0.016
+            s.turn(by: Vec2(1, 0))
+            s.tick(time: t)
+        }
+        #expect(!s.camera.isFlat && s.camera.position.length > 1.02, "\(s.camera)")
+    }
 }

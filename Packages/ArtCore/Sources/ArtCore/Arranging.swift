@@ -24,6 +24,11 @@ public struct Handle: Equatable, Sendable {
     public var knob: Vec2?
     /// The way a straight one points, in the world.
     var direction = Vec3.zero
+    /// Set for one that points almost straight at the viewer, where there would be nothing to drag
+    /// along. It is drawn slanting, and this is the way on screen that means nearer.
+    var slant: Vec2?
+    /// Whether it is drawn slanting, because it points at the viewer.
+    public var isSlanting: Bool { slant != nil }
 }
 
 /// A move, turn or change of size that a finger is in the middle of.
@@ -56,6 +61,21 @@ struct LiveMove {
     var isStuck = false
     /// The height of what it stood on to begin with, so turning and sizing leave it there.
     var footing: Float?
+    /// The plane a drag without a handle stays in, by the direction that never changes.
+    var plane: Vec3?
+    /// Where such a drag goes on from: the view, the finger, and how far it had come. It starts
+    /// again when the other thumb turns the view.
+    var slideFrom: (camera: OrbitCamera, finger: Vec2, offset: Vec3)?
+    /// The handle points at the viewer.
+    var isSlanting = false
+    /// Whether pulling a side leaves the other one where it is. What is alike on both sides of the
+    /// middle has to grow both ways.
+    var isOneSided = true
+    /// The box around the shape when the finger landed, and around everything else.
+    var box = Bounds.empty
+    var neighbors: [Neighbor] = []
+    /// What it is in line with now, as corners in the world.
+    var lines: [[Vec3]] = []
     var snaps: Set<String> = []
 }
 
@@ -66,6 +86,11 @@ extension SculptSession {
         case size(Float)
         case middle
         case stuck
+        case lined(Lineup)
+        /// Nearer to the viewer, or farther when below zero.
+        case nearer(Float)
+        /// The same seen from above.
+        case higher(Float)
     }
 
     /// Whether a finger is dragging a shape or a handle.
@@ -176,17 +201,33 @@ extension SculptSession {
 
         func straight(_ kind: Handle.Kind, _ axis: Int, _ direction: Vec3, _ half: Float) -> Handle? {
             // One in hand stays as it was.
-            if let move, let held = move.handle, held == (kind, axis) { return straight(kind, axis, toward: move.direction, half) }
-            // At the edge of the screen there is only room on the other side. Height is always
-            // pulled from the top, because what stands on something grows upward.
+            if let move, let held = move.handle, held == (kind, axis),
+                kind == .arrow || growsBothWays(along: direction) || direction.dot(move.direction) > 0
+            {
+                return straight(kind, axis, toward: move.direction, half)
+            }
+            // At the edge of the screen there is only room on the other side.
             return straight(kind, axis, toward: direction, half)
-                ?? (kind == .stretch && axis == 1 ? nil : straight(kind, axis, toward: direction * -1, half))
+                ?? (kind == .stretch && !growsBothWays(along: direction) ? nil : straight(kind, axis, toward: direction * -1, half))
+        }
+
+        // The buttons for straight views lie over the lower edge of a place.
+        let low = viewport.size.y - viewport.bottomInset - (mode == .shapes && document.scene.floor != nil ? 36 : 0)
+
+        /// Nearer is down and to the left, the way a third direction is drawn on paper.
+        func slanting(_ kind: Handle.Kind, _ axis: Int, toward direction: Vec3) -> Handle? {
+            let way = Vec2(-0.77, 0.64) * (direction.dot(camera.back) < 0 ? -1 : 1), knob = center + way * 78
+            guard knob.x > 30, knob.x < viewport.size.x - 30, knob.y > viewport.topInset + 30,
+                knob.y < low - 20
+            else { return nil }
+            return Handle(
+                kind: kind, axis: axis, line: [center, knob], isNear: [true, true], knob: knob, direction: direction, slant: way)
         }
 
         func straight(_ kind: Handle.Kind, _ axis: Int, toward direction: Vec3, _ half: Float) -> Handle? {
             guard let ahead = camera.project(middle + direction * (point * 40), viewport) else { return nil }
             // Pointing almost straight at the viewer, there is nothing to drag along.
-            guard (ahead - center).length > 9 else { return nil }
+            guard (ahead - center).length > 9 else { return slanting(kind, axis, toward: direction) }
             let length = max(half + 34 * point, 70 * point)
             guard var knob = camera.project(middle + direction * length, viewport) else { return nil }
             // Close up, the end would be off the screen. Bring it back along its own line.
@@ -197,7 +238,7 @@ extension SculptSession {
                 if w < 0 { share = min(share, max(0, from - lo) / -w) }
             }
             fit(way.x, center.x, margin, viewport.size.x - margin)
-            fit(way.y, center.y, viewport.topInset + margin, viewport.size.y - viewport.bottomInset - margin)
+            fit(way.y, center.y, viewport.topInset + margin, low - margin)
             knob = center + way * share
             guard (knob - center).length > 24 else { return nil }
             return Handle(kind: kind, axis: axis, line: [center, knob], isNear: [true, true], knob: knob, direction: direction)
@@ -209,12 +250,20 @@ extension SculptSession {
                 straight(.arrow, axis, arrowDirection(axis), box.size[axis] / 2)
             }
         case .size:
-            return (0..<3).compactMap { axis in
+            // Every side has a handle of its own, since pulling one leaves the others where they are.
+            let isStanding = document.scene.floor != nil
+                && abs(bottom(activeID, activeObject!.transform) - ground(under: activeID, middle)) < 0.03
+            return (0..<3).flatMap { axis -> [Handle] in
                 let column = [matrix.c0, matrix.c1, matrix.c2][axis]
                 let long = Vec3(column.x, column.y, column.z)
                 var direction = long.normalized()
                 if axis != 1, direction.dot(camera.back) < 0 { direction = direction * -1 }
-                return straight(.stretch, axis, direction, mesh.bounds.size[axis] / 2 * long.length)
+                let half = mesh.bounds.size[axis] / 2 * long.length
+                let near = straight(.stretch, axis, direction, half)
+                // What is alike on both sides of the middle grows both ways anyway, and what stands on
+                // something grows upward.
+                if growsBothWays(along: direction) || isStanding && direction.y > 0.7 { return [near].compactMap(\.self) }
+                return [near, straight(.stretch, axis, direction * -1, half)].compactMap(\.self)
             }
         case .turn:
             let radius = clamp(box.radius * 0.8, 62 * point, 150 * point)
@@ -230,6 +279,11 @@ extension SculptSession {
                 return Handle(kind: .ring, axis: axis, line: line, isNear: near, knob: nil)
             }
         }
+    }
+
+    /// Whether both ends move when one is pulled, to keep left and right alike.
+    private func growsBothWays(along way: Vec3) -> Bool {
+        activeObject?.mirrors == true && !document.scene.isPair(activeID) && abs(way.x) > 0.5
     }
 
     static func axis(_ i: Int) -> Vec3 { Vec3(i == 0 ? 1 : 0, i == 1 ? 1 : 0, i == 2 ? 1 : 0) }
@@ -288,17 +342,29 @@ extension SculptSession {
         var new = LiveMove(
             object: activeID, isTwin: isTwin, tool: toolInUse, handle: held.map { ($0.kind, $0.axis) },
             before: document.scene, start: object.transform, finger: finger, pivot: pivot)
+        if document.scene.floor != nil {
+            new.box = extent(activeID, object.transform)
+            if isTwin { new.box = new.box.mirroredX }
+            // Measuring everything else is work, and turning never asks.
+            if sticks, mode == .shapes, new.tool != .turn { new.neighbors = neighbors(of: activeID) }
+        }
         if document.scene.floor != nil, !isTwin {
             let low = bottom(activeID, object.transform), ground = ground(under: activeID, pivot)
             if abs(low - ground) < 0.03 { new.footing = ground }
         }
         if let held, held.kind != .ring {
             new.direction = held.direction
-            let unit = camera.worldPerPoint(at: new.pivot, viewport) * 40
+            let point = camera.worldPerPoint(at: new.pivot, viewport), unit = point * 40
             let from = camera.project(new.pivot, viewport)!
             new.screenDirection = (camera.project(new.pivot + new.direction * unit, viewport)! - from) / unit
+            new.isOneSided = !growsBothWays(along: new.direction)
+            if let slant = held.slant {
+                new.screenDirection = slant / point
+                new.isSlanting = true
+            }
         } else if held == nil, toolInUse == .move {
-            prepareToStick(&new, finger)
+            new.plane = planeForDragging(new)
+            if new.plane == nil { prepareToStick(&new, finger) }
         }
         move = new
     }
@@ -312,10 +378,22 @@ extension SculptSession {
         switch (m.tool, m.handle?.kind) {
         case (.move, .arrow?):
             let along = drag.dot(m.screenDirection) / max(m.screenDirection.dot(m.screenDirection), 1e-12)
-            var offset = stoppedByWalls(m.direction * along, m)
+            let axis = m.handle!.axis
+            measure = nil
+            let wanted = linedUp(m.direction * along, along: [axis], &m)
+            var offset = stoppedByWalls(wanted, m)
+            if offset != wanted {
+                measure = nil
+                m.lines = []
+            }
+            if m.isSlanting, measure == nil {
+                measure = axis == 1 ? .higher(offset.y) : .nearer(offset.dot(camera.back))
+            }
             if m.isTwin { offset = offset.mirroredX }
             next.position += offset
             centerIfClose(&next, &m)
+        case (.move, _) where m.plane != nil:
+            slide(&next, &m, finger)
         case (.move, _):
             place(&next, &m, finger)
         case (.turn, .ring?):
@@ -328,22 +406,24 @@ extension SculptSession {
             let q = Quat(angle: drag.x * 0.01, axis: camera.up) * Quat(angle: drag.y * 0.01, axis: camera.right)
             next = spun(m.start, by: q, m)
         case (.size, .stretch?):
+            // The side that is pulled keeps up with the finger.
             var half = (mesh?.bounds.size[m.handle!.axis] ?? 1) / 2 * m.start.scale[m.handle!.axis]
-            // With its foot on the ground only the top moves, so the top keeps up with the finger.
-            if m.footing != nil, m.direction.y > 0.7 { half *= 2 }
+            let middle = m.pivot, far = middle - m.direction * half
+            if m.isOneSided { half *= 2 }
             let along = drag.dot(m.screenDirection) / max(m.screenDirection.dot(m.screenDirection), 1e-12)
-            let share = settle(max(0.05, 1 + along / max(half, 1e-6)), to: 1, within: 0.03)
+            var share = settle(max(0.05, 1 + along / max(half, 1e-6)), to: 1, within: 0.03)
+            measure = .size(share)
+            if share != 1 { share = linedUp(stretch: share, &m) } else { m.lines = [] }
             var scale = Vec3.one
             scale[m.handle!.axis] = share
-            next = scaled(m.start, by: scale, m)
-            measure = .size(share)
+            next = scaled(m.start, by: scale, m, about: m.isOneSided ? far : middle)
         case (.size, _):
             // Away from the middle is bigger. From the middle itself, up is bigger.
             let center = camera.project(m.pivot, viewport) ?? landed
             let out = landed - center
             let way = out.length > 36 ? out / out.length : Vec2(0, -1)
             let share = settle(exp(drag.dot(way) / 130), to: 1, within: 0.03)
-            next = scaled(m.start, by: Vec3(repeating: share), m)
+            next = scaled(m.start, by: Vec3(repeating: share), m, about: m.pivot)
             measure = .size(share)
         }
         if m.tool != .move, let footing = m.footing {
@@ -396,11 +476,11 @@ extension SculptSession {
         return out
     }
 
-    private func scaled(_ t: Transform, by s: Vec3, _ m: LiveMove) -> Transform {
-        let middle = m.isTwin ? m.pivot.mirroredX : m.pivot
+    /// - Parameter still: the place that stays where it is.
+    private func scaled(_ t: Transform, by s: Vec3, _ m: LiveMove, about still: Vec3) -> Transform {
+        let middle = m.isTwin ? still.mirroredX : still
         var out = t
         out.scale = t.scale * s
-        // Keep the middle where it was.
         let local = t.rotation.inverse.rotate(t.position - middle)
         out.position = middle + t.rotation.rotate(local * s)
         stayInTheMiddle(&out, t, m)
@@ -446,7 +526,7 @@ extension SculptSession {
     }
 
     /// Counts moments worth a tap on the fingertip.
-    private func note(_ kind: String, _ value: String?, _ m: inout LiveMove) {
+    func note(_ kind: String, _ value: String?, _ m: inout LiveMove) {
         let tag = value.map { kind + $0 }
         m.snaps = m.snaps.filter { !$0.hasPrefix(kind) || $0 == tag }
         if let tag, m.snaps.insert(tag).inserted { snapCount += 1 }
@@ -469,7 +549,7 @@ extension SculptSession {
         let isClose = abs(t.position.x) < slack
         if isClose { t.position.x = 0 }
         note("middle", isClose ? "" : nil, &m)
-        measure = isClose ? .middle : nil
+        if isClose { measure = .middle } else if measure == .middle { measure = nil }
     }
 
     // MARK: Sticking
@@ -568,6 +648,36 @@ extension SculptSession {
         var middle = camera.unproject(finger + m.reachToMiddle, facingPlaneThrough: anchor, viewport)
         if m.isTwin { middle = middle.mirroredX }
         t.position = middle - offset(t.rotation)
+        measure = nil
+        centerIfClose(&t, &m)
+    }
+
+    /// Slides a shape in a flat plane under the finger, so that only what can be seen changes.
+    private func slide(_ t: inout Transform, _ m: inout LiveMove, _ finger: Vec2) {
+        let now = document.scene[m.object]?.transform ?? t
+        if m.slideFrom?.camera != camera {
+            let sofar = now.position - t.position
+            m.slideFrom = (camera, m.slideFrom == nil ? moveStart ?? finger : m.finger, m.isTwin ? sofar.mirroredX : sofar)
+            m.plane = planeForDragging(m) ?? m.plane
+        }
+        // Past the edge of what the plane reaches, it stays where it got to.
+        guard let plane = m.plane, let start = m.slideFrom, let from = place(under: start.finger, on: plane, through: m.pivot + start.offset),
+            let to = place(under: finger, on: plane, through: m.pivot + start.offset)
+        else {
+            t = now
+            return
+        }
+        measure = nil
+        let wanted = linedUp(start.offset + to - from, along: (0..<3).filter { plane[$0] == 0 }, &m)
+        var offset = Vec3(0, wanted.y, 0)
+        for way in [Vec3(wanted.x, 0, 0), Vec3(0, 0, wanted.z)] { offset += stoppedByWalls(way, m) }
+        if offset != wanted {
+            measure = nil
+            m.lines = []
+        }
+        if sticks, let floor = m.before.floor, m.box.min.y > floor - 1e-3 { offset.y = max(offset.y, floor - m.box.min.y) }
+        if m.isTwin { offset = offset.mirroredX }
+        t.position += offset
         centerIfClose(&t, &m)
     }
 
@@ -599,7 +709,7 @@ extension SculptSession {
     }
 
     /// The nearest thing that could hold a shape up: another shape, or the floor.
-    private func supportHit(_ ray: Ray, skipping id: ObjectID) -> SceneHit? {
+    func supportHit(_ ray: Ray, skipping id: ObjectID) -> SceneHit? {
         let object = sceneHit(ray, skipping: id)
         guard let floor = floorHit(ray), floor.distance < object?.distance ?? .infinity else { return object }
         return floor
@@ -610,7 +720,7 @@ extension SculptSession {
         guard let floor = document.scene.floor, ray.direction.y < -1e-4, ray.origin.y > floor else { return nil }
         let distance = (floor - ray.origin.y) / ray.direction.y
         // Near the horizon the floor runs off to nowhere useful.
-        guard distance < camera.distance * 3 else { return nil }
+        guard distance < camera.distance * (camera.lens + 2) else { return nil }
         let place = ray.at(distance), up = Vec3(0, 1, 0)
         return SceneHit(
             object: Self.floorID, isTwin: false, local: .init(position: place, normal: up, distance: distance),
@@ -647,14 +757,16 @@ extension SculptSession {
         guard let hit = sceneHit(Ray(origin: middle, direction: way), skipping: m.object, onlyLocked: true),
             hit.normal.dot(way) < -0.7
         else { return offset }
-        return way * min(offset.length, max(0, hit.distance - reach(m.object, m.start, along: way)))
+        let room = hit.distance - reach(m.object, m.start, along: way)
+        // What goes through it already isn't held back by it.
+        return room < -0.02 ? offset : way * min(offset.length, max(0, room))
     }
 
     /// Stands for the floor where an object is expected. Never in a scene.
     private static let floorID = ObjectID()
 
     /// How far a shape reaches from its middle in one direction, as it is turned and sized.
-    private func reach(_ id: ObjectID, _ t: Transform, along way: Vec3) -> Float {
+    func reach(_ id: ObjectID, _ t: Transform, along way: Vec3) -> Float {
         guard let mesh = document.meshes[id] else { return 0 }
         let local = t.rotation.inverse.rotate(way) * t.scale
         if let known = reaches.first(where: { $0.mesh === mesh && $0.revision == mesh.revision && $0.local == local }) {
@@ -662,7 +774,7 @@ extension SculptSession {
         }
         let reach = Self.reach(mesh, t, along: way)
         reaches.insert((mesh, mesh.revision, local, reach), at: 0)
-        if reaches.count > 8 { reaches.removeLast() }
+        if reaches.count > 16 { reaches.removeLast() }
         return reach
     }
 
