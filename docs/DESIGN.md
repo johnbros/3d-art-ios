@@ -180,6 +180,31 @@ offers an Update button, which swaps in the new version where the copy stands. T
 The cost is that several scenes have to be updated one by one. A copy arrives as one object,
 however many parts the original has.
 
+### Making things move
+
+Animate has a strip of time over its tools. A shape is posed by moving, turning, sizing or
+bending it, and each pose becomes a dot on the strip at the moment that shows. In between, it
+goes smoothly from one to the next without swinging past them. One pose holds everything about a
+shape at that moment, because separate strips for place, turn and every bone are what make
+animation programs hard to start with. **Ready-made** has a spin, a hop, a sway and a float,
+which are ordinary poses afterwards.
+
+The shape itself never changes over time. Other modes show it as it was made, standing where its
+motion begins, and moving it there moves its whole way. Scene shows the moment that was chosen
+in Animate, so a posed creature can be lit and pictured.
+
+**Bones** are drawn with a finger: along the body, then out along each limb from the dot at its
+end. They go through the middle of the shape by themselves, and on a mirrored shape the other
+side gets the same. Each point follows the bones that are nearest through the inside of the
+shape, measured cell by cell, so a hand resting on a hip doesn't stick to it. How thick the shape
+is around a bone counts too: a belly goes with the thick body and not with the leg beside it. Nobody paints
+weights, and since they can be worked out again at any time they aren't saved. To bend, drag the
+dot at the end of a bone. Its neighbor comes along the way an upper arm follows a pulled hand.
+
+Bones move one body, so a figure made of several shapes is first put together as it is, after
+asking. Models are sent with their motion and bones in USD's own form, which Apple's viewer and
+Blender play, and the video plays the motion while it turns.
+
 ### Projects
 
 Projects hold pieces and folders, all inside the app. Nobody has to use them: a piece can sit
@@ -252,7 +277,7 @@ Later modes swap the brush row and keep everything else where it is.
 | Sculpt | Seven brushes, mirror, detail under the brush, evening out, joining, protecting and hiding | Stepping between coarse and fine, more brushes |
 | Paint | A brush, soften, fill, pick, five finishes, glass | Patterns, pictures to paint with, a palette of one's own |
 | Scenes | A floor, rooms, skies, a sun, lamps, soft shadows, kept views, finished pictures | Bounced light, blur with distance, haze |
-| Animate | Keys per object with easing | A timeline, playback, skeletons, weights, posing |
+| Animate | Poses over time, ready-made moves, bones with automatic weights, pulling a limb, sending all of it | Copying a pose to another moment, several motions in one piece, adjusting weights by hand |
 | Share | Lasting IDs, stable point order, USDZ models, pictures, a video of it turning, Blender and back | Stickers |
 
 **USD files** are written by the core as text, which the standard USD tools can check without a
@@ -293,8 +318,8 @@ Each stage is something to use, and keeps the code of the one before.
 4. **Draw.** *(done)* Sketches, lines in space, lines on surfaces.
 5. **Sculpt in full.** *(done)* Detail only where it is needed, remeshing, masks, hiding parts.
 6. **Paint.** *(done)* Color and five finishes on the points themselves.
-7. **Scenes.** *(this stage)* Lights, shadows, cameras, finished pictures, glass.
-8. **Animate.** Objects first, then skeletons and posing.
+7. **Scenes.** *(done)* Lights, shadows, cameras, finished pictures, glass.
+8. **Animate.** *(this stage)* Objects first, then skeletons and posing.
 
 Basic sculpting is first, ahead of arranging shapes, because its speed and feel are the
 biggest risks. If a finger on a phone can't shape a form well, much of this design changes,
@@ -346,8 +371,13 @@ piece made in the app, puts a hat on it in Blender, and opens it in the app agai
 
 ### 5. Skeletons on sculpted models
 
-Dense sculpts bend badly. This needs an automatic clean mesh first. **Test, before building
-any posing screens:** make one from three rough sculpts and bend each with simple weights.
+The usual advice is to make a clean, coarse mesh first. That turned out not to be needed for
+posing: with weights that spread evenly through the inside, a dense sculpt bends well, and the
+graphics chip can move every point. **Tested:** the weights of two limbs that touch stay apart, a
+bent bone takes its own part along and leaves the rest, and the sent file puts a bent point in
+the same place as the app does. A leg lifted all the way leaves the back where it was and tears
+nothing, and light falls on a bent shape as it would on one made that way: where one bone gives way to
+the next the surface is stretched as well as turned, so each point keeps which way its weights grow.
 
 ## Open questions
 
