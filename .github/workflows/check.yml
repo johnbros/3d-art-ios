@@ -45,8 +45,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: ${{ fromJSON(inputs.only || '["SculptingUITests", "ShapesUITests", "BlenderUITests", "DrawingUITests", "DetailUITests", "PaintingUITests", "PieceUITests", "MenusUITests"]') }}
-    timeout-minutes: ${{ matrix.tests == 'PieceUITests' && 60 || 30 }}
+        tests: ${{ fromJSON(inputs.only || '["SculptingUITests", "ShapesUITests", "BlenderUITests", "DrawingUITests", "DetailUITests", "PaintingUITests", "StagingUITests", "PieceUITests", "MenusUITests"]') }}
+    timeout-minutes: ${{ matrix.tests == 'PieceUITests' && 120 || 30 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app
     steps:
@@ -120,7 +120,8 @@ jobs:
           xcodebuild test-without-building -project Art3D.xcodeproj -scheme Art3D \
             -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.2' \
             -derivedDataPath build -resultBundlePath build/back.xcresult \
-            -only-testing:Art3DUITests/BlenderUITests/testComingBackFromBlender
+            -only-testing:Art3DUITests/BlenderUITests/testComingBackFromBlender \
+            -only-testing:Art3DUITests/BlenderUITests/testOnAnotherPhoneItAsksWhereToGo
       - name: Collect the pictures
         if: always()
         run: |

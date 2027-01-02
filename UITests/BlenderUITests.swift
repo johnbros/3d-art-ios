@@ -58,4 +58,41 @@ final class BlenderUITests: XCTestCase {
         sleep(1)
         keepPicture("b7 undone")
     }
+
+    /// A phone that never had the piece asks where to keep it, and can make a place on the way.
+    /// Starts fresh, so it has to come after the test that needs the piece to be there.
+    @MainActor func testOnAnotherPhoneItAsksWhereToGo() throws {
+        let file = URL(fileURLWithPath: "/tmp/art3d-from-blender.art3d")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: file.path), "Only after Blender has made the file")
+        let app = XCUIApplication()
+        app.launchArguments = ["-startFresh", "-noLessons"]
+        app.launch()
+        XCTAssertTrue(app.buttons["undo"].waitForExistence(timeout: 30))
+        sleep(2)
+        app.open(file)
+        let keep = app.buttons["place-here"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 40), "It didn't ask")
+        sleep(1)
+        keepPicture("b8 where it goes")
+        func make(_ button: String, _ name: String) {
+            app.buttons[button].tap()
+            write(name, app)
+            app.buttons["Make"].tap()
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5) && row.isSelected, "\(name) isn't there and chosen")
+        }
+        make("New project", "My game")
+        make("New folder in My game", "Characters")
+        sleep(1)
+        keepPicture("b9 in a new folder")
+        keep.tap()
+        XCTAssertTrue(keep.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["undo"].waitForExistence(timeout: 10))
+        sleep(1)
+        keepPicture("b10 brought in")
+        app.buttons["pieces"].tap()
+        sleep(2)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Piece 1'")).firstMatch.exists, "It isn't in the folder")
+        keepPicture("b11 in its folder")
+    }
 }

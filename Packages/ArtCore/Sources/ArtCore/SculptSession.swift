@@ -19,13 +19,23 @@ public final class SculptSession {
         case draw
         /// Colors things.
         case paint
+        /// Lights, views and finished pictures.
+        case scene
     }
     public var mode = Mode.sculpt {
         // Finished while the old mode still says how, such as where a raised brush is.
         willSet { if newValue != mode { finishTouch(); joining = nil } }
         didSet {
             guard mode != oldValue else { return }
-            isPicked = mode == .shapes && mesh != nil && activeObject?.isVisible == true
+            // Only Scene has anything to do with lamps.
+            if mode != .scene, activeObject?.light != nil {
+                activeID = document.scene.objects.last {
+                    $0.light == nil && $0.isVisible && document.meshes[$0.id] != nil
+                }?.id ?? ObjectID()
+                isOnTwin = false
+            }
+            isPicked = activeObject?.isVisible == true
+                && (mode == .shapes && mesh != nil || mode == .scene && activeObject?.light != nil)
             if mode != .draw { sheet = nil }
         }
     }
@@ -128,6 +138,8 @@ public final class SculptSession {
 
     private var touches = TouchInterpreter()
     private var live: LiveStroke?
+    /// The scene as it was before a control started changing it.
+    var adjusting: Scene?
     private var protection: (mesh: SculptMesh, revision: UInt64, isAny: Bool)?
     private struct LiveStroke {
         var stroke: SculptStroke
@@ -154,7 +166,7 @@ public final class SculptSession {
     public init(document: ArtDocument, camera: OrbitCamera? = nil, startingAt angle: OrbitCamera = OrbitCamera()) {
         self.document = document
         mirrorsLines = document.scene.floor == nil
-        activeID = document.scene.objects.first { document.meshes[$0.id] != nil }?.id ?? ObjectID()
+        activeID = document.scene.objects.first { document.meshes[$0.id] != nil && $0.light == nil }?.id ?? ObjectID()
         viewport = Viewport(size: .zero)
         self.camera = camera ?? angle
         hasFramed = camera != nil
@@ -188,35 +200,35 @@ public final class SculptSession {
             switch action {
             case .strokeBegan(let p):
                 switch mode {
-                case .shapes: beginMove(p)
+                case .shapes, .scene: beginMove(p)
                 case .sculpt: beginStroke(p)
                 case .paint: beginPaint(p)
                 case .draw: beginLine(p)
                 }
             case .strokeMoved(let p):
                 switch mode {
-                case .shapes: continueMove(p)
+                case .shapes, .scene: continueMove(p)
                 case .sculpt: moveStroke(p)
                 case .paint: if paintTool == .pick { pickPaint(at: raised(p)) } else { moveStroke(p) }
                 case .draw: moveLine(p)
                 }
             case .strokeEnded:
                 switch mode {
-                case .shapes: endMove()
+                case .shapes, .scene: endMove()
                 case .sculpt: endStroke()
                 case .paint: endStroke(); endPaint()
                 case .draw: endLine()
                 }
             case .strokeCancelled:
                 switch mode {
-                case .shapes: cancelMove()
+                case .shapes, .scene: cancelMove()
                 case .sculpt: cancelStroke()
                 case .paint: cancelStroke(); cancelPaint()
                 case .draw: cancelLine()
                 }
             case .tap(let p):
                 switch mode {
-                case .shapes: pick(at: p)
+                case .shapes, .scene: pick(at: p)
                 case .sculpt: break
                 case .paint: touchUp(at: p)
                 case .draw: dot(at: p)
@@ -271,6 +283,8 @@ public final class SculptSession {
         for object in document.scene.objects where object.isVisible && object.id != skipped {
             if onlyLocked, !object.isLocked { continue }
             if throughLines, case .drawing = object.content { continue }
+            // Lamps are there only while a picture is being set up, and never hold anything up.
+            if object.light != nil, mode != .scene || skipped != nil { continue }
             guard let mesh = document.meshes[object.id] else { continue }
             for (i, matrix) in document.scene.places(of: object.id).enumerated() {
                 guard let hit = hit(mesh, ray, toObject: matrix.affineInverse, toWorld: matrix)
@@ -292,8 +306,11 @@ public final class SculptSession {
     private func canWork(at point: Vec2) -> Bool {
         // A pen can start anywhere. The View dial turns things while it is out.
         if mode == .draw { return true }
-        if mode == .shapes, handle(at: point) != nil { return true }
+        if mode == .shapes || mode == .scene, handle(at: point) != nil { return true }
         guard let hit = sceneHit(raised(point)) else { return false }
+        // While setting up a picture only lamps move, so a finger can turn the view from
+        // anywhere else.
+        if mode == .scene { return document.scene[hit.object]?.light != nil }
         // Something kept still can't be moved or dented, but it can be painted.
         return mode == .paint || document.scene[hit.object]?.isLocked != true
     }
@@ -464,6 +481,7 @@ public final class SculptSession {
     /// the other thumb can reach the controls during a stroke or a drag. The finger has to
     /// land again to go on.
     public func finishTouch() {
+        finishAdjusting()
         fillAt = nil
         paintBefore = nil
         finishStroke()
@@ -581,13 +599,22 @@ public final class SculptSession {
         fly(to: destination)
     }
 
+    /// Where things stand, in numbers, for a test that plays a finger: how many changes there have
+    /// been, what is in hand, where it is and how big, and whether anything is still on its way.
+    public var standing: String {
+        let t = activeObject?.transform ?? Transform()
+        let numbers = [t.position.x, t.position.y, t.position.z, t.scale.x, t.scale.y, t.scale.z].map { String(format: "%.3f", $0) }
+        return "\(document.revision) \(document.stepCount)|\(flight == nil && touches.isIdle ? "still" : "moving")|\(numbers.joined(separator: " "))"
+    }
+
     func fly(to destination: OrbitCamera) { flight = (camera, destination, nil) }
 
     // MARK: Commands
 
     public func frameAll(animated: Bool) {
         guard viewport.size != .zero else { return }
-        var box = sceneBounds
+        // While setting up a picture, lamps have to be found too.
+        var box = mode == .scene ? bounds { _ in true } : sceneBounds
         let isPlace = document.scene.floor != nil
         // An empty floor is shown with room for the first few things on it.
         if isPlace, box.isEmpty { box = Bounds(min: Vec3(-2.5, 0, -2.5), max: Vec3(2.5, 1.5, 2.5)) }
@@ -599,7 +626,8 @@ public final class SculptSession {
     }
 
     /// Everything that shows, in the world.
-    public var sceneBounds: Bounds { bounds { _ in true } }
+    /// Lamps aside, which are not part of the art.
+    public var sceneBounds: Bounds { bounds { document.scene[$0]?.light == nil } }
 
     func bounds(where included: (ObjectID) -> Bool) -> Bounds {
         var box = Bounds.empty
@@ -746,7 +774,7 @@ public final class SculptSession {
         if !(activeObject.map(isThere) ?? false) {
             isOnTwin = false
             isPicked = false
-            if let other = document.scene.objects.last(where: isThere) {
+            if let other = document.scene.objects.last(where: { isThere($0) && $0.light == nil }) {
                 activeID = other.id
                 isPicked = mode == .shapes
             }

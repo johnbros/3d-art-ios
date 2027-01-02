@@ -50,10 +50,25 @@ final class Studio {
     /// What is about to be sent, and what is being looked at in the room.
     var outgoing: Outgoing?
     var preview: URL?
+    /// A picture that was just made of a scene.
+    var finished: Finished?
+
+    struct Finished: Identifiable {
+        let id = UUID()
+        var image: CGImage
+        var url: URL
+    }
+
     var showsGallery = false
     /// Choosing something already made, to put in this piece.
     var isChoosingPiece = false
     var merging: Merging?
+    /// Waiting to be told which project or folder it goes in.
+    private(set) var arrival: Arrival?
+    /// From when a file is opened until it has a place. Small menus make way for the question.
+    private(set) var isBringingIn = false
+    @ObservationIgnored private var hasShownArrival = false
+    @ObservationIgnored private var answer: CheckedContinuation<PlacePicker.Place?, Never>?
     var showsBlender = false
 
     struct Readout: Equatable {
@@ -130,6 +145,20 @@ final class Studio {
     }
     @ObservationIgnored private var explainedPaints: Set<PaintTool> = [.brush]
     private(set) var finish = Finish.clay
+
+    // Setting up a picture.
+    private(set) var look = Look()
+    private(set) var lamp: Light?
+    private(set) var shots: [Shot] = []
+    private(set) var viewYaw: Float = 0
+    /// How big the scene is, to know what bright means for a lamp in it.
+    var size: Float {
+        let box = session.sceneBounds
+        return box.isEmpty ? 2 : max(box.radius, 0.1)
+    }
+    var pictureShape = PictureShape.tall
+    /// How far along a finished picture is, while one is being made.
+    private(set) var pictureProgress: Double?
     var sticks = true {
         didSet {
             session.sticks = sticks
@@ -159,9 +188,10 @@ final class Studio {
     /// Set by the canvas: starts drawing again after a rest.
     @ObservationIgnored var wake: () -> Void = {}
 
-    /// Set by the canvas: makes a finished picture of the piece.
     @ObservationIgnored private var receiving: Task<Void, Never>?
+    /// Set by the canvas: makes a finished picture of the piece.
     @ObservationIgnored var takePicture: (_ width: Int, _ height: Int) -> CGImage? = { _, _ in nil }
+    @ObservationIgnored var finishPicture: (PictureShape, (Double) -> Void) async -> CGImage? = { _, _ in nil }
     @ObservationIgnored var takeVideoPicture: (_ side: Int, _ moment: Float) -> CGImage? = { _, _ in nil }
 
     let library: Library
@@ -455,7 +485,7 @@ final class Studio {
         update(\.isStroking, session.isStroking || session.isDrawing)
         update(\.triangleCount, session.mesh?.triangleCount ?? 0)
         update(\.bubble, makeBubble())
-        update(\.hasArt, !session.document.meshes.isEmpty)
+        update(\.hasArt, session.document.scene.objects.contains { $0.light == nil && session.document.meshes[$0.id] != nil })
         update(\.hasSketch, session.hasSketch)
         // Only asked for while it shows, since it looks at every point.
         if kind == .protect || hidesProtected, !session.isStroking {
@@ -464,6 +494,10 @@ final class Studio {
             if hidesProtected, !hasProtection { hidesProtected = false }
         }
         update(\.hiddenCount, session.hiddenCount)
+        update(\.look, session.look)
+        update(\.lamp, session.lamp)
+        update(\.shots, session.document.scene.shots)
+        if mode == .scene { update(\.viewYaw, session.camera.yaw) }
         update(\.hasSheet, session.sheet != nil)
         if !isWorking, let plan = session.takePuff() { fill(plan) }
         update(\.isPicked, session.isPicked)
@@ -559,6 +593,7 @@ final class Studio {
         guard lessons.allSatisfy(learned.contains) else { return }
         switch mode {
         case .sculpt: tell("Those are the basics. Tap Shapes below to add arms, ears or a hat.", for: 7)
+        case .scene: tell("Those are the basics. Tap Keep view to come back to one you like.", for: 5)
         case .paint: tell("Those are the basics. Fill colors a whole shape with one tap.", for: 5)
         case .draw: tell("Those are the basics. Tap Make clay when you want to sculpt what you drew.", for: 6)
         case .shapes: tell("Those are the basics. Tap Sculpt below to shape what you built.", for: 6)
@@ -747,7 +782,7 @@ final class Studio {
     func fileForBlender() async -> URL? {
         session.finishTouch()
         let document = session.document
-        let objects = document.scene.objects.filter(\.isVisible).compactMap { object in
+        let objects = document.scene.objects.filter { $0.isVisible && $0.light == nil }.compactMap { object in
             document.meshes[object.id].map { (object: object, mesh: $0.snapshot()) }
         }
         do {
@@ -797,10 +832,15 @@ final class Studio {
         }
         showsGallery = false
         showsBlender = false
+        isChoosingPiece = false
         if library.shelf.piece(arrived.piece)?.deleted != nil { library.change { $0.restore(piece: arrived.piece) } }
         guard library.shelf.piece(arrived.piece) != nil else {
-            // Nothing here to match it with, so it becomes a piece of its own.
-            await change { await self.load(arrived) }
+            // Nothing here to match it with, so it becomes a piece of its own, wherever it is wanted.
+            guard let place = await place(for: arrived) else {
+                tell("\(arrived.title) wasn't brought in. Open the file again any time.", for: 5)
+                return
+            }
+            await change { await self.load(arrived, in: place.folder) }
             return
         }
         if pieceID != arrived.piece { await open(arrived.piece) }
@@ -825,6 +865,48 @@ final class Studio {
             }
         }
         await working?.value
+    }
+
+    /// A piece that came from elsewhere and needs a place in My art.
+    struct Arrival: Identifiable {
+        let id = UUID()
+        var title: String
+        /// Where to start: beside the piece that is open.
+        var folder: UUID?
+    }
+
+    /// Something is up already, and only one screen can be at a time.
+    private var hasScreenUp: Bool {
+        showsGallery || showsBlender || isChoosingPiece || outgoing != nil || preview != nil || finished != nil
+            || merging != nil || message != nil
+    }
+
+    /// Asks where a piece goes. Nil when it isn't wanted.
+    private func place(for arrived: Exchange) async -> PlacePicker.Place? {
+        isBringingIn = true
+        defer { isBringingIn = false }
+        while arrival == nil {
+            // What is being looked at is looked at first. Then it needs a moment to slide away.
+            while hasScreenUp { try? await Task.sleep(for: .milliseconds(200)) }
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !hasScreenUp else { continue }
+            hasShownArrival = false
+            arrival = Arrival(title: arrived.title, folder: library.shelf.piece(pieceID)?.folder)
+            for _ in 0..<30 where !hasShownArrival { try? await Task.sleep(for: .milliseconds(100)) }
+            // Something got in the way. Nobody could answer, so ask again.
+            if !hasShownArrival { arrival = nil }
+        }
+        return await withCheckedContinuation { answer = $0 }
+    }
+
+    func arrivalIsShown() { hasShownArrival = true }
+
+    func settle(_ arrival: Arrival, in place: PlacePicker.Place?) {
+        // Only the first answer counts.
+        guard self.arrival?.id == arrival.id, let answer else { return }
+        self.arrival = nil
+        self.answer = nil
+        answer.resume(returning: place)
     }
 
     @concurrent nonisolated private static func plan(
@@ -870,14 +952,17 @@ final class Studio {
         tell(parts.isEmpty ? "Kept this phone's version" : "From Blender: " + parts.joined(separator: ", ") + ". Undo takes it back.", for: 7)
     }
 
-    private func load(_ arrived: Exchange) async {
-        library.change { $0.addPiece(arrived.piece, title: arrived.title) }
+    private func load(_ arrived: Exchange, in folder: UUID?) async {
+        library.change { $0.addPiece(arrived.piece, title: arrived.title, in: folder) }
         use(SculptSession(document: await Self.build(arrived)), as: arrived.piece,
             savedIn: ArtStore(folder: library.shelf.place(of: arrived.piece)))
         mode = .shapes
         savedRevision = -1
         save()
-        tell("\(arrived.title) is in My art", for: 4)
+        // Only then does My art know it, should the same file be opened again.
+        await saving?.value
+        let path = library.shelf.path(to: folder).map(\.name)
+        tell("\(arrived.title) is in \(path.isEmpty ? "My art" : path.joined(separator: ", "))", for: 4)
     }
 
     @concurrent nonisolated private static func build(_ arrived: Exchange) async -> sending ArtDocument {
@@ -958,6 +1043,58 @@ final class Studio {
     }
 
     func showHidden() { command { $0.showHidden() } }
+
+    // MARK: Lights, views and finished pictures
+
+    func choose(_ sky: Sky) {
+        command { $0.choose(sky) }
+        learn(.sky)
+    }
+
+    func turnSun(by drag: CGSize) {
+        command { $0.turnSun(by: Vec2(Float(drag.width), Float(drag.height))) }
+        learn(.sun)
+    }
+
+    func setBrightness(_ v: Float) { command { $0.setBrightness(v) } }
+    func setLamp(_ change: (inout Light) -> Void) { command { $0.setLamp(change) } }
+    func finishAdjusting() { command { $0.finishAdjusting() } }
+
+    func addLamp() {
+        var isAdded = false
+        guard command({ isAdded = $0.addLamp() }) else { return }
+        tell(isAdded ? "Drag the lamp where you want it" : "That's as many lamps as a scene can have", for: 3)
+        if isAdded { learn(.lamp) }
+    }
+
+    func keepShot() {
+        guard command({ $0.keepShot(pictureShape) }) else { return }
+        tell("Kept. Tap Keep view again to come back to it.", for: 3)
+    }
+
+    func show(_ shot: Shot) {
+        command { if let shape = $0.show(shot: shot.id) { pictureShape = shape } }
+    }
+
+    func delete(_ shot: Shot) { command { $0.deleteShot(shot.id) } }
+
+    /// Makes a finished picture of what is inside the frame, and shows it.
+    func makePicture() {
+        session.finishTouch()
+        let title = title, shape = pictureShape
+        work {
+            self.pictureProgress = 0
+            defer { self.pictureProgress = nil }
+            guard let image = await self.finishPicture(shape, { self.pictureProgress = $0 }) else {
+                self.tell("The picture couldn't be made. Try again with fewer things in the scene.", for: 5)
+                return
+            }
+            do { self.finished = Finished(image: image, url: try Sending.picture(image, title: title)) } catch {
+                self.message = "The picture couldn't be saved: \(error.localizedDescription)"
+            }
+            self.learn(.picture)
+        }
+    }
 
     private func work(_ body: @escaping () async -> Void) {
         guard !isWorking, isOpen else { return }

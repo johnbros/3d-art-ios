@@ -17,7 +17,7 @@ public enum USDWriter {
 
     /// Everything that shows, ready to be written on another thread.
     public static func parts(of document: ArtDocument) -> [Part] {
-        document.scene.objects.filter(\.isVisible).flatMap { object -> [Part] in
+        document.scene.objects.filter { $0.isVisible && $0.light == nil }.flatMap { object -> [Part] in
             guard let mesh = document.meshes[object.id] else { return [] }
             let snapshot = mesh.snapshot()
             return document.scene.places(of: object.id).enumerated().map { i, matrix in

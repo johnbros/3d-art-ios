@@ -22,6 +22,8 @@ public struct Handle: Equatable, Sendable {
     public var isNear: [Bool]
     /// The part to take hold of. Nil for rings, which can be held anywhere.
     public var knob: Vec2?
+    /// The way a straight one points, in the world.
+    var direction = Vec3.zero
 }
 
 /// A move, turn or change of size that a finger is in the middle of.
@@ -139,7 +141,9 @@ extension SculptSession {
             if joining!.remove(hit.object) == nil { joining!.insert(hit.object) }
             return
         }
-        guard let hit else {
+        // A tap on the end of a handle was going to pull it, not to reach what is behind it.
+        if handle(at: point)?.knob != nil { return }
+        guard let hit, mode != .scene || document.scene[hit.object]?.light != nil else {
             isPicked = false
             return
         }
@@ -156,9 +160,12 @@ extension SculptSession {
         return activeMatrix.transformPoint(b.center)
     }
 
+    /// Lamps are round and shine every way, so moving is all there is to do.
+    private var toolInUse: MoveTool { activeObject?.light != nil ? .move : tool }
+
     /// The handles to draw, and to catch fingers with.
     public var handles: [Handle] {
-        guard mode == .shapes, isPicked, !isKeptStill, joining == nil, let mesh, viewport.size != .zero,
+        guard mode == .shapes || lamp != nil, isPicked, !isKeptStill, joining == nil, let mesh, viewport.size != .zero,
             camera.project(pivot, viewport) != nil
         else { return [] }
         let matrix = activeMatrix, middle = pivot
@@ -167,6 +174,15 @@ extension SculptSession {
         let box = mesh.bounds.transformed(by: matrix)
 
         func straight(_ kind: Handle.Kind, _ axis: Int, _ direction: Vec3, _ half: Float) -> Handle? {
+            // One in hand stays as it was.
+            if let move, let held = move.handle, held == (kind, axis) { return straight(kind, axis, toward: move.direction, half) }
+            // At the edge of the screen there is only room on the other side. Height is always
+            // pulled from the top, because what stands on something grows upward.
+            return straight(kind, axis, toward: direction, half)
+                ?? (kind == .stretch && axis == 1 ? nil : straight(kind, axis, toward: direction * -1, half))
+        }
+
+        func straight(_ kind: Handle.Kind, _ axis: Int, toward direction: Vec3, _ half: Float) -> Handle? {
             guard let ahead = camera.project(middle + direction * (point * 40), viewport) else { return nil }
             // Pointing almost straight at the viewer, there is nothing to drag along.
             guard (ahead - center).length > 9 else { return nil }
@@ -183,10 +199,10 @@ extension SculptSession {
             fit(way.y, center.y, viewport.topInset + margin, viewport.size.y - viewport.bottomInset - margin)
             knob = center + way * share
             guard (knob - center).length > 24 else { return nil }
-            return Handle(kind: kind, axis: axis, line: [center, knob], isNear: [true, true], knob: knob)
+            return Handle(kind: kind, axis: axis, line: [center, knob], isNear: [true, true], knob: knob, direction: direction)
         }
 
-        switch tool {
+        switch toolInUse {
         case .move:
             return (0..<3).compactMap { axis in
                 straight(.arrow, axis, arrowDirection(axis), box.size[axis] / 2)
@@ -253,6 +269,7 @@ extension SculptSession {
 
     func beginMove(_ finger: Vec2) {
         guard joining == nil else { return pick(at: finger) }
+        finishAdjusting()
         moveStart = finger
         let held = handle(at: finger)
         if held == nil {
@@ -264,23 +281,18 @@ extension SculptSession {
         guard let object = activeObject, !object.isLocked else { return }
         let isTwin = isOnTwin && document.scene.isPair(activeID)
         var new = LiveMove(
-            object: activeID, isTwin: isTwin, tool: tool, handle: held.map { ($0.kind, $0.axis) },
+            object: activeID, isTwin: isTwin, tool: toolInUse, handle: held.map { ($0.kind, $0.axis) },
             before: document.scene, start: object.transform, finger: finger, pivot: pivot)
         if document.scene.floor != nil, !isTwin {
             let low = bottom(activeID, object.transform), ground = ground(under: activeID, pivot)
             if abs(low - ground) < 0.03 { new.footing = ground }
         }
         if let held, held.kind != .ring {
-            let column = [activeMatrix.c0, activeMatrix.c1, activeMatrix.c2][held.axis]
-            new.direction = held.kind == .arrow ? arrowDirection(held.axis)
-                : Vec3(column.x, column.y, column.z).normalized()
-            if held.kind == .stretch, held.axis != 1, new.direction.dot(camera.back) < 0 {
-                new.direction = new.direction * -1
-            }
+            new.direction = held.direction
             let unit = camera.worldPerPoint(at: new.pivot, viewport) * 40
             let from = camera.project(new.pivot, viewport)!
             new.screenDirection = (camera.project(new.pivot + new.direction * unit, viewport)! - from) / unit
-        } else if held == nil, tool == .move {
+        } else if held == nil, toolInUse == .move {
             prepareToStick(&new, finger)
         }
         move = new
@@ -498,7 +510,7 @@ extension SculptSession {
         func offset(_ q: Quat) -> Vec3 {
             q.rotate((document.meshes[m.object]?.bounds.center ?? .zero) * m.start.scale)
         }
-        if sticks, let rest = restingPlace(under: point, half, &m) {
+        if sticks, activeObject?.light == nil, let rest = restingPlace(under: point, half, &m) {
             var position = rest.position, normal = rest.normal
             if m.isTwin { position = position.mirroredX; normal = normal.mirroredX }
             if m.before[m.object]?.mirrors == true {
@@ -755,9 +767,13 @@ extension SculptSession {
         func stood(_ p: Vec3, on height: Float) -> Vec3 {
             Vec3(p.x - shape.center.x, height + half.y - shape.center.y, p.z - shape.center.z)
         }
+        // Looking at a wall, the nearest place is in front of it, and not off to one side.
+        let near = atan2(camera.back.z, camera.back.x)
         for ring in 0..<12 {
             for turn in 0..<(ring == 0 ? 1 : ring * 6) {
-                let a = Float(turn) / Float(max(ring * 6, 1)) * 2 * .pi, r = Float(ring) * 0.8
+                // This way and that by turns, starting nearest to the viewer.
+                let side = Float(turn % 2 == 0 ? turn / 2 : -(turn + 1) / 2)
+                let a = near + side / Float(max(ring * 6, 1)) * 2 * .pi, r = Float(ring) * 0.8
                 let p = Vec3(middle.x + cos(a) * r, 0, middle.z + sin(a) * r)
                 guard isFree(p), isSeen(p) else { continue }
                 // On top of a rug or a floor slab, if there is one.
@@ -888,14 +904,14 @@ extension SculptSession {
         document.perform(.group([.mesh(activeID, nil), .scene(scene)]))
         isPicked = false
         isOnTwin = false
-        if let other = scene.objects.last(where: { document.meshes[$0.id] != nil }) { activeID = other.id }
+        if let other = scene.objects.last(where: { document.meshes[$0.id] != nil && $0.light == nil }) { activeID = other.id }
     }
 
     // MARK: Joining
 
     public var canJoin: Bool {
-        guard mode == .shapes, isPicked, mesh != nil else { return false }
-        return document.scene.objects.filter { $0.isVisible && document.meshes[$0.id] != nil }.count > 1
+        guard mode == .shapes, isPicked, mesh != nil, activeObject?.light == nil else { return false }
+        return document.scene.objects.filter { $0.isVisible && $0.light == nil && document.meshes[$0.id] != nil }.count > 1
     }
 
     /// Starts choosing what to join the active shape with. To begin with that is every shape it
@@ -905,7 +921,7 @@ extension SculptSession {
         finishTouch()
         guard canJoin else { return }
         let isPlace = document.scene.floor != nil
-        var left = document.scene.objects.filter { $0.id != activeID && !(isPlace && $0.isLocked) }.map(\.id)
+        var left = document.scene.objects.filter { $0.id != activeID && $0.light == nil && !(isPlace && $0.isLocked) }.map(\.id)
         var chosen: Set<ObjectID> = [], edge = [activeID]
         while let next = edge.popLast() {
             let found = left.filter { touches($0, next) }

@@ -36,6 +36,18 @@ import Testing
         #expect(again.allPieces(in: game).count == 1)
     }
 
+    @Test func somethingFromElsewhereGoesWhereItIsPut() {
+        let s = shelf(), game = s.addFolder("Game"), props = s.addFolder("Props", in: game)
+        let hat = UUID(), lost = UUID()
+        s.addPiece(hat, title: "Hat", in: props)
+        // A folder that went away meanwhile is no reason to lose the piece.
+        s.addPiece(lost, title: "Lost", in: UUID())
+        for id in [hat, lost] { try? Data("x".utf8).write(to: s.place(of: id).appendingPathComponent("index.json")) }
+        let again = shelf()
+        #expect(again.piece(hat)?.folder == props)
+        #expect(again.piece(lost) != nil && again.piece(lost)?.folder == nil)
+    }
+
     @Test func movingKeepsIDsAndRefusesLoops() {
         let s = shelf()
         let a = s.addFolder("A"), b = s.addFolder("B", in: a), c = s.addFolder("C", in: b)

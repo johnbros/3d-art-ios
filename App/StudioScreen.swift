@@ -56,7 +56,17 @@ struct StudioScreen: View {
         .sheet(isPresented: $studio.isChoosingPiece) { Gallery(studio: studio, choose: studio.place) }
         .sheet(item: $studio.outgoing) { ShareSheet(url: $0.url).presentationDetents([.medium, .large]).ignoresSafeArea() }
         .quickLookPreview($studio.preview)
+        .fullScreenCover(item: $studio.finished) { FinishedPicture(finished: $0) }
         .sheet(isPresented: $studio.showsBlender) { BlenderSheet(studio: studio) }
+        // Only an answer takes it away.
+        .sheet(item: Binding(get: { studio.arrival }, set: { _ in })) { arrival in
+            PlacePicker(
+                library: studio.library, title: "Keep \(arrival.title)", note: "Choose where it goes. You can move it later.",
+                action: "Put it here", cancel: "Not now", start: arrival.folder
+            ) { studio.settle(arrival, in: $0) }
+                .onAppear { studio.arrivalIsShown() }
+        }
+        .onChange(of: studio.isBringingIn) { if studio.isBringingIn { (isColoring, isAdding, isOfferingScene) = (false, false, false) } }
         .sheet(item: $studio.merging) { MergeSheet(studio: studio, merging: $0).interactiveDismissDisabled() }
         .alert(
             "Something went wrong",
@@ -73,12 +83,22 @@ struct StudioScreen: View {
     @ViewBuilder private var overlays: some View {
         ZStack {
             Color.clear
-            if studio.mode == .shapes { HandlesOverlay(studio: studio) }
+            if studio.mode == .scene { PictureFrame(studio: studio) }
+            if studio.mode == .shapes || studio.mode == .scene { HandlesOverlay(studio: studio) }
             BubbleRim(studio: studio)
             if studio.isAdjustingBrush {
                 if studio.mode == .draw { PenPreview(studio: studio) } else { BrushPreview(brush: studio.brush) }
             }
-            if studio.isWorking || !studio.isOpen { ProgressView().controlSize(.large) }
+            if let share = studio.pictureProgress {
+                VStack(spacing: 14) {
+                    ProgressView(value: share).frame(width: 180)
+                    Text("Making your picture").font(.callout.weight(.medium))
+                }
+                .padding(24)
+                .glassEffect(.panel, in: .rect(cornerRadius: 26))
+            } else if studio.isWorking || !studio.isOpen {
+                ProgressView().controlSize(.large)
+            }
         }
     }
 
@@ -97,20 +117,23 @@ struct StudioScreen: View {
                 Spacer()
 
                 HStack(spacing: 2) {
-                    Button(action: studio.toggleMirror) {
-                        RoundLabel(
-                            symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right",
-                            title: "Mirror", tint: studio.mirror ? .orange : .white.opacity(0.7))
+                    if studio.mode != .scene {
+                        Button(action: studio.toggleMirror) {
+                            RoundLabel(
+                                symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right",
+                                title: "Mirror", tint: studio.mirror ? .orange : .white.opacity(0.7))
+                        }
+                        .accessibilityLabel("Mirror")
+                        .accessibilityValue(studio.mirror ? "On" : "Off")
+                        .accessibilityIdentifier("mirror")
                     }
-                    .accessibilityLabel("Mirror")
-                    .accessibilityValue(studio.mirror ? "On" : "Off")
-                    .accessibilityIdentifier("mirror")
 
                     switch studio.mode {
                     case .sculpt: finer
                     case .shapes: stick
                     case .draw: sheet
                     case .paint: finer
+                    case .scene: shape
                     }
 
                     Menu {
@@ -318,6 +341,8 @@ struct StudioScreen: View {
                         case .shapes: shapeTools.allowsHitTesting(!isAdding)
                         case .draw: pens
                         case .paint: paintTools
+                        case .scene:
+                            sceneTools.overlay(alignment: .top) { LightBar(studio: studio).offset(y: -52) }
                         }
                     }
                 }
@@ -354,6 +379,8 @@ struct StudioScreen: View {
                         Captioned("Size", isPointedOut: false) { PenDial(studio: studio) }
                     case .paint:
                         Captioned("Size", isPointedOut: false) { BrushDial(studio: studio) }
+                    case .scene:
+                        Captioned(studio.look.sky == .night ? "Moon" : "Sun", isPointedOut: studio.lesson == .sun) { SunDial(studio: studio) }
                     case .shapes:
                         Captioned("Add", isPointedOut: studio.lesson == .addShape) { addButton }
                     }
@@ -376,7 +403,7 @@ struct StudioScreen: View {
                     Text(mode.title)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(isChosen ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.75)))
-                        .padding(.horizontal, 18)
+                        .padding(.horizontal, 13)
                         .frame(height: 32)
                         .background {
                             if isChosen {
@@ -485,6 +512,55 @@ struct StudioScreen: View {
         }
         .disabled(!isOn)
         .accessibilityIdentifier(title.lowercased())
+    }
+
+    private var shape: some View {
+        Menu {
+            Picker("Shape of the picture", selection: $studio.pictureShape) {
+                ForEach(PictureShape.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) }
+            }
+        } label: {
+            RoundLabel(symbol: studio.pictureShape.symbol, title: "Frame")
+        }
+        .accessibilityLabel("Shape of the picture")
+        .accessibilityIdentifier("shape")
+    }
+
+    private var sceneTools: some View {
+        HStack(spacing: 0) {
+            Menu {
+                Picker("Sky", selection: Binding(get: { studio.look.sky }, set: studio.choose)) {
+                    ForEach(Sky.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                }
+            } label: {
+                ToolLabel(title: "Sky", isChosen: false, isOn: true, choice: choice) {
+                    Image(systemName: studio.look.sky.symbol).font(.system(size: 18, weight: .medium))
+                }
+            }
+            .accessibilityIdentifier("sky")
+            action("Lamp", "lightbulb", isOn: true, studio.addLamp)
+            Menu {
+                Button("Keep this view", systemImage: "plus", action: studio.keepShot)
+                if !studio.shots.isEmpty {
+                    Section("Go to") {
+                        ForEach(studio.shots) { shot in Button(shot.name) { studio.show(shot) } }
+                    }
+                    Menu("Delete a view", systemImage: "trash") {
+                        ForEach(studio.shots) { shot in Button(shot.name, role: .destructive) { studio.delete(shot) } }
+                    }
+                }
+            } label: {
+                ToolLabel(title: "Keep view", isChosen: false, isOn: true, choice: choice) {
+                    Image(systemName: "bookmark").font(.system(size: 18, weight: .medium))
+                }
+            }
+            .menuOrder(.fixed)
+            .accessibilityIdentifier("views")
+            action("Picture", "camera", isOn: studio.hasArt, studio.makePicture)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .glassEffect(.panel.interactive(), in: .capsule)
     }
 
     private var paintTools: some View {
@@ -651,6 +727,7 @@ extension SculptSession.Mode {
         case .sculpt: "Sculpt"
         case .draw: "Draw"
         case .paint: "Paint"
+        case .scene: "Scene"
         }
     }
 }

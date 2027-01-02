@@ -128,6 +128,10 @@ public struct Scene: Equatable, Codable, Sendable {
     /// How high the floor is, in a piece that is a place rather than a single thing. Shapes
     /// rest on it, and nothing is mirrored unless asked, because rooms aren't.
     public var floor: Float?
+    /// The light, once someone has chosen it.
+    public var look: Look?
+    /// Views worth coming back to.
+    public var shots: [Shot] = []
 
     public init(objects: [SceneObject] = [], motion: Motion = Motion(), floor: Float? = nil) {
         self.objects = objects; self.motion = motion; self.floor = floor
@@ -139,6 +143,9 @@ public struct Scene: Equatable, Codable, Sendable {
         objects = try c.decode([SceneObject].self, forKey: .objects)
         motion = try c.decode(Motion.self, forKey: .motion)
         floor = try c.decodeIfPresent(Float.self, forKey: .floor)
+        // A sky from a later version is no reason not to open the art.
+        look = try? c.decodeIfPresent(Look.self, forKey: .look)
+        shots = (try? c.decodeIfPresent([Shot].self, forKey: .shots)) ?? []
     }
 
     public subscript(id: ObjectID) -> SceneObject? {

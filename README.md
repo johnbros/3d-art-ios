@@ -55,8 +55,13 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Make it shiny, metal or glass | Color, then the finish at the bottom |
 | Blend two colors | Paint, Soften, then rub where they meet |
 | Use a color again that is already there | Paint, Pick, then touch it |
+| Choose the time of day | Scene, Sky |
+| Move the sun | Scene, then drag the Sun dial |
+| Hang up a lamp | Scene, Lamp, then drag it |
+| Keep an angle you like | Scene, Keep view |
+| Make a finished picture | Scene, Picture |
 | Start a new piece or scene, or a project | My art |
-| Put a piece in a project or folder | My art, touch and hold it, Move to |
+| Put a piece in a project or folder | My art, touch and hold it, Move to. A new one from Blender or a friend asks when you open it |
 | Send a model, a picture, or a video of it turning | Send |
 
 The app teaches these one at a time the first time you open it. To see that again, choose
