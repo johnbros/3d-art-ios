@@ -679,7 +679,7 @@ final class Studio {
         // A raised brush isn't under the finger, so there is nothing to uncover.
         guard showsBubble, !raisesBrush, let cursor = session.cursor else { return nil }
         // A big pull is watched from the side, and two windows are one too many.
-        if kind == .grab, mode == .sculpt, session.brush.screenRadius >= 40 { return nil }
+        if kind == .grab, mode == .sculpt, session.brush.screenRadius >= 40 || session.sideView != nil { return nil }
         let center = BubbleLayout.center(
             finger: cursor.finger, diameter: Float(Self.bubbleDiameter), in: session.viewport)
         return Renderer.Bubble(
@@ -696,9 +696,9 @@ final class Studio {
     /// Pushes what is in hand farther away, or nearer when negative.
     func steer(by points: CGFloat) { command { $0.steer(by: Float(points)) } }
 
-    func endSteering() {
+    func endSteering(isLearned: Bool = true) {
         command { $0.endSteering() }
-        learn(.steer)
+        if isLearned { learn(.steer) }
     }
 
     // MARK: Explaining

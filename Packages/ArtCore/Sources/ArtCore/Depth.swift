@@ -61,8 +61,9 @@ struct Hold {
     /// From the finger to what it holds. Turning the view moves one and not the other.
     private var slip = Vec2.zero
     private var view: OrbitCamera
-    /// How near or far it is was set on purpose, so the clay may go under the surface too.
-    private var isSteered = false
+    /// How near or far it is was set on purpose, by the other thumb or by turning the view. It no
+    /// longer goes by the surface then.
+    private(set) var isSteered = false
 
     init(_ start: Vec3, _ normal: Vec3, at finger: Vec2?, tip: Vec3? = nil, lift: Vec3 = .zero, _ camera: OrbitCamera) {
         self.normal = normal
@@ -94,6 +95,8 @@ struct Hold {
             // What is held stays where it is while the view turns around it.
             if let at = camera.project(tip, viewport) { slip = at - met }
             pane = Pane(through: tip, facing: camera)
+            // From another side, what the finger is over has nothing to do with what it holds.
+            if camera.yaw != view.yaw || camera.pitch != view.pitch { isSteered = true }
             view = camera
         }
         guard let finger, finger != met else { return }

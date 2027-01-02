@@ -127,6 +127,8 @@ struct SpotMark: View {
 struct DepthBar: View {
     let studio: Studio
     @State private var last: CGFloat?
+    /// Goes back to false by itself, also when the system takes the finger away.
+    @GestureState private var isHeld = false
     @State private var rolled: CGFloat = 0
 
     var body: some View {
@@ -150,11 +152,14 @@ struct DepthBar: View {
                     rolled += step
                     studio.steer(by: step)
                 }
-                .onEnded { _ in
-                    last = nil
-                    studio.endSteering()
-                }
+                .updating($isHeld) { _, isHeld, _ in isHeld = true }
         )
+        .onChange(of: isHeld) {
+            guard !isHeld else { return }
+            studio.endSteering(isLearned: last != nil)
+            last = nil
+        }
+        .onDisappear { studio.endSteering(isLearned: false) }
         .sensoryFeedback(.selection, trigger: Int((rolled / 12).rounded()))
         .accessibilityElement()
         .accessibilityLabel("Nearer or farther")
