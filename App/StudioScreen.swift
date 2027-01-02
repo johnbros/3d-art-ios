@@ -51,6 +51,16 @@ struct StudioScreen: View {
                 // Out of the way while the finger is down, but still there for the other thumb.
                 .opacity(studio.isStroking || studio.isMoving ? 0.35 : 1)
                 .animation(.easeInOut(duration: 0.2), value: studio.isStroking || studio.isMoving)
+
+                // Stays bright while the finger is down, since it is for the other thumb then.
+                Group {
+                    if studio.canSteer { DepthBar(studio: studio).transition(.opacity) }
+                }
+                .animation(.easeInOut(duration: 0.2), value: studio.canSteer)
+                .padding(.horizontal, 16)
+                .padding(.bottom, Self.dockHeight - 2)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .allowsHitTesting(!studio.isChanging)
             }
         }
         .preferredColorScheme(.dark)
@@ -94,6 +104,8 @@ struct StudioScreen: View {
             if studio.mode == .shapes || studio.mode == .animate || studio.mode == .scene { HandlesOverlay(studio: studio) }
             if studio.mode == .animate { BonesOverlay(studio: studio) }
             BubbleRim(studio: studio)
+            SpotMark(studio: studio)
+            SideWindowFrame(studio: studio)
             if studio.isAdjustingBrush {
                 if studio.mode == .draw { PenPreview(studio: studio) } else { BrushPreview(brush: studio.brush) }
             }
@@ -139,7 +151,9 @@ struct StudioScreen: View {
                     switch studio.mode {
                     case .sculpt: finer
                     case .shapes: stick
-                    case .draw: sheet
+                    case .draw:
+                        lineStick
+                        sheet
                     case .paint: finer
                     case .animate: EmptyView()
                     case .scene: shape
@@ -240,6 +254,20 @@ struct StudioScreen: View {
         .accessibilityLabel("Stick to what it touches")
         .accessibilityValue(studio.sticks ? "On" : "Off")
         .accessibilityIdentifier("stick")
+    }
+
+    /// The same as for shapes, so it has the same name and picture.
+    private var lineStick: some View {
+        Button {
+            studio.linesStick.toggle()
+        } label: {
+            RoundLabel(
+                symbol: "dot.squareshape.split.2x2", title: "Stick", tint: studio.linesStick ? .orange : .white.opacity(0.7),
+                isNarrow: true)
+        }
+        .accessibilityLabel("Lines follow what they touch")
+        .accessibilityValue(studio.linesStick ? "On" : "Off")
+        .accessibilityIdentifier("line-stick")
     }
 
     private var sheet: some View {
@@ -364,6 +392,24 @@ struct StudioScreen: View {
             case .middle: "In the middle of \(lineup.name)"
             case .floor: "On the ground"
             }
+        case nil: footingText
+        }
+    }
+
+    /// What a line under the finger goes by.
+    private var footingText: String? {
+        if studio.showsNext {
+            if studio.isNextHidden { return "The next line goes behind this. Slide to Nearer to bring it out." }
+            return studio.linesStick
+                ? "In empty space, the next line goes on this sheet"
+                : "The next line goes on this sheet. Tap Stick to draw on things again."
+        }
+        return switch studio.lineFooting {
+        case .air: "In the air"
+        case .line: "In line with what you drew"
+        case .ground: "Standing on the floor"
+        case .floor: "Lying on the floor"
+        case .surface: nil
         case nil: nil
         }
     }
@@ -1072,6 +1118,8 @@ private struct RoundLabel: View {
     /// button looking live inside the glass.
     var isOn = true
     var tint = Color.white
+    /// For a row with one more than fits.
+    var isNarrow = false
 
     var body: some View {
         VStack(spacing: 1) {
@@ -1080,7 +1128,7 @@ private struct RoundLabel: View {
                 .frame(height: 20)
             if let title { Text(title).font(.system(size: 10, weight: .medium)) }
         }
-        .frame(width: 52, height: 52)
+        .frame(width: isNarrow ? 46 : 52, height: 52)
         .foregroundStyle(tint.opacity(isOn ? 1 : 0.3))
         .contentShape(.circle)
     }

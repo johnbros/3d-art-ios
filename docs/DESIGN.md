@@ -87,6 +87,25 @@ faces where the result crosses zero. Parts hidden inside are gone, so a brush ca
 seam. Six parts take about half a second on a 4-core Linux machine. Evening out a
 single shape is the same step.
 
+### Pulling, and how near or far
+
+Glass has no depth, so a finger that drags clay down says nothing about whether it should also come
+closer. **Grab** moves along a pane that stands straight up through the spot it took hold of, so down
+on the screen is down for the clay however the view is tilted. Seen from high above, the pane lies
+flat. What is held slides over clay that bulges out in front of the pane, because going through it
+would press a dent. On a long slide it pushes along what lies ahead, or the skin would fold.
+
+Two things make the depth visible and adjustable:
+
+- **From the side:** while the finger is down, a round window at the top shows the same thing from
+  the viewer's right, with near on the left and far on the right. It keeps away from the finger.
+- **Nearer and Farther:** a wheel above the tools. The other thumb can turn it during a pull. After
+  the finger lifts it goes on moving the last pull, as part of the same undo step, so one finger is
+  enough. A tap with Grab chooses a spot without moving it, which the wheel then pushes or pulls.
+
+Turning the view during a pull leaves the clay where it is, and from there the finger moves it along
+a pane that faces the new view.
+
 ### Detail where it is needed
 
 A brush is as fine as its size on screen, so moving closer makes finer marks, and the clay has to
@@ -129,10 +148,29 @@ colors is sent as plain surfaces, which are smaller and sharper.
 
 ### Drawing
 
-Draw is its own mode, where one finger draws wherever it lands. A line that starts on a shape
-follows its surface. One that starts in the air stays as far away as the last line, facing the
-viewer. A flat sheet of paper can be put out to keep every line in one plane, like tracing paper. The
-View dial turns things while a pen is out, because the finger is busy.
+Draw is its own mode, where one finger draws wherever it lands. What is under it decides how near or
+far the line is, and a word at the top says which:
+
+- **On a shape,** a line follows its surface. Where it goes over the edge it goes on through the air,
+  until it gets to something nearer.
+- **On the floor of a scene,** what is drawn stands up on its lowest point, wherever it was begun. Only
+  something flatter than a circle lying there would look is taken to lie: a path, a puddle, a log.
+- **Beside something drawn in the air,** it goes on at the same depth. What is drawn in a row from one
+  place is one figure. When a body is drawn under a head, the head comes nearer, looking the same, so
+  that all of it stands where the feet are.
+- **In empty space** it stays as far away as the last line, on an upright pane like the one Grab uses,
+  and goes over whatever sticks out of that pane. Otherwise it would vanish inside things.
+
+None of this changes what the picture looks like from where it was drawn. An end that touches another
+line meets it in depth as well.
+
+The Nearer and Farther wheel moves the last line, or, told so, only where the next one goes. Then a
+wide see-through sheet and the picture from the side stay up until something is drawn, because there is
+nothing else to see it by, and a note says so if the sheet is behind things. Setting it turns
+**Stick** off, and lines then stay at that depth whatever they touch. During a line the
+other thumb can take it away from the viewer or closer, which draws in all three directions at once. A
+flat sheet of paper can be put out to keep every line in one plane, like tracing paper. The View dial
+turns things while a pen is out, because the finger is busy.
 
 A line is saved as the points it was drawn through, with a thickness, and shown as a solid made
 from them. So it can be recolored or rubbed out line by line, and it goes to Blender and

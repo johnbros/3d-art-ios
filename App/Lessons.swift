@@ -7,7 +7,8 @@ enum Lesson: String, CaseIterable {
     case sculpt, addShape, moveShape
     case turn, moveView, size, dig, undo
     case turnAndSize, join
-    case drawLine, lookAround, puff
+    case steer
+    case drawLine, lineDepth, lookAround, puff
     case pickColor, brushColor, soften
     case readyMove, laterPose, play, bones
     case sky, sun, lamp, picture
@@ -18,7 +19,9 @@ enum Lesson: String, CaseIterable {
         case .turn: [.shapes, .sculpt]
         case .sculpt, .moveView, .size, .dig, .undo: [.sculpt]
         case .addShape, .moveShape, .turnAndSize, .join: [.shapes]
-        case .drawLine, .lookAround, .puff: [.draw]
+        // Comes up by itself with the tool it is about.
+        case .steer: []
+        case .drawLine, .lineDepth, .lookAround, .puff: [.draw]
         case .brushColor, .pickColor, .soften: [.paint]
         case .readyMove, .laterPose, .play, .bones: [.animate]
         case .sky, .sun, .lamp, .picture: [.scene]
@@ -50,11 +53,13 @@ enum Lesson: String, CaseIterable {
         case .moveView: "Pinch to get closer. Drag with two fingers to slide."
         case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"
+        case .steer: "Pull some clay. Or tap one spot, to push or pull just that."
         case .undo: "Tap with two fingers, or tap the arrow, to undo"
         case .addShape: "Tap Add to bring in another shape"
         case .moveShape: "Drag a shape where you want it. It settles on what it touches."
         case .turnAndSize: "Tap Turn or Size. Drag the shape itself, or a handle for one direction."
         case .drawLine: "Draw with one finger, on a shape or on empty space"
+        case .lineDepth: "Slide the bar below to push what you drew farther away or bring it nearer"
         case .lookAround: "Drag the View dial to look from another side, then draw again"
         case .puff: "Tap Puff, then draw an outline. It fills up like a balloon."
         case .brushColor: "Brush it on, or tap for a dot. While Mirror is on, both sides get it."
@@ -79,12 +84,14 @@ enum Lesson: String, CaseIterable {
         case .moveView: "arrow.up.left.and.arrow.down.right"
         case .size: "arrow.up.and.down"
         case .dig: "plus.forwardslash.minus"
+        case .steer: "arrow.left.and.right"
         case .undo: "arrow.uturn.backward"
         case .addShape: "plus"
         case .moveShape: "hand.point.up.left"
         case .turnAndSize: "arrow.triangle.2.circlepath"
         case .join: "link"
         case .drawLine: "scribble.variable"
+        case .lineDepth: "arrow.left.and.right"
         case .lookAround: "rotate.3d"
         case .puff: "cloud"
         case .brushColor: "paintbrush.pointed"
@@ -124,9 +131,23 @@ struct LessonCard: View {
     private var text: String {
         switch lesson {
         case .addShape where studio.isScene: "Tap Add for a shape, or something from My art"
+        case .steer where studio.canSteer && !studio.isStroking: "Slide the bar below to push it farther in or pull it out"
         case .bones where studio.hasBones: "Now bend it: drag the end of a bone"
         default: lesson.text
         }
+    }
+
+    private var dots: some View {
+        HStack(spacing: 5) {
+            // Fills from the left, whatever order they were learned in.
+            let all = studio.lessons, done = all.count { studio.learned.contains($0) }
+            ForEach(all.indices, id: \.self) { i in
+                Circle()
+                    .fill(i < done ? .orange : .white.opacity(i == done ? 0.9 : 0.25))
+                    .frame(width: 5, height: 5)
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     var body: some View {
@@ -140,16 +161,8 @@ struct LessonCard: View {
                     .font(.subheadline.weight(.medium))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("lesson")
-                HStack(spacing: 5) {
-                    // Fills from the left, whatever order they were learned in.
-                    let all = studio.lessons, done = all.count { studio.learned.contains($0) }
-                    ForEach(all.indices, id: \.self) { i in
-                        Circle()
-                            .fill(i < done ? .orange : .white.opacity(i == done ? 0.9 : 0.25))
-                            .frame(width: 5, height: 5)
-                    }
-                }
-                .accessibilityHidden(true)
+                // One about a single tool isn't one of the basics that are counted here.
+                if studio.lessons.contains(lesson) { dots }
             }
             Spacer(minLength: 0)
             Button("Skip", action: studio.skipLessons)
