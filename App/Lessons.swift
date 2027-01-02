@@ -8,6 +8,7 @@ enum Lesson: String, CaseIterable {
     case turn, moveView, size, dig, undo
     case turnAndSize, join
     case drawLine, lookAround, puff
+    case pickColor, brushColor, soften
 
     /// Where it is taught.
     var modes: [SculptSession.Mode] {
@@ -16,6 +17,7 @@ enum Lesson: String, CaseIterable {
         case .sculpt, .moveView, .size, .dig, .undo: [.sculpt]
         case .addShape, .moveShape, .turnAndSize, .join: [.shapes]
         case .drawLine, .lookAround, .puff: [.draw]
+        case .brushColor, .pickColor, .soften: [.paint]
         }
     }
 
@@ -27,6 +29,7 @@ enum Lesson: String, CaseIterable {
         case .undo: self = .undo
         case .moveShape: self = .moveShape
         case .draw: self = .drawLine
+        case .paint: self = .brushColor
         }
     }
 
@@ -44,6 +47,9 @@ enum Lesson: String, CaseIterable {
         case .drawLine: "Draw with one finger, on a shape or on empty space"
         case .lookAround: "Drag the View dial to look from another side, then draw again"
         case .puff: "Tap Puff, then draw an outline. It fills up like a balloon."
+        case .brushColor: "Brush it on, or tap for a dot. While Mirror is on, both sides get it."
+        case .pickColor: "Tap Color to choose one, and how it looks: clay, shiny, metal or glass"
+        case .soften: "Tap Soften, then rub back and forth where two colors meet to blend them"
         case .join: "Like how it looks? Tap Join to make it one piece of clay."
         }
     }
@@ -63,6 +69,9 @@ enum Lesson: String, CaseIterable {
         case .drawLine: "scribble.variable"
         case .lookAround: "rotate.3d"
         case .puff: "cloud"
+        case .brushColor: "paintbrush.pointed"
+        case .pickColor: "paintpalette"
+        case .soften: "drop"
         }
     }
 

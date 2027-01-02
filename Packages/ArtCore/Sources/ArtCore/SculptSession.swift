@@ -17,6 +17,8 @@ public final class SculptSession {
         case sculpt
         /// Draws lines in space and on things.
         case draw
+        /// Colors things.
+        case paint
     }
     public var mode = Mode.sculpt {
         // Finished while the old mode still says how, such as where a raised brush is.
@@ -38,7 +40,21 @@ public final class SculptSession {
     private var hasFramed = false
 
     public var brushes: [BrushKind: Brush]
-    public var kind: BrushKind = .build
+    private var sculptKind: BrushKind = .build
+    /// The brush in hand, which depends on the mode.
+    public var kind: BrushKind {
+        get { mode == .paint ? (paintTool == .soften ? .soften : .paint) : sculptKind }
+        set { sculptKind = newValue }
+    }
+
+    // Painting. See Painting.swift.
+    public var paint = Paint(color: PointColor(232, 124, 44, 255))
+    private var fillAt: Vec2?
+    /// What was in hand before a finger began picking.
+    var paintBefore: Paint?
+    /// The last color tried out while someone is still choosing.
+    var trial: (object: ObjectID, revision: Int)?
+    public var paintTool: PaintTool = .brush
 
     // Shapes. See Arranging.swift.
     public var tool: MoveTool = .move
@@ -106,7 +122,7 @@ public final class SculptSession {
 
     /// Things a person has now done with their fingers, so the app can stop explaining them.
     public enum Skill: String, CaseIterable, Sendable {
-        case sculpt, turn, moveView, undo, moveShape, draw
+        case sculpt, turn, moveView, undo, moveShape, draw, paint
     }
     public internal(set) var practiced: Set<Skill> = []
 
@@ -174,33 +190,39 @@ public final class SculptSession {
                 switch mode {
                 case .shapes: beginMove(p)
                 case .sculpt: beginStroke(p)
+                case .paint: beginPaint(p)
                 case .draw: beginLine(p)
                 }
             case .strokeMoved(let p):
                 switch mode {
                 case .shapes: continueMove(p)
                 case .sculpt: moveStroke(p)
+                case .paint: if paintTool == .pick { pickPaint(at: raised(p)) } else { moveStroke(p) }
                 case .draw: moveLine(p)
                 }
             case .strokeEnded:
                 switch mode {
                 case .shapes: endMove()
                 case .sculpt: endStroke()
+                case .paint: endStroke(); endPaint()
                 case .draw: endLine()
                 }
             case .strokeCancelled:
                 switch mode {
                 case .shapes: cancelMove()
                 case .sculpt: cancelStroke()
+                case .paint: cancelStroke(); cancelPaint()
                 case .draw: cancelLine()
                 }
             case .tap(let p):
                 switch mode {
                 case .shapes: pick(at: p)
                 case .sculpt: break
+                case .paint: touchUp(at: p)
                 case .draw: dot(at: p)
                 }
             case .doubleTap(let p) where mode == .draw: dot(at: p)
+            case .doubleTap(let p) where mode == .paint && sceneHit(raised(p)) != nil: touchUp(at: p)
             case .orbit(let d):
                 practiced.insert(.turn)
                 camera.orbit(by: d)
@@ -224,7 +246,7 @@ public final class SculptSession {
         }
     }
 
-    func raised(_ p: Vec2) -> Vec2 { mode == .sculpt ? Vec2(p.x, p.y - raise) : p }
+    func raised(_ p: Vec2) -> Vec2 { mode == .sculpt || mode == .paint ? Vec2(p.x, p.y - raise) : p }
 
     // MARK: Hit testing
 
@@ -272,7 +294,8 @@ public final class SculptSession {
         if mode == .draw { return true }
         if mode == .shapes, handle(at: point) != nil { return true }
         guard let hit = sceneHit(raised(point)) else { return false }
-        return document.scene[hit.object]?.isLocked != true
+        // Something kept still can't be moved or dented, but it can be painted.
+        return mode == .paint || document.scene[hit.object]?.isLocked != true
     }
 
     /// Where the active object is, on the side that was touched.
@@ -304,7 +327,8 @@ public final class SculptSession {
     private func beginStroke(_ finger: Vec2) {
         finishStroke()
         // Whatever the finger lands on is what gets sculpted.
-        guard let hit = sceneHit(raised(finger)), let object = document.scene[hit.object], !object.isLocked
+        guard let hit = sceneHit(raised(finger)), let object = document.scene[hit.object],
+            mode == .paint || !object.isLocked
         else { return }
         activeID = hit.object
         isOnTwin = hit.isTwin
@@ -320,7 +344,7 @@ public final class SculptSession {
         var new = LiveStroke(
             stroke: SculptStroke(
                 on: mesh, brush: b, mirror: bothSides,
-                detailLimit: addsDetail ? Self.triangleLimit : 0),
+                detailLimit: addsDetail ? Self.triangleLimit : 0, paint: paint),
             kind: kind,
             mirrors: object.mirrors, object: activeID, mesh: mesh,
             path: StrokePath(start: finger, spacing: b.screenRadius * SculptStroke.spacing),
@@ -376,6 +400,34 @@ public final class SculptSession {
         return scene
     }
 
+    private func beginPaint(_ p: Vec2) {
+        switch paintTool {
+        case .brush, .soften: beginStroke(p)
+        // Only once the finger lifts, since a second one may still land to zoom.
+        case .fill: fillAt = raised(p)
+        case .pick: pickPaint(at: raised(p))
+        }
+    }
+
+    /// A tap leaves one mark.
+    private func touchUp(at p: Vec2) {
+        beginPaint(p)
+        finishStroke()
+        endPaint()
+    }
+
+    private func endPaint() {
+        if let fillAt { fill(at: fillAt) }
+        fillAt = nil
+        paintBefore = nil
+    }
+
+    private func cancelPaint() {
+        if let paintBefore { paint = paintBefore }
+        fillAt = nil
+        paintBefore = nil
+    }
+
     private func moveStroke(_ finger: Vec2) {
         guard live != nil else { return }
         cursor?.finger = finger
@@ -412,6 +464,8 @@ public final class SculptSession {
     /// the other thumb can reach the controls during a stroke or a drag. The finger has to
     /// land again to go on.
     public func finishTouch() {
+        fillAt = nil
+        paintBefore = nil
         finishStroke()
         endMove()
         endLine()
@@ -474,7 +528,7 @@ public final class SculptSession {
         current.stroke.finishBatch()
         if current.ended, current.waiting.isEmpty {
             if let delta = current.stroke.finish() {
-                practiced.insert(.sculpt)
+                practiced.insert(mode == .paint ? .paint : .sculpt)
                 document.record(delta, on: current.object)
             } else {
                 document.dropPrepared()

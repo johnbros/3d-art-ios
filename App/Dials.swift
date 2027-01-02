@@ -50,6 +50,7 @@ struct TurnDial: View {
         )
         .accessibilityElement()
         .accessibilityLabel("Turn the model")
+        .accessibilityValue(studio.facing)
         .accessibilityHint("Drag to turn. Double tap to see the whole model.")
         .accessibilityIdentifier("turn")
         .accessibilityAddTraits(.isButton)
@@ -76,7 +77,8 @@ struct BrushDial: View {
                 .rotationEffect(.degrees(-90))
                 .padding(7)
             Circle()
-                .fill(.white.opacity(0.28))
+                .fill(studio.mode == .paint && studio.paintTool != .soften
+                    ? AnyShapeStyle(Color(studio.paint.color)) : AnyShapeStyle(.white.opacity(0.28)))
                 .frame(width: dotSize, height: dotSize)
             // Small arrows, so it looks like something to push up and down.
             VStack {

@@ -126,16 +126,7 @@ extension SculptSession {
     public var color: PointColor {
         get { mesh?.colors.first ?? Mesh.clayColor }
         set {
-            finishTouch()
-            guard let mesh, mesh.colors.contains(where: { $0 != newValue }) else { return }
-            if case .drawing(var drawing)? = activeObject?.content {
-                for i in drawing.lines.indices { drawing.lines[i].color = newValue }
-                var scene = document.scene
-                scene[activeID]?.content = .drawing(drawing)
-                document.perform(.group([.mesh(activeID, SculptMesh(drawing.makeMesh())), .scene(scene)]))
-                return
-            }
-            document.perform(.color(activeID, Array(repeating: newValue, count: mesh.pointCount)))
+            paintActive(color: newValue)
         }
     }
 

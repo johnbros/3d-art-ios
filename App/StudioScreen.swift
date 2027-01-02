@@ -8,6 +8,7 @@ struct StudioScreen: View {
     @Bindable var studio: Studio
     @Namespace private var choice
     @State private var isColoring = false
+    @State private var isAdding = false
 
     private static let barHeight: CGFloat = 64
     private static let dockHeight: CGFloat = 216
@@ -108,6 +109,7 @@ struct StudioScreen: View {
                     case .sculpt: finer
                     case .shapes: stick
                     case .draw: sheet
+                    case .paint: finer
                     }
 
                     Menu {
@@ -310,8 +312,10 @@ struct StudioScreen: View {
                                 }
                                 .animation(.easeInOut(duration: 0.2), value: studio.hasProtection)
                             }
-                        case .shapes: shapeTools
+                        // Not while there is something to choose from in front of them.
+                        case .shapes: shapeTools.allowsHitTesting(!isAdding)
                         case .draw: pens
+                        case .paint: paintTools
                         }
                     }
                 }
@@ -346,6 +350,8 @@ struct StudioScreen: View {
                         }
                     case .draw:
                         Captioned("Size", isPointedOut: false) { PenDial(studio: studio) }
+                    case .paint:
+                        Captioned("Size", isPointedOut: false) { BrushDial(studio: studio) }
                     case .shapes:
                         Captioned("Add", isPointedOut: studio.lesson == .addShape) { addButton }
                     }
@@ -412,27 +418,18 @@ struct StudioScreen: View {
     }
 
     private var addButton: some View {
-        Menu {
-            Button("From My art", systemImage: "square.grid.2x2") { studio.isChoosingPiece = true }
-            if studio.isScene {
-                Button("Room", systemImage: "house", action: studio.addRoom)
-            }
-            Divider()
-            ForEach(StartingShape.allCases, id: \.self) { shape in
-                Button(shape.title, systemImage: shape.symbol) { studio.add(shape) }
-            }
-        } label: {
+        Button { isAdding = true } label: {
             Image(systemName: "plus")
                 .font(.system(size: 26, weight: .semibold))
                 .foregroundStyle(.orange)
                 .frame(width: 66, height: 66)
                 .contentShape(.circle)
         }
-        .menuOrder(.fixed)
         .buttonStyle(.plain)
         .glassEffect(.panel.interactive(), in: .circle)
         .accessibilityLabel("Add a shape")
         .accessibilityIdentifier("add")
+        .popover(isPresented: $isAdding, arrowEdge: .bottom) { AddPanel(studio: studio, isShown: $isAdding) }
     }
 
     /// Ways to change the picked shape, then things to do with it.
@@ -455,7 +452,11 @@ struct StudioScreen: View {
             }
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
             action("Color", "paintpalette", isOn: studio.isPicked) { isColoring = true }
-                .popover(isPresented: $isColoring, arrowEdge: .bottom) { SwatchGrid(chosen: studio.color, choose: studio.paint) }
+                .popover(isPresented: $isColoring, arrowEdge: .bottom) { 
+                    SwatchGrid(
+                        chosen: studio.color, finish: studio.finish, choose: { studio.paint(color: $0) },
+                        tryOut: { studio.paint(color: $0, isTrial: true) }, chooseFinish: { studio.paint(finish: $0) })
+                }
             action("Copy", "plus.square.on.square", isOn: studio.isPicked, studio.copyActive)
             action("Join", "link", isOn: studio.canJoin, studio.beginJoining)
             action("Delete", "trash", isOn: studio.isPicked, studio.deleteActive)
@@ -476,6 +477,48 @@ struct StudioScreen: View {
         .accessibilityIdentifier(title.lowercased())
     }
 
+    private var paintTools: some View {
+        HStack(spacing: 0) {
+            ForEach(PaintTool.allCases, id: \.self) { tool in
+                let isChosen = studio.paintTool == tool
+                Button {
+                    withAnimation(.snappy(duration: 0.25)) { studio.paintTool = tool }
+                } label: {
+                    ToolLabel(title: tool.title, isChosen: isChosen, isOn: true, choice: choice) {
+                        Image(systemName: tool.symbol).font(.system(size: 18, weight: .medium))
+                    }
+                }
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+                .accessibilityIdentifier("paint-\(tool.rawValue)")
+            }
+            Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
+            colorButton(studio.paint.color)
+                .popover(isPresented: $isColoring, arrowEdge: .bottom) {
+                    SwatchGrid(paint: studio.paint) {
+                        studio.paint = $0
+                        studio.learn(.pickColor)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .glassEffect(.panel.interactive(), in: .capsule)
+        .sensoryFeedback(.selection, trigger: studio.paintTool)
+    }
+
+    /// Shows the color in hand.
+    private func colorButton(_ color: PointColor, isOn: Bool = true) -> some View {
+        Button { isColoring = true } label: {
+            ToolLabel(title: "Color", isChosen: false, isOn: isOn, choice: choice) {
+                Circle()
+                    .fill(Color(color))
+                    .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5) }
+                    .frame(width: 21, height: 21)
+            }
+        }
+        .accessibilityIdentifier("color")
+    }
+
     /// What to draw with, then its color and what to do with the result.
     private var pens: some View {
         HStack(spacing: 0) {
@@ -492,18 +535,10 @@ struct StudioScreen: View {
                 .accessibilityIdentifier("pen-\(pen.rawValue)")
             }
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30).padding(.horizontal, 3)
-            Button { isColoring = true } label: {
-                ToolLabel(title: "Color", isChosen: false, isOn: studio.pen != .erase, choice: choice) {
-                    Circle()
-                        .fill(Color(studio.penColor))
-                        .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5) }
-                        .frame(width: 21, height: 21)
+            colorButton(studio.penColor, isOn: studio.pen != .erase)
+                .popover(isPresented: $isColoring, arrowEdge: .bottom) {
+                    SwatchGrid(chosen: studio.penColor) { studio.penColor = $0 }
                 }
-            }
-            .popover(isPresented: $isColoring, arrowEdge: .bottom) {
-                SwatchGrid(chosen: studio.penColor) { studio.penColor = $0 }
-            }
-            .accessibilityIdentifier("color")
             action("Make clay", "cube", isOn: studio.hasSketch, studio.makeClay)
         }
         .buttonStyle(.plain)
@@ -542,7 +577,7 @@ struct StudioScreen: View {
 
     private var brushes: some View {
         HStack(spacing: 0) {
-            ForEach(BrushKind.allCases, id: \.self) { kind in
+            ForEach(BrushKind.sculpting, id: \.self) { kind in
                 let isChosen = studio.kind == kind
                 Button {
                     withAnimation(.snappy(duration: 0.25)) { studio.kind = kind }
@@ -604,6 +639,30 @@ extension SculptSession.Mode {
         case .shapes: "Shapes"
         case .sculpt: "Sculpt"
         case .draw: "Draw"
+        case .paint: "Paint"
+        }
+    }
+}
+
+extension PaintTool {
+    var title: String { rawValue.capitalized }
+
+    var symbol: String {
+        switch self {
+        case .brush: "paintbrush.pointed"
+        case .soften: "drop"
+        case .fill: "paintbrush.fill"
+        case .pick: "eyedropper"
+        }
+    }
+
+    /// Said once, the first time each is picked up.
+    var explanation: String {
+        switch self {
+        case .brush: "Brush: paint on the shape"
+        case .soften: "Soften: rub where two colors meet to blend them"
+        case .fill: "Fill: tap a shape to color all of it"
+        case .pick: "Pick: touch a shape to take its color"
         }
     }
 }
@@ -642,6 +701,64 @@ extension MoveTool {
 }
 
 /// A dial with its name under it, and a slow glow while a lesson is about it.
+/// Everything there is to add, with a picture of each. This was a menu once, and its row for Ring
+/// lay over the tools, where the glass took the taps meant for it.
+private struct AddPanel: View {
+    let studio: Studio
+    @Binding var isShown: Bool
+    @State private var wantsArt = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(68), spacing: 6), count: 4), spacing: 6) {
+                ForEach(StartingShape.allCases, id: \.self) { shape in
+                    Button {
+                        isShown = false
+                        studio.add(shape)
+                    } label: {
+                        VStack(spacing: 5) {
+                            Image(systemName: shape.symbol).font(.system(size: 26)).foregroundStyle(.orange).frame(height: 32)
+                            Text(shape.title).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.9))
+                        }
+                        .frame(width: 68, height: 68)
+                        .background(.white.opacity(0.08), in: .rect(cornerRadius: 14))
+                        .contentShape(.rect)
+                    }
+                    .accessibilityLabel(shape.title)
+                }
+            }
+            HStack(spacing: 6) {
+                if studio.isScene {
+                    wide("Room", "house") { studio.addRoom() }
+                }
+                wide("From My art", "square.grid.2x2") { wantsArt = true }
+            }
+        }
+        // One thing can come up only once the other is gone.
+        .onDisappear { if wantsArt { studio.isChoosingPiece = true } }
+        .buttonStyle(.plain)
+        .padding(14)
+        .frame(width: 4 * 68 + 3 * 6 + 28)
+        .presentationCompactAdaptation(.popover)
+        .preferredColorScheme(.dark)
+    }
+
+    private func wide(_ title: String, _ symbol: String, _ act: @escaping () -> Void) -> some View {
+        Button {
+            isShown = false
+            act()
+        } label: {
+            Label(title, systemImage: symbol)
+                .font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(.white.opacity(0.08), in: .rect(cornerRadius: 14))
+                .contentShape(.rect)
+        }
+        .accessibilityLabel(title)
+    }
+}
+
 private struct Captioned<Dial: View>: View {
     let title: String
     let isPointedOut: Bool

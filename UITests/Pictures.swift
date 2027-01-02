@@ -28,6 +28,19 @@ extension XCTestCase {
         sleep(2)
     }
 
+    /// Swipes the system's share sheet away, which is how a person closes it.
+    ///
+    /// - Parameter name: the button under it that has to be back in reach.
+    @MainActor func closeShareSheet(_ app: XCUIApplication, backTo name: String = "send") {
+        let button = app.buttons[name].firstMatch
+        for _ in 0..<4 {
+            app.swipeDown(velocity: .fast)
+            sleep(2)
+            if button.exists, button.isHittable { return }
+        }
+        XCTFail("The share sheet stayed")
+    }
+
     /// A menu item by its title. Its label can go on with a line of explanation.
     @MainActor func menuItem(_ title: String, _ app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch

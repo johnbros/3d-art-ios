@@ -33,6 +33,8 @@ final class Studio {
     private(set) var handles: [Handle] = []
     private(set) var measure: SculptSession.Measure?
     private(set) var snapCount = 0
+    /// Where the view is from, in words.
+    private(set) var facing = ""
     private(set) var mirror = true
     private(set) var color = Mesh.clayColor
     private(set) var isScene = false
@@ -65,6 +67,7 @@ final class Studio {
         didSet {
             session.kind = kind
             if explained.insert(kind).inserted { tell(kind.explanation, for: kind == .protect ? 5 : 2.6) }
+            refresh()
         }
     }
     /// Brushes that have already said what they do since the app opened.
@@ -74,7 +77,7 @@ final class Studio {
     var brush: Brush {
         get {
             // Changes when a different brush is picked up, too.
-            _ = kind
+            _ = (kind, mode, paintTool)
             access(keyPath: \.brush)
             return session.brush
         }
@@ -115,6 +118,18 @@ final class Studio {
     }
     private(set) var hasProtection = false
     private(set) var hiddenCount = 0
+    /// What the brush lays on.
+    var paint = Paint(color: PointColor(232, 124, 44, 255)) {
+        didSet { if session.paint != paint { session.paint = paint } }
+    }
+    var paintTool = PaintTool.brush {
+        didSet {
+            session.paintTool = paintTool
+            if explainedPaints.insert(paintTool).inserted { tell(paintTool.explanation, for: 3) }
+        }
+    }
+    @ObservationIgnored private var explainedPaints: Set<PaintTool> = [.brush]
+    private(set) var finish = Finish.clay
     var sticks = true {
         didSet {
             session.sticks = sticks
@@ -357,6 +372,8 @@ final class Studio {
         new.tool = tool
         new.sticks = sticks
         new.addsDetail = addsDetail
+        new.paint = paint
+        new.paintTool = paintTool
         hidesProtected = false
         new.pen = pen
         new.penRadius = penRadius
@@ -447,6 +464,9 @@ final class Studio {
         update(\.activeName, session.activeObject?.name ?? "")
         update(\.mirror, session.mirror)
         update(\.color, session.color)
+        update(\.finish, session.finish)
+        if paint != session.paint { paint = session.paint }
+        if mode == .paint, paintTool == .soften, session.practiced.contains(.paint), session.isStroking { learn(.soften) }
         update(\.isKeptStill, session.isPicked && session.mode == .shapes && session.isKeptStill)
         update(\.isScene, session.document.scene.floor != nil)
         update(\.activeSource, session.activeObject.flatMap { object in
@@ -459,6 +479,7 @@ final class Studio {
         }
         update(\.measure, session.measure)
         update(\.snapCount, session.snapCount)
+        update(\.facing, Self.words(for: session.camera))
         update(\.handles, session.isMoving && session.heldHandle == nil ? [] : session.handles)
         if mode != session.mode { mode = session.mode }
         if tool != session.tool { tool = session.tool }
@@ -473,6 +494,14 @@ final class Studio {
     func show(_ readout: Readout?) { self.readout = readout }
 
     static let bubbleDiameter: CGFloat = 132
+
+    private static func words(for camera: OrbitCamera) -> String {
+        let yaw = camera.yaw.remainder(dividingBy: 2 * .pi)
+        if camera.pitch > 1.4 { return "From above" }
+        guard abs(camera.pitch) < 0.05 else { return "At an angle" }
+        if abs(yaw) < 0.05 { return "From the front" }
+        return abs(yaw - .pi / 2) < 0.05 ? "From the side" : "At an angle"
+    }
 
     private func makeBubble() -> Renderer.Bubble? {
         // A raised brush isn't under the finger, so there is nothing to uncover.
@@ -521,6 +550,7 @@ final class Studio {
         guard lessons.allSatisfy(learned.contains) else { return }
         switch mode {
         case .sculpt: tell("Those are the basics. Tap Shapes below to add arms, ears or a hat.", for: 7)
+        case .paint: tell("Those are the basics. Fill colors a whole shape with one tap.", for: 5)
         case .draw: tell("Those are the basics. Tap Make clay when you want to sculpt what you drew.", for: 6)
         case .shapes: tell("Those are the basics. Tap Sculpt below to shape what you built.", for: 6)
         }
@@ -595,7 +625,11 @@ final class Studio {
         }
     }
 
-    func paint(_ color: PointColor) { command { $0.color = color } }
+    /// The color and finish of the picked shape.
+    /// Covers all of the picked shape with a color, a finish, or both.
+    func paint(color: PointColor? = nil, finish: Finish? = nil, isTrial: Bool = false) {
+        command { $0.paintActive(color: color, finish: finish, isTrial: isTrial) }
+    }
 
     func keepStill(_ isOn: Bool) {
         guard command({ $0.isKeptStill = isOn }) else { return }

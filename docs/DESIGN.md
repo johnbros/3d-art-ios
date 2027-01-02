@@ -104,7 +104,9 @@ end off and put back the few triangles that were split. Faces nobody touched sta
 the saved file.
 
 This is on by default and can be turned off. **Even out** rebuilds a shape with evenly spread
-points after a lot of pulling.
+points after a lot of pulling. Where something was carved finer than that, the new surface is cut
+finer too and laid back onto the old one, so the marks stay. Joining does the same, and lets go of
+the old surface bit by bit near a seam, where the shapes flow together.
 
 A shape stretched more one way than another would stretch every mark too. The first mark on it
 moves the stretch into its points, as part of the same undo step.
@@ -114,10 +116,18 @@ what is behind it. Whole shapes can be hidden as well.
 
 ### Color
 
-Color lives on the points, so sculpting carries it along and joining keeps it. For now Color
-fills a whole shape from a small set of colors. Brushes that paint come in stage 6. A sent model
-gets one plain surface for each color and a list of the faces it covers, because that is what
-every viewer draws the same way.
+Color lives on the points, so sculpting carries it along and joining keeps it. With each color
+goes one of five finishes, clay, satin, shiny, metal or glass, which are names anyone knows for what
+other programs split into several sliders.
+
+Paint has a brush, Soften for blending, Fill for a whole shape, and Pick for taking a color from
+the art. A brush is as fine as the points under it, so painting adds points where a mark needs
+them, the same way sculpting does. That costs more points than a picture wrapped around the shape
+would, and it saves ever having to think about how a picture is wrapped.
+
+Viewers don't agree on how to show colors on points. So a sent model that is painted carries a
+picture made on the spot: every face gets its own small place in it. A model with only plain
+colors is sent as plain surfaces, which are smaller and sharper.
 
 ### Drawing
 
@@ -228,7 +238,7 @@ Later modes swap the brush row and keep everything else where it is.
 | --- | --- | --- |
 | Draw | Lines in the air, on shapes and on a flat sheet, as solids; puffed outlines; erasing | Moving single lines, several sheets, line styles |
 | Sculpt | Seven brushes, mirror, detail under the brush, evening out, joining, protecting and hiding | Stepping between coarse and fine, more brushes |
-| Paint | Color and surface on every point, saved and drawn | Paint brushes, palettes, glass drawing, then textures |
+| Paint | A brush, soften, fill, pick, five finishes, glass | Patterns, pictures to paint with, a palette of one's own |
 | Scenes | Many objects, a floor, moving and placing, plain pictures; lights and cameras as data | Lights to place, shadows, cameras, finished pictures |
 | Animate | Keys per object with easing | A timeline, playback, skeletons, weights, posing |
 | Share | Lasting IDs, stable point order, USDZ models, pictures, a video of it turning, Blender and back | Stickers |
@@ -269,8 +279,8 @@ Each stage is something to use, and keeps the code of the one before.
 3. **Blender and back.** *(done)* Early, because IDs and files have to be right before there is real
    work to lose.
 4. **Draw.** *(done)* Sketches, lines in space, lines on surfaces.
-5. **Sculpt in full.** *(this stage)* Detail only where it is needed, remeshing, masks, hiding parts.
-6. **Paint.** Points first, then textures, which need the model unwrapped flat.
+5. **Sculpt in full.** *(done)* Detail only where it is needed, remeshing, masks, hiding parts.
+6. **Paint.** *(this stage)* Color and five finishes on the points themselves.
 7. **Scenes.** Lights, shadows, cameras, finished pictures, glass.
 8. **Animate.** Objects first, then skeletons and posing.
 

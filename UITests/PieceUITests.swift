@@ -26,9 +26,16 @@ final class PieceUITests: XCTestCase {
             switch words[0] {
             case "tap": app.buttons[rest].tap()
             case "look":
-                app.buttons["options"].tap()
-                app.buttons[rest].tap()
-                usleep(700_000)
+                let dial = app.descendants(matching: .any)["turn"].firstMatch
+                let wanted = ["Front": "From the front", "Side": "From the side", "Top": "From above"][rest]
+                // Everything after this counts on the view, and a menu can miss a tap while it opens.
+                for _ in 0..<4 {
+                    app.buttons["options"].tap()
+                    app.buttons[rest].tap()
+                    usleep(700_000)
+                    if dial.value as? String == wanted { break }
+                }
+                XCTAssertEqual(dial.value as? String, wanted)
             case "add": addShape(rest, app)
             case "color": color(rest, app, finger)
             case "drag": finger.drag(numbers[0], numbers[1], to: numbers[2], numbers[3], hold: 0.2)
@@ -55,9 +62,7 @@ final class PieceUITests: XCTestCase {
                 // See check.yml.
                 FileManager.default.createFile(atPath: "/tmp/art3d-keep", contents: Data(rest.utf8))
                 sleep(4)
-            case "close":
-                app.swipeDown(velocity: .fast)
-                sleep(2)
+            case "close": closeShareSheet(app)
             case "touch": finger.place(numbers[0], numbers[1]).tap()
             case "wait": sleep(UInt32(numbers[0]))
             case "item": menuItem(rest, app).tap()

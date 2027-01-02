@@ -12,5 +12,7 @@ on a real iPhone can judge. Cross one out once it has been tried.
 - **See it in real life:** does the model stand on the table at a sensible size?
 - **Lines:** do they come out smooth, and does resting at the end straighten one when you mean
   it to, and not when you don't?
+- **Painting:** is the color you pick the color you see on the screen? Is the brush easy to keep
+  inside a shape?
 - **Blender:** AirDrop a piece to a computer, change it there, and bring it back.
 - **Heat and battery:** does the phone stay comfortable after twenty minutes?
