@@ -951,20 +951,29 @@ private struct Captioned<Dial: View>: View {
     var body: some View {
         VStack(spacing: 4) {
             dial.overlay {
-                if isPointedOut {
-                    Circle()
-                        .stroke(.orange, lineWidth: 2.5)
-                        .phaseAnimator([0.25, 1.0]) { ring, strength in
-                            ring.opacity(strength)
-                        } animation: { _ in .easeInOut(duration: 0.8) }
-                        .allowsHitTesting(false)
-                }
+                if isPointedOut { Pulse() }
             }
             Text(title)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white.opacity(0.8))
                 .accessibilityHidden(true)
         }
+    }
+}
+
+/// A ring that lights up a few times and then stays. Going on forever would keep the screen busy
+/// for as long as nobody takes the hint.
+private struct Pulse: View {
+    @State private var isShown = false
+
+    var body: some View {
+        Circle()
+            .stroke(.orange, lineWidth: 2.5)
+            .phaseAnimator([1, 0.25, 1, 0.25, 1, 0.25, 1, 0.25], trigger: isShown) { ring, strength in
+                ring.opacity(strength)
+            } animation: { _ in .easeInOut(duration: 0.8) }
+            .onAppear { isShown = true }
+            .allowsHitTesting(false)
     }
 }
 

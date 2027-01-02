@@ -211,7 +211,10 @@ import Testing
         #expect(abs(a - .pi / 2) < 1e-4)
         let up = s.activeObject!.transform.rotation.rotate(Vec3(1, 0, 0))
         #expect((up - Vec3(0, 1, 0)).length < 1e-3)
+        // The system taking the finger away keeps what came so far, as one step.
         s.touchesCancelled()
+        #expect((s.activeObject!.transform.rotation.rotate(Vec3(1, 0, 0)) - up).length < 1e-5)
+        s.undo()
         #expect(s.activeObject!.transform.rotation == .identity && !s.canUndo)
     }
 

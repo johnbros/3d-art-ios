@@ -232,6 +232,10 @@ final class Studio {
     @ObservationIgnored private var savedTime = 0.0
     @ObservationIgnored private var seenRevision = 0
     @ObservationIgnored private var saveTimer: Task<Void, Never>?
+    /// When the oldest change that isn't on disk yet was made.
+    @ObservationIgnored private var unsavedSince: ContinuousClock.Instant?
+    @ObservationIgnored private var savesAfterStroke = false
+    @ObservationIgnored private var hasFailedToSave = false
     @ObservationIgnored private var saving: Task<Bool, Never>?
     @ObservationIgnored private var working: Task<Void, Never>?
 
@@ -295,6 +299,7 @@ final class Studio {
                 as: id, savedIn: store)
             // A scene is for arranging. Clay opens in whatever was being done last.
             if loaded.scene.floor != nil { mode = .shapes }
+            if loaded.isEarlier { tell("The last save was cut short, so this is from just before it.", for: 7) }
         } catch ArtStore.Failure.tooNew {
             message = "That piece was made with a newer version of this app. Update the app to open it."
             await make(isScene: false, in: nil)
@@ -461,18 +466,32 @@ final class Studio {
         wake()
     }
 
+    /// Saves in the next short pause, and after ten seconds without one between two strokes.
     private func scheduleSave() {
         saveTimer?.cancel()
+        let since = unsavedSince ?? .now
+        unsavedSince = since
+        let left = Duration.seconds(10) - (ContinuousClock.now - since)
         saveTimer = Task {
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: max(.zero, min(.seconds(1.5), left)))
             if !Task.isCancelled { save() }
         }
     }
 
+    /// Older steps of undo go first when the phone runs short of memory.
+    func freeMemory() {
+        session.document.forgetUndo(past: 48 << 20)
+        refresh()
+    }
+
     private func save() {
-        guard isOpen, !session.isStroking, session.document.revision != savedRevision || session.chosenTime != savedTime else { return }
+        guard isOpen else { return }
+        // Right after this stroke, then.
+        if session.isStroking { return savesAfterStroke = true }
+        guard session.document.revision != savedRevision || session.chosenTime != savedTime else { return unsavedSince = nil }
         savedRevision = session.document.revision
         savedTime = session.chosenTime
+        unsavedSince = nil
         let snapshot = ArtStore.snapshot(of: session.document, camera: session.camera, time: savedTime)
         let store = store
         let before = saving
@@ -481,10 +500,18 @@ final class Studio {
             do {
                 try await store.save(snapshot)
                 library.change { $0.reload() }
+                hasFailedToSave = false
                 return true
             } catch {
                 savedRevision = -1
-                message = "Saving didn't work: \(error.localizedDescription)"
+                // Goes on trying by itself, and says so only once.
+                if !hasFailedToSave { message = "Saving didn't work: \(error.localizedDescription)" }
+                hasFailedToSave = true
+                saveTimer?.cancel()
+                saveTimer = Task {
+                    try? await Task.sleep(for: .seconds(20))
+                    if !Task.isCancelled { save() }
+                }
                 return false
             }
         }
@@ -495,14 +522,15 @@ final class Studio {
     /// - Parameter takesPicture: false once the app is out of sight, when drawing isn't allowed.
     func saveBeforeLeaving(takesPicture: Bool) {
         guard isOpen else { return }
-        session.touchesCancelled()
+        // What is under the finger counts, rather than being lost.
         session.finishTouch()
+        session.touchesCancelled()
         refresh()
         if takesPicture { updatePicture() }
-        let time = UIApplication.shared.beginBackgroundTask(withName: "Save")
+        let time = TimeAway()
         Task {
             _ = await saveNow()
-            UIApplication.shared.endBackgroundTask(time)
+            time.end()
         }
     }
 
@@ -587,6 +615,10 @@ final class Studio {
         if session.document.revision != seenRevision {
             seenRevision = session.document.revision
             if isOpen { scheduleSave() }
+        }
+        if savesAfterStroke, !session.isStroking {
+            savesAfterStroke = false
+            save()
         }
         noticeSteps()
     }
@@ -1246,13 +1278,34 @@ final class Studio {
             defer { self.pictureProgress = nil }
             _ = await self.finishedSkins()
             guard let image = await self.finishPicture(shape, { self.pictureProgress = $0 }) else {
-                self.tell("The picture couldn't be made. Try again with fewer things in the scene.", for: 5)
+                if UIApplication.shared.applicationState == .active {
+                    self.tell("The picture couldn't be made. Try again with fewer things in the scene.", for: 5)
+                } else {
+                    // Waits until someone is back to read it.
+                    self.message = "Leaving the app stopped the picture. Tap Picture to make it again."
+                }
                 return
             }
             do { self.finished = Finished(image: image, url: try Sending.picture(image, title: title)) } catch {
                 self.message = "The picture couldn't be saved: \(error.localizedDescription)"
             }
             self.learn(.picture)
+        }
+    }
+
+    /// The time the system gives to finish something once the app is put away.
+    private final class TimeAway {
+        private var id = UIBackgroundTaskIdentifier.invalid
+
+        init() {
+            // Out of time, the version before is still there. Not letting go would end the app.
+            id = UIApplication.shared.beginBackgroundTask(withName: "Save") { [weak self] in self?.end() }
+        }
+
+        func end() {
+            guard id != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(id)
+            id = .invalid
         }
     }
 

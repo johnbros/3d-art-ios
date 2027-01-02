@@ -4,9 +4,11 @@ A native app for making 3D art with your fingers: drawing, sculpting, painting, 
 scenes, and animating, with work that moves to and from Blender. It is designed for the
 iPhone 18 Pro, and everything in it works offline.
 
-Today you can build things from shapes, sculpt them, join them, lay out scenes on a floor,
-sort everything into projects, and send a 3D model, a picture or a video. [docs/DESIGN.md](docs/DESIGN.md)
-describes the whole app and the order it gets built in.
+You can build things from shapes, draw in the air, sculpt with detail where you need it, paint,
+lay out scenes and light them, make things move, sort everything into projects, and send a 3D
+model, a picture or a video. Work saves itself as you go. [docs/DESIGN.md](docs/DESIGN.md) describes the whole
+app and the reasons behind it. So far it has run only in the simulator, and
+[docs/TRY-ON-A-PHONE.md](docs/TRY-ON-A-PHONE.md) lists what a real phone still has to show.
 
 ## Run it on your phone
 

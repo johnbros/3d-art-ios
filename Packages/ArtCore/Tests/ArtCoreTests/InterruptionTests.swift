@@ -40,6 +40,22 @@ import Testing
         s.tick(time: 200)
     }
 
+    /// The picture stops being drawn once `tick` says there is nothing to do. Hours of looking at
+    /// one thing shouldn't use up the battery.
+    @Test func nothingRunsWhileNothingHappens() {
+        for mode in SculptSession.Mode.allCases {
+            let s = clay()
+            s.mode = mode
+            s.frameAll(animated: true)
+            s.touchBegan(.init(id: 1, point: screen(s, middle(s)), time: 0))
+            s.touchEnded(.init(id: 1, point: screen(s, middle(s)), time: 0.05))
+            s.tick(time: 1)
+            s.tick(time: 3)
+            let revision = s.document.revision
+            #expect((4...6).allSatisfy { !s.tick(time: Double($0)) } && s.document.revision == revision, "\(mode)")
+        }
+    }
+
     @Test func copyingInTheMiddleOfADragKeepsBoth() {
         let s = clay()
         s.add(.ball, mesh: mesh())
