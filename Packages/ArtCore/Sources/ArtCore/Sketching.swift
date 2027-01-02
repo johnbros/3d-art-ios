@@ -19,6 +19,18 @@ public struct Sheet: Equatable, Sendable {
     public var normal: Vec3 { across.cross(upward) }
 }
 
+/// What says how near or far a line is.
+public enum LineFooting: Equatable, Sendable {
+    /// Nothing under it, so it stays as far away as the pane.
+    case air
+    /// Goes on from a line that is there already.
+    case line
+    /// Stands up from the ground.
+    case ground
+    /// Lies on what it touches.
+    case surface
+}
+
 /// A line a finger is in the middle of.
 struct LiveLine {
     var pen: Pen
@@ -43,6 +55,17 @@ struct LiveLine {
     /// Coming down on a surface: from how high, and how far along it is.
     var drop: (height: Float, along: Float)?
     var anchor: Vec3
+    var footing: LineFooting
+    /// What it stays on while nothing else says how far away it is, and the view that faces.
+    var pane: Pane
+    var view: OrbitCamera
+    /// Shapes the pane goes through. A line goes over the part that sticks out in front.
+    var cut: Set<ObjectID> = []
+    /// Where in `places` it last came off a surface.
+    var airStart: Int?
+    /// The other thumb has pushed it nearer or farther, by this much since a place was added.
+    var isSteered = false
+    var pushed: Float = 0
     var radius: Float
     var needsMesh = true
     /// Since when the finger has been resting, and where.
@@ -122,10 +145,87 @@ extension SculptSession {
         return inTheAir(point, line)
     }
 
-    /// Off the edge, or never on anything: as far away as the line already is.
-    private func inTheAir(_ point: Vec2, _ line: LiveLine) -> Vec3 {
-        camera.unproject(point, facingPlaneThrough: line.places.last?.position ?? line.anchor, viewport)
+    /// Off the edge, or never on anything: on the pane, and over what sticks out of it. Otherwise a
+    /// line would vanish inside things.
+    private func inTheAir(_ point: Vec2, _ line: LiveLine) -> Vec3? {
+        let ray = camera.ray(through: point, viewport)
+        guard let p = line.pane.meet(ray) else { return nil }
+        guard line.pen == .line, linesStick, !line.followsSurface, !line.isSteered, let hit = paper(under: point),
+            hit.distance < (p - ray.origin).length, document.scene[hit.object] == nil || line.cut.contains(hit.object)
+        else { return p }
+        return hit.position + hit.normal * (line.radius * 0.35)
     }
+
+    /// Puts the pane somewhere else, facing the viewer as it does.
+    private func setPane(through p: Vec3) {
+        guard line != nil else { return }
+        let pane = Pane(through: p, facing: camera)
+        line!.pane = pane
+        line!.view = camera
+        line!.cut = Set(document.scene.objects.filter { object in
+            guard object.isVisible else { return false }
+            let box = bounds { $0 == object.id }
+            guard !box.isEmpty else { return false }
+            let half = box.size * 0.5, n = pane.normal
+            return abs((box.center - p).dot(n)) < abs(half.x * n.x) + abs(half.y * n.y) + abs(half.z * n.z)
+        }.map(\.id))
+    }
+
+    // MARK: What a line starts from
+
+    /// How near an old line has to be for a new one to go on at the same depth, in points.
+    private static let neighborhood: Float = 60
+
+    /// The place on any drawn line that is nearest on screen.
+    private func drawnPlace(near point: Vec2, within reach: Float) -> Vec3? {
+        var best: (away: Float, place: Vec3)?
+        for object in document.scene.objects where object.isVisible {
+            guard case .drawing(let drawing) = object.content else { continue }
+            let places = document.scene.places(of: object.id)
+            for line in drawing.lines {
+                for matrix in line.isMirrored ? places + places.map({ $0 * .mirrorX }) : places {
+                    var last: (at: Vec2, p: Vec3)?
+                    for p in line.points {
+                        let world = matrix.transformPoint(p.position)
+                        guard let at = camera.project(world, viewport) else { last = nil; continue }
+                        let from = last ?? (at, world), way = at - from.at, l = way.dot(way)
+                        let t = l > 0 ? clamp((point - from.at).dot(way) / l, 0, 1) : 0
+                        let away = (from.at + way * t - point).length
+                        if away < best?.away ?? reach { best = (away, mix(from.p, world, t)) }
+                        last = (at, world)
+                    }
+                }
+            }
+        }
+        return best?.place
+    }
+
+    /// Whether a place has nothing right behind it.
+    private func hovers(_ p: Vec3) -> Bool {
+        guard let at = camera.project(p, viewport), let hit = paper(under: at) else { return true }
+        return (p - hit.position).dot(camera.back) > 3 * penRadius * camera.worldPerPoint(at: p, viewport)
+    }
+
+    /// Decides what a new line goes by, and how far away that is.
+    private func footing(at finger: Vec2) -> (LineFooting, Vec3) {
+        guard linesStick || pen == .erase else { return (.air, depthOfNext) }
+        let hit = paper(under: finger)
+        // Things come first. What is only there to stand in front of gives way to a drawing in the
+        // air that is being continued.
+        let isBackdrop = hit.map { document.scene[$0.object]?.isLocked ?? true } ?? true
+        let isGround = document.scene.floor != nil && isBackdrop && (hit?.normal.y ?? 0) > 0.95
+        if isBackdrop, let p = drawnPlace(near: finger, within: Self.neighborhood), hovers(p) {
+            let point = camera.worldPerPoint(at: p, viewport)
+            let isInFront = hit.map { (p - $0.position).dot(camera.back) > 0 } ?? true
+            // Beside the foot of something drawn, the ground itself is the better guess.
+            if isInFront, !isGround || p.y - hit!.position.y > 25 * point { return (.line, p) }
+        }
+        guard let hit else { return (.air, depthOfNext) }
+        return (isGround && !Pane(through: .zero, facing: camera).isLevel ? .ground : .surface, hit.position)
+    }
+
+    /// How near or far a line goes that starts in the air.
+    var depthOfNext: Vec3 { drawDepth ?? (sceneBounds.isEmpty ? .zero : sceneBounds.center) }
 
     private func onSurface(_ point: Vec2, _ line: LiveLine) -> LiveLine.Touch? {
         guard let hit = paper(under: point) else { return nil }
@@ -189,20 +289,18 @@ extension SculptSession {
 
     func beginLine(_ finger: Vec2) {
         finishTouch()
-        var anchor = drawDepth ?? (sceneBounds.isEmpty ? Vec3.zero : sceneBounds.center)
-        var followsSurface = false
+        var (footing, anchor) = footing(at: finger)
         if let sheet {
             guard let p = onSheet(finger, sheet) else { return }
-            anchor = p
-        } else if let hit = paper(under: finger) {
-            anchor = hit.position
-            followsSurface = pen == .line
+            (footing, anchor) = (.air, p)
         }
         let radius = penRadius * camera.worldPerPoint(at: anchor, viewport)
         line = LiveLine(
             pen: pen, start: finger, finger: finger,
             path: StrokePath(start: finger, spacing: max(1.5, penRadius * 0.4)),
-            followsSurface: followsSurface, anchor: anchor, radius: radius, before: document.scene)
+            followsSurface: footing == .surface && pen == .line, anchor: anchor, footing: footing,
+            pane: Pane(through: anchor, facing: camera), view: camera, radius: radius, before: document.scene)
+        setPane(through: anchor)
         if pen == .erase { line!.swipes = [(finger, finger)] } else { extend(to: [finger]) }
     }
 
@@ -231,6 +329,7 @@ extension SculptSession {
             let p: Vec3?
             if sheet == nil, line!.followsSurface, let touch = onSurface(point, line!) {
                 if line!.touches.isEmpty, let last = line!.places.last {
+                    if let start = line!.airStart { reach(to: touch.position, from: start) }
                     line!.drop = (max(0, (last.position - touch.position).dot(camera.back)), 0)
                 }
                 p = landed(touch.position, at: point, line!)
@@ -238,17 +337,40 @@ extension SculptSession {
                 line!.touches.append(touch)
                 line!.lastTouch = touch
             } else if sheet == nil {
-                if !line!.touches.isEmpty { easeOffTheEdge() }
+                if !line!.touches.isEmpty {
+                    easeOffTheEdge()
+                    line!.airStart = line!.places.count - 1
+                    setPane(through: line!.places.last!.position)
+                }
                 line!.touches = []
+                if line!.view != camera { setPane(through: line!.places.last?.position ?? line!.anchor) }
                 p = inTheAir(point, line!)
             } else {
                 p = place(point, line!)
             }
             guard let p else { continue }
+            line!.pushed = 0
             line!.trail.append(point)
             line!.places.append(.init(position: p, radius: line!.radius))
         }
         line!.needsMesh = true
+    }
+
+    /// Slopes the part of a line that is in the air, so that it gets to something nearer bit by bit
+    /// and not all at once. From here nothing moves.
+    private func reach(to goal: Vec3, from start: Int, evenBack: Bool = false) {
+        guard let l = line, let last = l.places.last else { return }
+        let rise = (goal - last.position).dot(camera.back)
+        guard evenBack || rise > 0 else { return }
+        var along: [Float] = [0]
+        for i in (start + 1)..<max(start + 1, l.places.count) { along.append(along.last! + (l.trail[i] - l.trail[i - 1]).length) }
+        guard let length = along.last, length > 0 else { return }
+        for i in start..<l.places.count {
+            line!.places[i].position = camera.unproject(
+                l.trail[i], facingPlaneThrough: l.places[i].position + camera.back * (rise * along[i - start] / length), viewport)
+        }
+        line!.settled = []
+        line!.settledCount = 0
     }
 
     /// Pulls the line straight, from where it began to the finger. On a surface it still follows
@@ -264,6 +386,19 @@ extension SculptSession {
         line!.drop = nil
         line!.settled = []
         line!.settledCount = 0
+        if l.isSteered {
+            // From as far away as it began to as far away as it is now.
+            for i in 0...count {
+                let t = Float(i) / Float(count), at = l.start + way * t
+                var pane = l.pane
+                pane.through = mix(l.anchor, pane.through, t)
+                guard let p = pane.meet(camera.ray(through: at, viewport)) else { continue }
+                line!.trail.append(at)
+                line!.places.append(.init(position: p, radius: l.radius))
+            }
+            line!.needsMesh = true
+            return
+        }
         extend(to: (0...count).map { l.start + way * (Float($0) / Float(count)) })
     }
 
@@ -293,16 +428,32 @@ extension SculptSession {
             extend(to: steps)
             l = line!
         }
+        // An end that touches another line meets it, and doesn't only seem to from here.
+        if l.pen == .line, sheet == nil, linesStick, !l.isSteered, l.touches.isEmpty, l.places.count > 1,
+            let goal = drawnPlace(near: l.finger, within: 14)
+        {
+            if l.footing == .air, !l.followsSurface {
+                let rise = (goal - l.places.last!.position).dot(camera.back)
+                for i in l.places.indices {
+                    line!.places[i].position = camera.unproject(
+                        l.trail[i], facingPlaneThrough: l.places[i].position + camera.back * rise, viewport)
+                }
+            } else {
+                reach(to: goal, from: l.airStart ?? 0, evenBack: true)
+            }
+            l = line!
+        }
         line = nil
         lineMesh = nil
         guard let first = l.places.first else { return }
         // Coming back to the beginning closes the line.
         let length = zip(l.trail, l.trail.dropFirst()).reduce(Float(0)) { $0 + ($1.1 - $1.0).length }
         let isLoop = !l.isStraight && length > 80 && (l.finger - l.start).length < max(16, penRadius * 2.5)
-        drawDepth = l.places.reduce(Vec3.zero) { $0 + $1.position } / Float(l.places.count)
+        if linesStick { drawDepth = l.places.last!.position }
         practiced.insert(.draw)
         if l.pen == .puff { return fill(l) }
 
+        wantsNext = false
         var points = l.isStraight && !l.followsSurface ? [first, l.places.last!] : Drawing.tidy(l.places)
         if isLoop, points.count > 3 { points.removeLast() }
         addLine(.init(points: points, color: penColor, isClosed: isLoop, isMirrored: mirrorsLines))
@@ -323,7 +474,7 @@ extension SculptSession {
         endLine()
     }
 
-    private func addLine(_ new: Drawing.Line) {
+    func addLine(_ new: Drawing.Line) {
         var scene = document.scene
         // Goes into the sketch in hand, or the last one, unless it has grown too big.
         func sketch(_ object: SceneObject?) -> SceneObject? {
@@ -355,12 +506,13 @@ extension SculptSession {
         document.perform(.group([.mesh(object.id, SculptMesh(drawing.makeMesh())), .scene(scene)]))
         activeID = object.id
         isOnTwin = false
+        lastMark = LastMark(what: .line(new), center: new.center, revision: document.revision)
     }
 
     // MARK: Filling an outline
 
     private func fill(_ l: LiveLine) {
-        let across = sheet?.across ?? camera.right, upward = sheet?.upward ?? camera.up
+        let across = sheet?.across ?? l.pane.across, upward = sheet?.upward ?? l.pane.upward
         let world = l.places.map(\.position)
         let middle = world.reduce(Vec3.zero, +) / Float(world.count)
         let outline = world.map { Vec2(($0 - middle).dot(across), ($0 - middle).dot(upward)) }
@@ -383,6 +535,8 @@ extension SculptSession {
         document.perform(.group([.mesh(object.id, built.mesh), .scene(scene)]))
         activeID = object.id
         isOnTwin = false
+        wantsNext = false
+        lastMark = LastMark(what: .puff(object.id), center: object.transform.position, revision: document.revision)
     }
 
     // MARK: Erasing

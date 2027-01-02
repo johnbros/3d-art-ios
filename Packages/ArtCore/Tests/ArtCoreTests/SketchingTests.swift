@@ -91,14 +91,187 @@ import Testing
         #expect(flat.first!.position.z > 0.5 && flat.last!.position.z < -0.6, "\(flat.last!.position)")
     }
 
-    @Test func aLineOnTheFloorStaysFlatToItsFarEnd() {
-        let s = SculptSession(document: ArtDocument(scene: Scene(floor: 0)), camera: OrbitCamera(distance: 12, yaw: 0, pitch: 0.42))
+    @Test func fromAboveALineLiesFlatOnTheFloor() {
+        let s = SculptSession(document: ArtDocument(scene: Scene(floor: 0)), camera: OrbitCamera(distance: 12, yaw: 0, pitch: 1))
         s.viewport = phone
         s.mirror = false
         s.mode = .draw
         draw(s, line(Vec2(200, 600), Vec2(200, 120)))
         let near = lines(s)[0].points.filter { $0.position.z > -10 }
         #expect(!near.isEmpty && near.allSatisfy { $0.position.y < 0.05 })
+    }
+
+    @Test func fromTheSideALineStandsUpFromTheFloor() {
+        let s = place()
+        draw(s, line(Vec2(200, 600), Vec2(230, 300)))
+        let points = lines(s)[0].points, foot = points[0].position
+        #expect(abs(foot.y) < 0.05 && points.last!.position.y > 2)
+        for p in points { #expect(abs(p.position.z - foot.z) < 1e-3, "\(p.position)") }
+        // Going back down below the foot, it runs along the floor and not under it.
+        draw(s, line(Vec2(100, 560), Vec2(100, 640)))
+        for p in lines(s)[1].points { #expect(p.position.y > -0.05) }
+    }
+
+    @Test func aDrawingInTheAirGoesOnAtTheSameDepthAndANewOneStandsElsewhere() {
+        let s = place()
+        draw(s, line(Vec2(200, 600), Vec2(200, 420)))
+        let depth = lines(s)[0].points[0].position.z
+        // A head above the body, with only floor far behind it.
+        draw(s, (0...30).map { Vec2(200 + 25 * cos(Float($0) / 30 * 2 * .pi), 380 + 25 * sin(Float($0) / 30 * 2 * .pi)) })
+        for p in lines(s)[1].points { #expect(abs(p.position.z - depth) < 1e-3) }
+        // Another one farther back, and one right beside the first one's foot.
+        draw(s, line(Vec2(330, 480), Vec2(330, 380)))
+        #expect(abs(lines(s)[2].points[0].position.y) < 0.05 && lines(s)[2].points[0].position.z < depth - 1)
+        draw(s, line(Vec2(160, 598), Vec2(150, 560)))
+        #expect(abs(lines(s)[3].points[0].position.y) < 0.05)
+    }
+
+    private func place() -> SculptSession {
+        let s = SculptSession(document: ArtDocument(scene: Scene(floor: 0)), camera: OrbitCamera(distance: 12, yaw: 0, pitch: 0.42))
+        s.viewport = phone
+        s.mirror = false
+        s.mode = .draw
+        return s
+    }
+
+    @Test func aLineGoesOverWhatSticksOutOfItsPane() {
+        let s = session()
+        // From the air on the left, over the ball, and out into the air again.
+        draw(s, line(phone.center + Vec2(-195, 0), phone.center + Vec2(195, 0)))
+        let points = lines(s)[0].points
+        #expect(points.map(\.position.z).max()! > 0.95)
+        #expect(abs(points.first!.position.z) < 0.02 && abs(points.last!.position.z) < 0.02)
+        for p in points { #expect(p.position.length > 0.97) }
+    }
+
+    @Test func aLinePassesBehindWhatStandsInFront() {
+        let s = session()
+        s.drawDepth = Vec3(0, 0, -3)
+        draw(s, line(phone.center + Vec2(-195, 0), phone.center + Vec2(195, 0)))
+        #expect(lines(s)[0].points.allSatisfy { abs($0.position.z + 3) < 1e-3 })
+    }
+
+    @Test func endsThatTouchMeet() {
+        let s = session(nil)
+        s.drawDepth = Vec3(0, 0, -1)
+        draw(s, line(Vec2(300, 300), Vec2(300, 500)))
+        // One that starts far from it at another depth, and ends on it.
+        s.linesStick = true
+        s.drawDepth = Vec3(0, 0, 1)
+        draw(s, line(Vec2(100, 400), Vec2(298, 400)))
+        let end = lines(s)[1].points.last!.position
+        #expect(abs(end.z + 1) < 0.02, "\(end)")
+        #expect((screen(s, lines(s)[1].points.first!.position) - Vec2(100, 400)).length < 1)
+    }
+
+    @Test func aRopeSlopesFromOneThingToAnotherThatIsNearer() {
+        let far = SceneObject(name: "Far", transform: Transform(position: Vec3(-1, 0, -2), scale: Vec3(repeating: 0.5)), mirrors: false, content: .mesh)
+        let near = SceneObject(name: "Near", transform: Transform(position: Vec3(0.8, 0, 1), scale: Vec3(repeating: 0.5)), mirrors: false, content: .mesh)
+        let ball = StartingShape.ball.makeMesh(detail: 24)
+        let s = SculptSession(
+            document: ArtDocument(scene: Scene(objects: [far, near]), meshes: [far.id: SculptMesh(ball), near.id: SculptMesh(ball)]),
+            camera: OrbitCamera(distance: 7, yaw: 0, pitch: 0))
+        s.viewport = phone
+        s.mirror = false
+        s.mode = .draw
+        draw(s, line(screen(s, Vec3(-1, 0, -1.5)), screen(s, Vec3(0.8, 0, 1.5))))
+        let points = lines(s)[0].points
+        #expect(points.first!.position.z < -1.4 && points.last!.position.z > 1.4)
+        for (a, b) in zip(points, points.dropFirst()) {
+            let way = b.position - a.position
+            #expect(abs(way.z) < 6 * max(0.02, abs(way.x)), "\(a.position) \(b.position)")
+        }
+    }
+
+    // MARK: Nearer and farther
+
+    @Test func theLastLineCanBePushedAndStaysOneStep() {
+        let s = session(nil)
+        draw(s, line(Vec2(80, 300), Vec2(300, 300)))
+        draw(s, line(Vec2(80, 400), Vec2(300, 400)))
+        #expect(!s.steersNext && s.canSteer)
+        for _ in 0..<5 { s.steer(by: 12); s.tick(time: 9) }
+        #expect(s.lineMesh != nil && s.glass != nil && s.sideView != nil && s.isStroking)
+        s.endSteering()
+        #expect(s.lineMesh == nil && lines(s).count == 2 && s.document.stepCount == 2 && !s.steersNext)
+        #expect(lines(s)[0].points.allSatisfy { abs($0.position.z) < 1e-3 })
+        #expect(lines(s)[1].points.allSatisfy { $0.position.z < -0.3 })
+        // The next one in the air goes on there.
+        draw(s, line(Vec2(80, 600), Vec2(300, 600)))
+        #expect(lines(s)[2].points.allSatisfy { $0.position.z < -0.3 })
+        s.undo(); s.undo(); s.undo()
+        #expect(s.document.scene.objects.isEmpty && s.steersNext)
+    }
+
+    @Test func aFirstLineCanBePushedToo() {
+        let s = session(nil)
+        draw(s, line(Vec2(80, 300), Vec2(300, 300)))
+        s.steer(by: -40)
+        #expect(s.document.scene.objects.isEmpty && s.lineMesh != nil)
+        s.endSteering()
+        #expect(lines(s).count == 1 && lines(s)[0].points[0].position.z > 0.15 && s.document.stepCount == 1)
+    }
+
+    @Test func whereTheNextLineGoesCanBeSetFirst() {
+        let s = session()
+        #expect(s.steersNext)
+        s.steer(by: -250)
+        #expect(s.glass != nil && !s.document.canUndo)
+        s.endSteering()
+        #expect(!s.linesStick)
+        // In front of the ball, and not on it.
+        draw(s, line(phone.center + Vec2(-60, 0), phone.center + Vec2(60, 0)))
+        let z = lines(s)[0].points[0].position.z
+        #expect(z > 1.2 && lines(s)[0].points.allSatisfy { abs($0.position.z - z) < 1e-3 })
+        // With a line there, it can still be told to leave that alone.
+        s.steersNext = true
+        s.steer(by: 50)
+        s.endSteering()
+        #expect(lines(s)[0].points[0].position.z == z)
+        draw(s, line(phone.center + Vec2(-60, 90), phone.center + Vec2(60, 90)))
+        #expect(lines(s)[1].points[0].position.z < z - 0.2 && !s.steersNext)
+    }
+
+    @Test func theOtherThumbTakesALineAwayOrCloser() {
+        let s = session(nil)
+        s.touchBegan(.init(id: 1, point: Vec2(100, 400), time: 1))
+        for i in 1...40 {
+            let t = 1 + Double(i) * 0.016
+            s.touchMoved(.init(id: 1, point: Vec2(100 + Float(i) * 5, 400), time: t))
+            if i > 15 { s.steer(by: -4) }
+            s.tick(time: t)
+        }
+        s.touchEnded(.init(id: 1, point: Vec2(300, 400), time: 2))
+        s.endSteering()
+        let points = lines(s)[0].points
+        #expect(abs(points.first!.position.z) < 1e-3 && points.last!.position.z > 0.4)
+        #expect((screen(s, points.last!.position) - Vec2(300, 400)).length < 6)
+        for (a, b) in zip(points, points.dropFirst()) { #expect(b.position.z >= a.position.z - 1e-3) }
+    }
+
+    @Test func aPuffCanBePushed() throws {
+        let s = session()
+        s.pen = .puff
+        draw(s, (0...40).map { Vec2(200 + 50 * cos(Float($0) / 40 * 2 * .pi), 180 + 34 * sin(Float($0) / 40 * 2 * .pi)) })
+        let plan = try #require(s.takePuff()), built = try #require(plan.build())
+        s.finishPuff(plan, with: built)
+        let before = s.activeObject!.transform.position
+        s.steer(by: 30)
+        s.endSteering()
+        #expect(s.activeObject!.transform.position.z < before.z - 0.1 && s.canSteer && !s.steersNext)
+        s.undo()
+        #expect(s.activeObject!.transform.position == before)
+    }
+
+    @Test func paperCanBePushedAway() {
+        let s = session()
+        s.showSheet(true)
+        s.tick(time: 0)
+        s.tick(time: 10)
+        let z = s.sheet!.center.z
+        s.steer(by: -100)
+        s.endSteering()
+        #expect(s.sheet!.center.z > z + 0.3 && s.linesStick)
     }
 
     @Test func aLineOverTheEdgeDoesNotDiveToTheFloorFarBehind() {

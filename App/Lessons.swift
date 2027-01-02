@@ -8,7 +8,7 @@ enum Lesson: String, CaseIterable {
     case turn, moveView, size, dig, undo
     case turnAndSize, join
     case steer
-    case drawLine, lookAround, puff
+    case drawLine, lineDepth, lookAround, puff
     case pickColor, brushColor, soften
     case readyMove, laterPose, play, bones
     case sky, sun, lamp, picture
@@ -21,7 +21,7 @@ enum Lesson: String, CaseIterable {
         case .addShape, .moveShape, .turnAndSize, .join: [.shapes]
         // Comes up by itself with the tool it is about.
         case .steer: []
-        case .drawLine, .lookAround, .puff: [.draw]
+        case .drawLine, .lineDepth, .lookAround, .puff: [.draw]
         case .brushColor, .pickColor, .soften: [.paint]
         case .readyMove, .laterPose, .play, .bones: [.animate]
         case .sky, .sun, .lamp, .picture: [.scene]
@@ -59,6 +59,7 @@ enum Lesson: String, CaseIterable {
         case .moveShape: "Drag a shape where you want it. It settles on what it touches."
         case .turnAndSize: "Tap Turn or Size. Drag the shape itself, or a handle for one direction."
         case .drawLine: "Draw with one finger, on a shape or on empty space"
+        case .lineDepth: "Slide the bar below to push your line farther away or bring it nearer"
         case .lookAround: "Drag the View dial to look from another side, then draw again"
         case .puff: "Tap Puff, then draw an outline. It fills up like a balloon."
         case .brushColor: "Brush it on, or tap for a dot. While Mirror is on, both sides get it."
@@ -90,6 +91,7 @@ enum Lesson: String, CaseIterable {
         case .turnAndSize: "arrow.triangle.2.circlepath"
         case .join: "link"
         case .drawLine: "scribble.variable"
+        case .lineDepth: "arrow.left.and.right"
         case .lookAround: "rotate.3d"
         case .puff: "cloud"
         case .brushColor: "paintbrush.pointed"

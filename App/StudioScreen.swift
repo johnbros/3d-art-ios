@@ -151,7 +151,9 @@ struct StudioScreen: View {
                     switch studio.mode {
                     case .sculpt: finer
                     case .shapes: stick
-                    case .draw: sheet
+                    case .draw:
+                        lineStick
+                        sheet
                     case .paint: finer
                     case .animate: EmptyView()
                     case .scene: shape
@@ -251,6 +253,20 @@ struct StudioScreen: View {
         .accessibilityLabel("Stick to what it touches")
         .accessibilityValue(studio.sticks ? "On" : "Off")
         .accessibilityIdentifier("stick")
+    }
+
+    /// The same as for shapes, so it has the same name and picture.
+    private var lineStick: some View {
+        Button {
+            studio.linesStick.toggle()
+        } label: {
+            RoundLabel(
+                symbol: "dot.squareshape.split.2x2", title: "Stick", tint: studio.linesStick ? .orange : .white.opacity(0.7),
+                isNarrow: true)
+        }
+        .accessibilityLabel("Lines follow what they touch")
+        .accessibilityValue(studio.linesStick ? "On" : "Off")
+        .accessibilityIdentifier("line-stick")
     }
 
     private var sheet: some View {
@@ -361,6 +377,17 @@ struct StudioScreen: View {
         case .size(let s): "\(Int((s * 100).rounded()))%"
         case .middle: "In the middle"
         case .stuck: studio.isScene ? "Resting here" : "Attached"
+        case nil: footingText
+        }
+    }
+
+    /// What a line under the finger goes by.
+    private var footingText: String? {
+        switch studio.lineFooting {
+        case .air: "In the air"
+        case .line: "In line with what you drew"
+        case .ground: "Standing on the floor"
+        case .surface: nil
         case nil: nil
         }
     }
@@ -1005,6 +1032,8 @@ private struct RoundLabel: View {
     /// button looking live inside the glass.
     var isOn = true
     var tint = Color.white
+    /// For a row with one more than fits.
+    var isNarrow = false
 
     var body: some View {
         VStack(spacing: 1) {
@@ -1013,7 +1042,7 @@ private struct RoundLabel: View {
                 .frame(height: 20)
             if let title { Text(title).font(.system(size: 10, weight: .medium)) }
         }
-        .frame(width: 52, height: 52)
+        .frame(width: isNarrow ? 46 : 52, height: 52)
         .foregroundStyle(tint.opacity(isOn ? 1 : 0.3))
         .contentShape(.circle)
     }
