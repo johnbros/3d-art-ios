@@ -257,6 +257,16 @@ import Testing
         }
     }
 
+    @Test func aRopeStaysInTheAirInFrontOfWhatIsFarBehind() {
+        let s = place()
+        s.add(.ball, mesh: SculptMesh(StartingShape.ball.makeMesh(detail: 24)))
+        s.mode = .draw
+        let middle = s.activeObject!.transform.position, at = screen(s, middle)
+        // From the ball across nothing but distant floor.
+        draw(s, line(at, Vec2(385, at.y - 20)))
+        for p in lines(s)[0].points { #expect(p.position.z > middle.z - 1.1, "\(p.position)") }
+    }
+
     // MARK: Nearer and farther
 
     @Test func theLastLineCanBePushedAndStaysOneStep() {

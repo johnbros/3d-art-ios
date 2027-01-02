@@ -86,26 +86,68 @@ final class DepthUITests: XCTestCase {
         finger.trace([(0.1, 0.60), (0.5, 0.58), (0.9, 0.60)])
         sleep(1)
         keepPicture("q5 behind")
+    }
 
-        // A little figure and a tree on a floor.
+    /// A small camp, drawn with nothing but a finger, the way someone who has never used 3D would:
+    /// each thing where it should appear, and the person from the head down.
+    @MainActor func testDrawingACamp() {
+        let (app, finger) = start("-noLessons")
         app.buttons["pieces"].tap()
         sleep(1)
         app.buttons["new-piece"].tap()
         app.buttons["Room or scene"].tap()
         sleep(3)
         app.buttons["mode-draw"].tap()
-        app.buttons["line-stick"].tap()
         sleep(1)
-        askForPicture("held-body")
-        finger.trace([(0.4, 0.62), (0.41, 0.5), (0.4, 0.42)], seconds: 3, rest: 0.3)
-        finger.trace([(0.35, 0.36), (0.45, 0.36), (0.45, 0.42), (0.35, 0.42)], closed: true)
-        finger.trace([(0.3, 0.5), (0.4, 0.47), (0.5, 0.5)])
-        finger.trace([(0.75, 0.50), (0.76, 0.42), (0.75, 0.34)])
+
+        func ink(_ name: String) {
+            app.buttons["color"].tap()
+            XCTAssertTrue(app.buttons["color-\(name)"].waitForExistence(timeout: 30))
+            app.buttons["color-\(name)"].tap()
+            finger.place(0.5, 0.23).tap()
+            XCTAssertTrue(app.buttons["color-\(name)"].waitForNonExistence(timeout: 10))
+        }
+        func thickness(up: CGFloat) {
+            let dial = app.descendants(matching: .any)["pen-size"].firstMatch
+            let middle = dial.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            middle.press(forDuration: 0.1, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -up)))
+        }
+        func puff(_ places: [(CGFloat, CGFloat)]) {
+            finger.trace(places, closed: true)
+            sleep(3)
+        }
+        ink("Brown")
+        thickness(up: 70)
+        askForPicture("held-trunk")
+        finger.trace([(0.30, 0.62), (0.31, 0.52), (0.28, 0.42), (0.31, 0.33)], seconds: 3, rest: 0.3)
+        thickness(up: -55)
+        finger.trace([(0.295, 0.45), (0.38, 0.40), (0.46, 0.37)])
+        finger.trace([(0.29, 0.40), (0.22, 0.36), (0.16, 0.31)])
+        finger.trace([(0.31, 0.34), (0.36, 0.29), (0.37, 0.25)])
+        finger.trace([(0.62, 0.66), (0.70, 0.64), (0.78, 0.63)])
+        finger.trace([(0.63, 0.63), (0.70, 0.645), (0.79, 0.66)])
+        app.buttons["pen-puff"].tap()
+        ink("Dark green")
+        puff([(0.06, 0.31), (0.14, 0.25), (0.25, 0.28), (0.20, 0.35)])
+        puff([(0.27, 0.26), (0.37, 0.21), (0.48, 0.25), (0.38, 0.30)])
+        puff([(0.39, 0.36), (0.48, 0.30), (0.58, 0.35), (0.49, 0.40)])
+        ink("Orange")
+        puff([(0.65, 0.64), (0.64, 0.57), (0.70, 0.49), (0.75, 0.57), (0.75, 0.64)])
         sleep(1)
-        keepPicture("q6 figure")
+        keepPicture("r1 tree and fire")
+        ink("Cream")
+        puff([(0.52, 0.53), (0.56, 0.50), (0.60, 0.53), (0.56, 0.56)])
+        ink("Blue")
+        app.buttons["pen-line"].tap()
+        finger.trace([(0.56, 0.56), (0.555, 0.62), (0.56, 0.67)])
+        finger.trace([(0.56, 0.60), (0.60, 0.60), (0.63, 0.615)])
+        sleep(1)
+        keepPicture("r2 camp")
+        app.buttons["turn"].tap()
+        sleep(1)
         let view = app.descendants(matching: .any)["turn"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        view.press(forDuration: 0.1, thenDragTo: view.withOffset(CGVector(dx: -90, dy: 0)))
+        view.press(forDuration: 0.1, thenDragTo: view.withOffset(CGVector(dx: -70, dy: 0)))
         sleep(1)
-        keepPicture("q7 turned")
+        keepPicture("r3 camp from the side")
     }
 }

@@ -50,6 +50,7 @@ struct LiveLine {
         var position: Vec3
         var at: Vec2
         var facing: Float
+        var object: ObjectID
     }
     /// The places since it last came onto a surface. Empty while it is in the air.
     var touches: [Touch] = []
@@ -326,9 +327,15 @@ extension SculptSession {
         // What shows up far behind an edge is something else: a line doesn't dive down to it.
         if let last = line.lastTouch {
             let step = max(1.5, (point - last.at).length) * camera.worldPerPoint(at: last.position, viewport)
-            guard (last.position - p).dot(camera.back) < step * 25 else { return nil }
+            let drop = (last.position - p).dot(camera.back)
+            guard drop < step * 25 else { return nil }
+            // Once it is in the air it stays there, like a rope, until it gets to something nearer, or
+            // to something it is level with. There is always something farther behind.
+            if line.airStart != nil, line.touches.isEmpty, drop > 0, hit.object != last.object, !line.cut.contains(hit.object) {
+                return nil
+            }
         }
-        return .init(position: p, at: point, facing: hit.normal.dot(camera.back))
+        return .init(position: p, at: point, facing: hit.normal.dot(camera.back), object: hit.object)
     }
 
     /// How many points of screen a line takes to come down on a surface again.
@@ -530,7 +537,8 @@ extension SculptSession {
         line = l
         // An end that touches another line meets it, and doesn't only seem to from here.
         if l.pen == .line, sheet == nil, linesStick, !l.isSteered, l.touches.isEmpty, l.places.count > 1,
-            approach == nil, figure?.members.isEmpty ?? true,
+            // Two of one figure are on the same pane already.
+            l.footing != .ground && l.footing != .line || figure?.members.isEmpty ?? true,
             let goal = drawnPlace(near: l.finger, within: 14)
         {
             if l.footing == .air, !l.followsSurface {
