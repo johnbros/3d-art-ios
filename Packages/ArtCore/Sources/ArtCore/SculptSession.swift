@@ -186,7 +186,9 @@ public final class SculptSession {
         var isTwin: Bool
         var brush: Brush
         var start: Vec3
+        var normal: Vec3
         var tip: Vec3
+        var lift: Vec3
         var radius: Float
         /// Nothing else may have happened since.
         var revision: Int
@@ -399,7 +401,7 @@ public final class SculptSession {
         guard var new = makeStroke(on: hit.object, isTwin: hit.isTwin, with: brush, kind, at: finger) else { return }
         if kind == .grab {
             takeHold(
-                &new, of: Hold(hit.position, at: raised(finger), camera), radius: brushRadius(.grab, at: hit.position))
+                &new, of: Hold(hit.position, hit.normal, at: raised(finger), camera), radius: brushRadius(.grab, at: hit.position))
         } else {
             new.waiting = [finger]
         }
@@ -453,7 +455,7 @@ public final class SculptSession {
         finishStroke()
         guard kind == .grab, let hit = sceneHit(raised(p)), document.scene[hit.object]?.isLocked != true else { return }
         lastPull = LastPull(
-            object: hit.object, isTwin: hit.isTwin, brush: brush, start: hit.position, tip: hit.position,
+            object: hit.object, isTwin: hit.isTwin, brush: brush, start: hit.position, normal: hit.normal, tip: hit.position, lift: .zero,
             radius: brushRadius(.grab, at: hit.position), revision: document.revision, isRecorded: false)
     }
 
@@ -462,15 +464,14 @@ public final class SculptSession {
         guard live == nil, hasLastPull, let pull = lastPull else { return }
         if pull.isRecorded { document.undo() }
         guard var new = makeStroke(on: pull.object, isTwin: pull.isTwin, with: pull.brush, .grab, at: .zero) else { return }
-        takeHold(&new, of: Hold(pull.start, at: nil, tip: pull.tip, camera), radius: pull.radius)
+        takeHold(&new, of: Hold(pull.start, pull.normal, at: nil, tip: pull.tip, lift: pull.lift, camera), radius: pull.radius)
         live = new
     }
 
     func steerPull(by points: Float) {
         if live == nil { reopenPull() }
         guard let hold = live?.hold else { return }
-        live!.hold!.follow(camera, viewport)
-        live!.hold!.push(points * camera.worldPerPoint(at: hold.tip, viewport))
+        live!.hold!.push(points * camera.worldPerPoint(at: hold.tip, viewport), viewport)
     }
 
     func endSteeringPull() {
@@ -630,9 +631,13 @@ public final class SculptSession {
         let start = ContinuousClock.now
         var done = 0
         if var hold = current.hold {
-            hold.follow(camera, viewport)
+            hold.follow(camera, viewport) { ray in
+                current.stroke.beforeGrab { hit(current.mesh, ray, toObject: current.toObject, toWorld: current.toWorld)?.world }
+            }
             current.hold = hold
-            current.stroke.moveGrab(to: current.toObject.transformVector(hold.tip - hold.start))
+            current.stroke.reachGrab(hold.reach(current.radius) * current.scale)
+            current.stroke.moveGrab(
+                to: current.toObject.transformVector(hold.tip - hold.start), lift: current.toObject.transformVector(hold.lift))
             if cursor != nil { showCursor(.init(position: hold.tip, normal: hold.pane.normal, radius: current.radius), current) }
         } else {
             while done < current.waiting.count {
@@ -653,8 +658,8 @@ public final class SculptSession {
             }
             if let hold = current.hold {
                 lastPull = LastPull(
-                    object: current.object, isTwin: isOnTwin, brush: current.stroke.brush, start: hold.start,
-                    tip: delta == nil ? hold.start : hold.tip, radius: current.radius, revision: document.revision,
+                    object: current.object, isTwin: isOnTwin, brush: current.stroke.brush, start: hold.start, normal: hold.normal,
+                    tip: delta == nil ? hold.start : hold.tip, lift: delta == nil ? .zero : hold.lift, radius: current.radius, revision: document.revision,
                     isRecorded: delta != nil)
             }
             live = nil

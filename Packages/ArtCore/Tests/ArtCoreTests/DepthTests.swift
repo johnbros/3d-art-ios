@@ -36,10 +36,24 @@ import Testing
 
     @Test(arguments: [Float(0), 0.25, 0.6]) func pullingDownGoesStraightDownHoweverTheViewIsTilted(pitch: Float) {
         let s = session(yaw: 0.5, pitch: pitch), before = s.mesh!.makeMesh()
-        let spot = screen(s, Vec3(0.3, 0.5, 0.8).normalized())
+        // From the lower half, where nothing of the ball is in the way.
+        let spot = screen(s, Vec3(0.3, -0.5, 0.8).normalized())
         drag(s, spot, spot + Vec2(0, 70))
         let way = pull(before, s)
         #expect(way.y < -0.4 && abs(way.x) < 0.02 && abs(way.z) < 0.02, "\(way)")
+    }
+
+    @Test func pullingDownTheFrontSlidesOverTheBulgeInsteadOfIntoIt() {
+        let s = session(yaw: 0.5, pitch: 0.25)
+        let spot = screen(s, Vec3(0.3, 0.6, 0.75).normalized())
+        drag(s, spot, spot + Vec2(0, 110), lift: false)
+        #expect(abs(s.hold!.tip.length - 1) < 0.02, "\(s.hold!.tip.length)")
+        // Nothing was pressed in.
+        #expect(s.mesh!.makeMesh().positions.map(\.length).min()! > 0.9, "\(s.mesh!.makeMesh().positions.map(\.length).min()!)")
+        // Told to, it does go in.
+        s.steer(by: 50)
+        s.tick(time: 2)
+        #expect(s.hold!.tip.length < 0.9)
     }
 
     @Test func fromHighAboveDownComesCloserAndStaysLevel() {
