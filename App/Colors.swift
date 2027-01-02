@@ -47,28 +47,64 @@ struct SwatchGrid: View {
     let chosen: PointColor
     let finish: Finish?
     let chooseFinish: (Finish) -> Void
+    /// What it is made of. Nil where that can't be chosen.
+    var surface: SurfaceChoice?
     let choose: (PointColor) -> Void
     /// Called many times while the system's own picker is being dragged in.
     let tryOut: (PointColor) -> Void
 
     init(
-        chosen: PointColor, finish: Finish? = nil, choose: @escaping (PointColor) -> Void,
+        chosen: PointColor, finish: Finish? = nil, surface: SurfaceChoice? = nil, choose: @escaping (PointColor) -> Void,
         tryOut: ((PointColor) -> Void)? = nil, chooseFinish: @escaping (Finish) -> Void = { _ in }
     ) {
         self.chosen = chosen
         self.finish = finish
+        self.surface = surface
         self.choose = choose
         self.tryOut = tryOut ?? choose
         self.chooseFinish = chooseFinish
     }
 
     init(paint: Paint, choose: @escaping (Paint) -> Void) {
+        func changing(_ body: (inout Paint) -> Void) {
+            var new = paint
+            body(&new)
+            choose(new)
+        }
         self.init(
-            chosen: paint.color, finish: paint.finish, choose: { choose(Paint(color: $0, finish: paint.finish)) },
-            chooseFinish: { choose(Paint(color: paint.color, finish: $0)) })
+            chosen: paint.color, finish: paint.finish, choose: { c in changing { $0.color = c } },
+            chooseFinish: { f in changing { $0.finish = f } })
+        surface = SurfaceChoice(
+            pattern: paint.pattern, grain: paint.grain, choose: { p in changing { $0.take(p) } }, size: { g, _ in changing { $0.grain = g } })
     }
 
+    /// Kept while the app is open, since whoever is choosing surfaces usually wants the next one too.
+    private static var lastShowedSurfaces = false
+    @State private var showsSurfaces = Self.lastShowedSurfaces
+
     var body: some View {
+        VStack(spacing: 12) {
+            if let surface {
+                Picker("What to choose", selection: $showsSurfaces) {
+                    Text("Color").tag(false)
+                    Text("Surface").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("color-or-surface")
+                if showsSurfaces { SurfaceGrid(surface: surface) } else { colors }
+            } else {
+                colors
+            }
+            if let finish { finishes(finish) }
+        }
+        .onChange(of: showsSurfaces) { Self.lastShowedSurfaces = showsSurfaces }
+        .padding(14)
+        .frame(width: 5 * 52 + 20)
+        .presentationCompactAdaptation(.popover)
+        .preferredColorScheme(.dark)
+    }
+
+    private var colors: some View {
         VStack(spacing: 12) {
             grid
             HStack {
@@ -79,17 +115,12 @@ struct SwatchGrid: View {
                     .accessibilityIdentifier("any color")
             }
             .padding(.horizontal, 4)
-            if let finish { finishes(finish) }
         }
-        .padding(14)
-        .frame(width: 5 * 52 + 20)
-        .presentationCompactAdaptation(.popover)
-        .preferredColorScheme(.dark)
     }
 
     /// The same color with each finish, on a little ball.
     private func finishes(_ finish: Finish) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             ForEach(Finish.allCases, id: \.self) { each in
                 let isChosen = each == finish
                 Button { chooseFinish(each) } label: {
@@ -97,11 +128,12 @@ struct SwatchGrid: View {
                         FinishBall(finish: each, color: Color(chosen))
                             .padding(isChosen ? 4 : 1)
                             .overlay { if isChosen { Circle().strokeBorder(.white, lineWidth: 2.5) } }
-                            .frame(width: 44, height: 44)
+                            .frame(width: 38, height: 44)
                         Text(each.rawValue.capitalized)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.white.opacity(isChosen ? 1 : 0.7))
                     }
+                    .frame(maxWidth: .infinity)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -133,6 +165,84 @@ struct SwatchGrid: View {
     }
 }
 
+/// What a shape is made of, and ways to change that.
+struct SurfaceChoice {
+    var pattern: Pattern
+    var grain: UInt8
+    var choose: (Pattern) -> Void
+    /// Told whether the slider is still being dragged.
+    var size: (UInt8, Bool) -> Void
+}
+
+/// Stone, brick, wood and so on, each with a picture of it.
+private struct SurfaceGrid: View {
+    let surface: SurfaceChoice
+
+    var body: some View {
+        VStack(spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(57), spacing: 8), count: 4), spacing: 8) {
+                ForEach(Pattern.allCases, id: \.self) { each in
+                    let isChosen = each == surface.pattern
+                    Button { surface.choose(each) } label: {
+                        VStack(spacing: 3) {
+                            Image("surface-\(each)")
+                                .resizable()
+                                .frame(width: 54, height: 46)
+                                .clipShape(.rect(cornerRadius: 11))
+                                .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(.white.opacity(isChosen ? 1 : 0.15), lineWidth: isChosen ? 2.5 : 1) }
+                            Text(each.title)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(isChosen ? 1 : 0.75))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(each.title)
+                    .accessibilityAddTraits(isChosen ? .isSelected : [])
+                    .accessibilityIdentifier("surface-\(each)")
+                }
+            }
+            HStack(spacing: 10) {
+                Image(systemName: "square.grid.4x3.fill").font(.system(size: 12))
+                Slider(
+                    value: Binding(get: { Double(surface.grain) }, set: { surface.size(UInt8($0), true) }),
+                    in: Double(Pattern.usualGrain) - 36...Double(Pattern.usualGrain) + 36
+                ) { Text("How big the pieces are") } onEditingChanged: { if !$0 { surface.size(surface.grain, false) } }
+                    .accessibilityIdentifier("surface-size")
+                Image(systemName: "square.grid.2x2.fill").font(.system(size: 17))
+            }
+            .foregroundStyle(.white.opacity(0.7))
+            .opacity(surface.pattern == .plain ? 0.3 : 1)
+            .disabled(surface.pattern == .plain)
+        }
+    }
+}
+
+extension Pattern {
+    var title: String {
+        switch self {
+        case .plain: "Plain"
+        case .stone: "Rock"
+        case .blocks: "Stones"
+        case .mossy: "Mossy"
+        case .bricks: "Bricks"
+        case .marble: "Marble"
+        case .wood: "Wood"
+        case .planks: "Planks"
+        case .tiles: "Tiles"
+        case .checks: "Checks"
+        case .shingles: "Shingles"
+        case .cloth: "Cloth"
+        case .brocade: "Brocade"
+        case .hammered: "Hammered"
+        case .ground: "Ground"
+        case .cracked: "Cracked"
+        }
+    }
+}
+
 /// How a finish looks, drawn small.
 private struct FinishBall: View {
     let finish: Finish
@@ -145,10 +255,14 @@ private struct FinishBall: View {
         case .shiny: (9, 0.95)
         case .metal: (14, 0.9)
         case .glass: (9, 0.95)
+        case .glow: (20, 0.9)
         }
         ZStack {
             Circle().fill(color.opacity(finish == .glass ? 0.3 : 1))
-            if finish == .metal {
+            if finish == .glow {
+                // Nothing of it is in the shade.
+                Circle().fill(.white.opacity(0.18))
+            } else if finish == .metal {
                 Circle().fill(LinearGradient(
                     colors: [.white.opacity(0.55), .clear, .black.opacity(0.65), .white.opacity(0.2)],
                     startPoint: .top, endPoint: .bottom))
@@ -158,7 +272,8 @@ private struct FinishBall: View {
                     startRadius: 8, endRadius: 34))
             }
             Circle().fill(.white.opacity(strength)).frame(width: size, height: size)
-                .blur(radius: finish == .clay ? 6 : finish == .satin ? 4 : 1).offset(x: -7, y: -9)
+                .blur(radius: finish == .clay || finish == .glow ? 6 : finish == .satin ? 4 : 1)
+                .offset(x: finish == .glow ? 0 : -7, y: finish == .glow ? 0 : -9)
             if finish == .glass { Circle().strokeBorder(color, lineWidth: 2) }
         }
         .clipShape(.circle)

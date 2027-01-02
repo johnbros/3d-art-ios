@@ -41,6 +41,8 @@ public struct Shine: Equatable, Sendable {
     public var color: Vec3
     /// How big what shines is, which decides how soft its shadows are.
     public var size: Float
+    /// How far the light can be seen in the air around it. 0 for a lamp, which isn't there to be seen.
+    public var halo: Float = 0
 }
 
 extension SculptSession {
@@ -73,9 +75,9 @@ extension SculptSession {
                 let scale = m.transformVector(Vec3(1, 1, 1).normalized()).length
                 for glow in glows {
                     // A flame lights a table, and a moon a whole landscape.
-                    let size = glow.radius * scale, reach = size * 7
+                    let size = glow.radius * scale, reach = size * 8
                     let most = max(glow.color.x, glow.color.y, glow.color.z, 0.05)
-                    rest.append(Shine(place: m.transformPoint(glow.center), color: glow.color / most * (reach * reach), size: size * 0.5))
+                    rest.append(Shine(place: m.transformPoint(glow.center), color: glow.color / most * (reach * reach), size: size * 0.5, halo: size * 5))
                 }
             }
         }

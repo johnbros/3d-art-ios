@@ -59,6 +59,19 @@ final class Studio {
     private(set) var canJoin = false
     /// How many shapes are chosen to join with the one in hand. Nil when not joining.
     private(set) var joinCount: Int?
+    /// Whether they stay as they are, rather than melting into one piece of clay.
+    private(set) var isKeepingTogether = false
+    private(set) var canTakeApart = false
+    /// The row or ring the picked shape stands in.
+    private(set) var repeats: Repeats?
+    private(set) var canRepeat = false
+    /// Where to take hold to spread them out, and where that starts.
+    private(set) var spread: Spread?
+
+    struct Spread: Equatable {
+        var from: Vec2
+        var knob: Vec2
+    }
     private(set) var activeName = ""
     private(set) var handles: [Handle] = []
     /// What the shape in hand has clicked into line with.
@@ -193,6 +206,8 @@ final class Studio {
     }
     @ObservationIgnored private var explainedPaints: Set<PaintTool> = [.brush]
     private(set) var finish = Finish.clay
+    private(set) var pattern = Pattern.plain
+    private(set) var grain = Pattern.usualGrain
 
     // Making things move.
     var animateTool = AnimateTool.move {
@@ -678,10 +693,16 @@ final class Studio {
         update(\.isMoving, session.isMoving)
         update(\.canJoin, session.canJoin)
         update(\.joinCount, session.joining?.count)
+        update(\.canTakeApart, session.canTakeApart)
+        update(\.repeats, mode == .shapes && session.isPicked ? session.repeats : nil)
+        update(\.canRepeat, session.canRepeat)
+        update(\.spread, session.spreadKnob.flatMap { knob in session.spreadStart.map { Spread(from: $0, knob: knob) } })
         update(\.activeName, session.activeObject?.name ?? "")
         update(\.mirror, session.mirror)
         update(\.color, session.color)
         update(\.finish, session.finish)
+        update(\.pattern, session.pattern)
+        update(\.grain, session.grain)
         if paint != session.paint { paint = session.paint }
         if mode == .paint, paintTool == .soften, session.practiced.contains(.paint), session.isStroking { learn(.soften) }
         update(\.isKeptStill, session.isPicked && session.mode == .shapes && session.isKeptStill)
@@ -870,7 +891,7 @@ final class Studio {
     func add(_ shape: StartingShape) {
         work {
             // A scene holds many things, so each starts lighter. Finer adds detail to any of them.
-            let mesh = await Self.make(shape, detail: self.isScene ? 36 : 90)
+            let mesh = await Self.make(shape, detail: self.isScene ? 24 : 90)
             self.session.add(shape, mesh: mesh)
             self.learn(.addShape)
         }
@@ -911,6 +932,16 @@ final class Studio {
     /// Covers all of the picked shape with a color, a finish, or both.
     func paint(color: PointColor? = nil, finish: Finish? = nil, isTrial: Bool = false) {
         command { $0.paintActive(color: color, finish: finish, isTrial: isTrial) }
+    }
+
+    /// What the picked shape is made of.
+    var surface: SurfaceChoice {
+        SurfaceChoice(pattern: pattern, grain: grain) { pattern in
+            self.command { $0.makeActive(of: pattern) }
+        } size: { grain, isTrial in
+            guard grain != self.grain || !isTrial else { return }
+            self.command { $0.paintActive(color: nil, grain: grain, isTrial: true) }
+        }
     }
 
     func keepStill(_ isOn: Bool) {
@@ -959,17 +990,70 @@ final class Studio {
         }
     }
 
+    func repeatInRow() {
+        guard command({ $0.repeatInRow() }) else { return }
+        explainRepeats()
+    }
+
+    func repeatInRing() {
+        guard command({ $0.repeatInRing() }) else { return }
+        explainRepeats()
+    }
+
+    /// A lesson says what to do itself.
+    var isInLesson: Bool { false }
+    @ObservationIgnored private var hasExplainedRepeats = false
+    private func explainRepeats() {
+        guard !hasExplainedRepeats, !isInLesson else { return }
+        hasExplainedRepeats = true
+        tell("Drag the orange knob to spread them out. Change one and they all change.", for: 6)
+    }
+
+    func setRepeatCount(_ count: Int) { command { $0.setRepeatCount(count) } }
+    func setUneven(_ isOn: Bool) { command { $0.setUneven(isOn) } }
+    func shuffle() { command { $0.throwDice() } }
+    func splitUp() {
+        guard command({ $0.splitUp() }) else { return }
+        tell("Each is a shape of its own now")
+    }
+
+    func takeApart() {
+        let count = session.activeObject?.parts?.count ?? 0
+        guard command({ $0.takeApart() }) else { return }
+        tell("\(count) shapes of their own again")
+    }
+
     func deleteActive() {
         let name = session.activeObject?.name ?? "It"
         guard command({ $0.deleteActive() }) else { return }
         tell("\(name) is gone. Undo brings it back.")
     }
 
-    func beginJoining() { command { $0.beginJoining() } }
+    func beginJoining(keepingTogether: Bool = false) {
+        isKeepingTogether = keepingTogether
+        command { $0.beginJoining(isTogether: keepingTogether) }
+    }
     func cancelJoining() { command { $0.cancelJoining() } }
+
+    /// Makes the chosen shapes one thing that moves as one, each as it was.
+    private func keepTogether() {
+        guard let plan = session.planTogether() else { return }
+        work {
+            guard self.session.finishTogether(plan, with: await Self.build(plan)) else {
+                self.tell("Something changed meanwhile. Try again.")
+                return
+            }
+            if !self.isInLesson { self.tell("They move as one now. Join, then Take apart, splits them up again.", for: 5) }
+        }
+    }
+
+    @concurrent nonisolated private static func build(_ plan: SculptSession.TogetherPlan) async -> SculptSession.TogetherPlan.Built {
+        plan.build()
+    }
 
     /// Makes the chosen shapes one piece of clay.
     func join() {
+        if isKeepingTogether { return keepTogether() }
         guard let plan = session.planJoin() else { return }
         let losesMotion = session.joiningLosesMotion(plan)
         work {

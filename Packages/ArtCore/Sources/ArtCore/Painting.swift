@@ -31,9 +31,21 @@ public enum Finish: String, CaseIterable, Codable, Sendable {
 public struct Paint: Equatable, Sendable {
     public var color: PointColor
     public var finish: Finish
+    /// What it is made of, and how big the pieces of that are.
+    public var pattern: Pattern
+    public var grain: UInt8
 
-    public init(color: PointColor, finish: Finish = .clay) {
-        self.color = color; self.finish = finish
+    public init(color: PointColor, finish: Finish = .clay, pattern: Pattern = .plain, grain: UInt8 = Pattern.usualGrain) {
+        self.color = color; self.finish = finish; self.pattern = pattern; self.grain = grain
+    }
+}
+
+extension Paint {
+    /// Changes what it is made of. The finish and the color come along, unless they were chosen.
+    public mutating func take(_ new: Pattern) {
+        if finish == pattern.usualFinish { finish = new.usualFinish }
+        if color == pattern.usualColor ?? Mesh.clayColor { color = new.usualColor ?? Mesh.clayColor }
+        pattern = new
     }
 }
 
@@ -66,7 +78,7 @@ extension SculptStroke {
     func lay(_ paint: Paint) {
         // Light strokes build up slowly. At full strength one pass covers.
         let s = brush.strength * brush.strength * brush.strength
-        let goal = paint.finish.surface
+        let goal = paint.finish.surface, pattern = paint.pattern.along(mesh.bounds.size)
         mesh.colors.withUnsafeMutableBufferPointer { colors in
             mesh.surfaces.withUnsafeMutableBufferPointer { surfaces in
                 for (i, v) in points.enumerated() {
@@ -79,6 +91,7 @@ extension SculptStroke {
                     surfaces[v].metallic = surfaces[v].metallic.moved(toward: goal.metallic, by: w)
                     surfaces[v].clearness = surfaces[v].clearness.moved(toward: goal.clearness, by: w)
                     surfaces[v].glow = surfaces[v].glow.moved(toward: goal.glow, by: w)
+                    if w > 0.3 { (surfaces[v].pattern, surfaces[v].grain) = (pattern, paint.grain) }
                 }
             }
         }
@@ -90,12 +103,12 @@ extension SculptStroke {
         new.reserveCapacity(points.count)
         for (i, v) in points.enumerated() {
             let around = mesh.neighbors[Int(v)]
-            var sum = Vec4.zero, rough: Float = 0, metal: Float = 0, clear: Float = 0, glow: Float = 0
+            var sum = Vec4.zero, rough: Float = 0, metal: Float = 0, clear: Float = 0, glow: Float = 0, wear: Float = 0
             for u in around {
                 let c = mesh.colors[Int(u)], s = mesh.surfaces[Int(u)]
                 sum += Vec4(Float(c.x), Float(c.y), Float(c.z), Float(c.w))
                 rough += Float(s.roughness); metal += Float(s.metallic); clear += Float(s.clearness)
-                glow += Float(s.glow)
+                glow += Float(s.glow); wear += Float(s.wear)
             }
             var c = mesh.colors[Int(v)], s = mesh.surfaces[Int(v)]
             if !around.isEmpty {
@@ -109,6 +122,7 @@ extension SculptStroke {
                 s.metallic = toward(s.metallic, metal * n)
                 s.clearness = toward(s.clearness, clear * n)
                 s.glow = toward(s.glow, glow * n)
+                s.wear = toward(s.wear, wear * n)
             }
             new.append((c, s))
         }
@@ -143,14 +157,25 @@ extension Mesh {
 }
 
 extension SculptMesh {
-    func filling(with paint: Paint) -> SculptDelta { filling(color: paint.color, finish: paint.finish) }
+    private func box(_ points: Set<UInt32>) -> Bounds {
+        var b = Bounds.empty
+        for v in points { b.add(positions[Int(v)]) }
+        return b
+    }
+
+    func filling(with paint: Paint) -> SculptDelta {
+        filling(color: paint.color, finish: paint.finish, pattern: paint.pattern, grain: paint.grain)
+    }
 
     /// What it takes to cover the whole mesh, except where it is protected. What isn't given
     /// stays as it is.
     ///
     /// - Parameter only: some of the points, or nil for all.
-    func filling(color: PointColor?, finish: Finish?, only: Set<UInt32>? = nil) -> SculptDelta {
-        let goal = finish?.surface
+    func filling(
+        color: PointColor?, finish: Finish?, pattern: Pattern? = nil, grain: UInt8? = nil, only: Set<UInt32>? = nil
+    ) -> SculptDelta {
+        let goal = finish?.surface, size = only.map(box).map(\.size) ?? bounds.size
+        let along = pattern?.along(size)
         return SculptDelta(pieces: chunks.indices.map { c in
             var piece = SculptDelta.Piece(chunk: c)
             func isIn(_ v: Int) -> Bool { only?.contains(UInt32(v)) ?? true }
@@ -160,8 +185,13 @@ extension SculptMesh {
             }
             piece.surfaces = chunks[c].points.map { v in
                 var s = surfaces[v]
-                guard let goal, isIn(v) else { return s }
+                guard isIn(v) else { return s }
                 let w = 1 - Float(s.mask) / 255
+                if w > 0.5 {
+                    if let along { s.pattern = along }
+                    if let grain, s.pattern != 0 { s.grain = grain }
+                }
+                guard let goal else { return s }
                 s.roughness = s.roughness.moved(toward: goal.roughness, by: w)
                 s.metallic = s.metallic.moved(toward: goal.metallic, by: w)
                 s.clearness = s.clearness.moved(toward: goal.clearness, by: w)
@@ -181,7 +211,10 @@ extension SculptMesh {
                 if d < best?.0 ?? .infinity { best = (d, v) }
             }
         }
-        return best.map { Paint(color: colors[$0.1], finish: Finish(surfaces[$0.1])) }
+        return best.map { best in
+            let s = surfaces[best.1]
+            return Paint(color: colors[best.1], finish: Finish(s), pattern: Pattern(s), grain: s.pattern == 0 ? Pattern.usualGrain : s.grain)
+        }
     }
 }
 
@@ -194,7 +227,7 @@ extension SculptSession {
         activeCopy = hit.copy
         // What is put together is colored part by part.
         let part = activeObject?.parts == nil ? nil : document.meshes[hit.object]?.shell(at: hit.local.position)
-        paintActive(color: paint.color, finish: paint.finish, only: part)
+        paintActive(color: paint.color, finish: paint.finish, pattern: paint.pattern, grain: paint.grain, only: part)
         practiced.insert(.paint)
     }
 
@@ -207,21 +240,26 @@ extension SculptSession {
     }
 
     /// Gives all of the active object a color and finish, except for what is protected.
-    public func paintActive(_ paint: Paint) { paintActive(color: paint.color, finish: paint.finish) }
+    public func paintActive(_ paint: Paint) {
+        paintActive(color: paint.color, finish: paint.finish, pattern: paint.pattern, grain: paint.grain)
+    }
 
     /// The same with only a color, which keeps what is shiny shiny, or only a finish, which
     /// keeps every color.
     ///
     /// - Parameter isTrial: one of many while someone is still choosing. Each takes the place of
     ///   the one before it, so together they are one step to undo.
-    public func paintActive(color: PointColor?, finish newFinish: Finish? = nil, only: Set<UInt32>? = nil, isTrial: Bool = false) {
+    public func paintActive(
+        color: PointColor?, finish newFinish: Finish? = nil, pattern newPattern: Pattern? = nil, grain: UInt8? = nil,
+        only: Set<UInt32>? = nil, isTrial: Bool = false
+    ) {
         finishTouch()
         if isTrial, let last = trial, last.object == activeID, last.revision == document.revision { document.undo() }
         trial = nil
         let steps = document.stepCount
         defer { if isTrial, document.stepCount > steps { trial = (activeID, document.revision) } }
         guard let mesh, activeObject?.light == nil else { return }
-        if case .drawing(var drawing)? = activeObject?.content, newFinish ?? .clay == .clay, finish == .clay {
+        if case .drawing(var drawing)? = activeObject?.content, newFinish ?? .clay == .clay, finish == .clay, newPattern ?? .plain == .plain {
             guard let color, drawing.lines.contains(where: { $0.color != color }) else { return }
             for i in drawing.lines.indices { drawing.lines[i].color = color }
             var scene = document.scene
@@ -229,7 +267,7 @@ extension SculptSession {
             document.perform(.group([.mesh(activeID, SculptMesh(drawing.makeMesh())), .scene(scene)]))
             return
         }
-        let delta = mesh.filling(color: color, finish: newFinish, only: only)
+        let delta = mesh.filling(color: color, finish: newFinish, pattern: newPattern, grain: grain, only: only)
         guard zip(mesh.chunks, delta.pieces).contains(where: { chunk, piece in
             !mesh.colors[chunk.points].elementsEqual(piece.colors!)
                 || !mesh.surfaces[chunk.points].elementsEqual(piece.surfaces!)
@@ -243,6 +281,16 @@ extension SculptSession {
         document.perform(.sculpt(activeID, delta))
     }
 
+    /// Makes all of the active object of something: its surface, and the finish and color that go with
+    /// it where nobody has chosen others.
+    public func makeActive(of pattern: Pattern) {
+        var paint = Paint(color: color, finish: finish, pattern: self.pattern, grain: grain)
+        paint.take(pattern)
+        paintActive(paint)
+    }
+
     /// The finish most of the active object has.
     public var finish: Finish { Finish(mesh?.surfaces.first ?? .clay) }
+    public var pattern: Pattern { Pattern(mesh?.surfaces.first ?? .clay) }
+    public var grain: UInt8 { mesh?.surfaces.first.flatMap { $0.pattern == 0 ? nil : $0.grain } ?? Pattern.usualGrain }
 }

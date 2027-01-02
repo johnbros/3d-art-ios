@@ -260,12 +260,23 @@ extension SculptSession {
     }
 
     /// Where to take hold to spread a row or a ring, on screen.
-    var spreadKnob: Vec2? {
+    public var spreadKnob: Vec2? {
         guard mode == .shapes, isPicked, tool == .move, joining == nil, !isKeptStill, let end = farthestCopy,
             let p = camera.project(end.middle, viewport), p.x > 8, p.x < viewport.size.x - 8, p.y > viewport.topInset + 8,
-            p.y < viewport.size.y - viewport.bottomInset - 50
+            p.y < lowestHandle - 20
         else { return nil }
         return p
+    }
+
+    /// Where that way of spreading starts, on screen: at the first of a row, or the middle of a ring.
+    public var spreadStart: Vec2? {
+        guard let object = activeObject, let repeats = object.repeats, let b = mesh?.bounds else { return nil }
+        var p = object.transform.matrix.transformPoint(b.center)
+        if case .ring(let way) = repeats.way {
+            let c = object.transform.position + way
+            p = Vec3(c.x, p.y, c.z)
+        }
+        return camera.project(isOnTwin && document.scene.isPair(object.id) ? p.mirroredX : p, viewport)
     }
 
     func beginSpreading(_ finger: Vec2) {

@@ -60,6 +60,12 @@ public struct Mat4: Equatable, Sendable {
         return Vec3(r.x, r.y, r.z)
     }
 
+    /// How many times longer things get, on the whole.
+    var stretch: Float {
+        let a = Vec3(c0.x, c0.y, c0.z), b = Vec3(c1.x, c1.y, c1.z), c = Vec3(c2.x, c2.y, c2.z)
+        return cbrt(abs(a.cross(b).dot(c)))
+    }
+
     /// Whether it turns things inside out, as a mirror does.
     public var isReflection: Bool {
         Vec3(c0.x, c0.y, c0.z).dot(Vec3(c1.x, c1.y, c1.z).cross(Vec3(c2.x, c2.y, c2.z))) < 0

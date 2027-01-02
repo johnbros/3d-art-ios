@@ -17,6 +17,7 @@ color Dark brown
 touch 0.1879 0.4434
 has -3.400 1.510 0.100 3.400 1.500 1.000
 tap copy
+item One more
 wait 1
 look Front
 look Front

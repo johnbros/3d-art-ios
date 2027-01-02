@@ -11,10 +11,20 @@ public struct PointSurface: Equatable, Sendable {
     public var clearness: UInt8
     /// 255 shines by itself, and lights what is around it in a scene.
     public var glow: UInt8
+    /// What it is made of: one of `Pattern`, by number.
+    public var pattern: UInt8
+    /// How big its stones, bricks or planks are. See `Pattern.size(_:)`.
+    public var grain: UInt8
+    /// How worn and dirty it is.
+    public var wear: UInt8
 
-    public init(roughness: UInt8 = 150, metallic: UInt8 = 0, mask: UInt8 = 0, clearness: UInt8 = 0, glow: UInt8 = 0) {
+    public init(
+        roughness: UInt8 = 150, metallic: UInt8 = 0, mask: UInt8 = 0, clearness: UInt8 = 0, glow: UInt8 = 0, pattern: UInt8 = 0,
+        grain: UInt8 = 0, wear: UInt8 = 0
+    ) {
         self.roughness = roughness; self.metallic = metallic
         self.mask = mask; self.clearness = clearness; self.glow = glow
+        self.pattern = pattern; self.grain = grain; self.wear = wear
     }
 
     public static let clay = PointSurface()

@@ -19,6 +19,7 @@ public struct Lineup: Equatable, Sendable {
 struct Neighbor {
     var name: String
     var box: Bounds
+    var isLocked = false
 }
 
 extension SculptSession {
@@ -45,9 +46,10 @@ extension SculptSession {
         document.scene.objects.flatMap { object -> [Neighbor] in
             guard object.id != id, object.isVisible, object.light == nil, document.meshes[object.id] != nil else { return [] }
             let all = (0..<(object.repeats?.count ?? 1)).map { copy in
-                Neighbor(name: object.name, box: extent(object.id, object.repeats?.transform(copy, of: object.transform) ?? object.transform))
+                Neighbor(name: object.name, box: extent(object.id, object.repeats?.transform(copy, of: object.transform) ?? object.transform),
+                    isLocked: object.isLocked)
             }
-            return all + (document.scene.isPair(object.id) ? all.map { Neighbor(name: $0.name, box: $0.box.mirroredX) } : [])
+            return all + (document.scene.isPair(object.id) ? all.map { Neighbor(name: $0.name, box: $0.box.mirroredX, isLocked: $0.isLocked) } : [])
         }
     }
 

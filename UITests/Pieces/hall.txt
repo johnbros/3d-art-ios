@@ -81,10 +81,12 @@ drag 0.9204 0.2403 0.7338 0.2903
 touch 0.5192 0.4573
 has -1.401 1.260 -2.302 0.281 1.250 0.280
 tap join
+item Melt into one
 wait 1
 tap join-now
 wait 3
 tap copy
+item One more
 wait 1
 look Side
 look Side
@@ -93,6 +95,7 @@ look Front
 drag 0.6225 0.5000 0.8261 0.5000
 is 2.800 0.000 0.000 1.000 1.000 1.000
 tap copy
+item One more
 wait 1
 look Side
 look Side
@@ -103,6 +106,7 @@ look Front
 drag 0.9254 0.5001 0.5208 0.5001
 is -0.001 0.000 2.901 1.000 1.000 1.000
 tap copy
+item One more
 wait 1
 look Side
 look Side
@@ -172,6 +176,7 @@ look Front
 drag 0.6002 0.5581 0.8805 0.5581
 is 1.900 0.138 1.000 0.200 0.151 0.240
 tap copy
+item One more
 wait 1
 look Side
 look Side

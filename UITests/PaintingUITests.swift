@@ -59,6 +59,7 @@ final class PaintingUITests: XCTestCase {
         sleep(1)
         keepPicture("p6 metal")
         app.buttons["copy"].tap()
+        menuItem("One more", app).tap()
         sleep(1)
         choose("Sky", finish: "glass")
         sleep(1)

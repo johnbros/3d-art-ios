@@ -233,7 +233,7 @@ import Testing
     }
 
     @Test func packedPointsMatchTheShaderLayout() {
-        #expect(MemoryLayout<PackedVertex>.size == 28 && MemoryLayout<PackedVertex>.stride == 28)
+        #expect(MemoryLayout<PackedVertex>.size == 32 && MemoryLayout<PackedVertex>.stride == 32)
         #expect(MemoryLayout<PackedVertex>.offset(of: \.nx) == 12)
         #expect(MemoryLayout<PackedVertex>.offset(of: \.color) == 20)
         #expect(MemoryLayout<PackedVertex>.offset(of: \.roughness) == 24)

@@ -408,7 +408,8 @@ extension PointSurface {
         func mid(_ x: UInt8, _ y: UInt8) -> UInt8 { UInt8((Int(x) + Int(y) + 1) / 2) }
         return PointSurface(
             roughness: mid(a.roughness, b.roughness), metallic: mid(a.metallic, b.metallic),
-            mask: mid(a.mask, b.mask), clearness: mid(a.clearness, b.clearness), glow: mid(a.glow, b.glow))
+            mask: mid(a.mask, b.mask), clearness: mid(a.clearness, b.clearness), glow: mid(a.glow, b.glow),
+            pattern: a.pattern, grain: a.grain, wear: mid(a.wear, b.wear))
     }
 }
 

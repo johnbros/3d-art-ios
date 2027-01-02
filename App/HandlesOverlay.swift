@@ -8,7 +8,7 @@ struct HandlesOverlay: View {
 
     var body: some View {
         let handles = studio.handles, held = studio.session.heldHandle
-        let guides = studio.guides, ground = studio.groundLine
+        let guides = studio.guides, ground = studio.groundLine, spread = studio.spread
         SwiftUI.Canvas { context, size in
             if let ground {
                 // Seen exactly from the side, the floor itself is too thin to see.
@@ -25,6 +25,7 @@ struct HandlesOverlay: View {
                 case .arrow, .stretch: drawGrip(handle, in: &context)
                 }
             }
+            if let spread, held == nil { drawSpread(spread, in: &context) }
         }
         .accessibilityHidden(true)
     }
@@ -81,6 +82,32 @@ struct HandlesOverlay: View {
             layer.stroke(
                 mark, with: .color(.black.opacity(0.75)),
                 style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+        }
+    }
+
+    /// What a row or a ring is spread out by.
+    private func drawSpread(_ spread: Studio.Spread, in context: inout GraphicsContext) {
+        let knob = point(spread.knob), from = point(spread.from), way = spread.knob - spread.from
+        var line = Path()
+        line.move(to: from)
+        line.addLine(to: knob)
+        context.stroke(
+            line, with: .color(.orange.opacity(0.7)), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [2, 7]))
+        context.drawLayer { layer in
+            layer.addFilter(.shadow(color: .black.opacity(0.45), radius: 4, y: 1))
+            layer.fill(Path(ellipseIn: CGRect(x: knob.x - 17, y: knob.y - 17, width: 34, height: 34)), with: .color(.orange))
+        }
+        context.drawLayer { layer in
+            layer.translateBy(x: knob.x, y: knob.y)
+            layer.rotate(by: Angle(radians: way.length > 1 ? Double(atan2(way.y, way.x)) : 0))
+            var mark = Path()
+            for side in [CGFloat(1), -1] {
+                mark.move(to: CGPoint(x: 4 * side, y: -5))
+                mark.addLine(to: CGPoint(x: 9 * side, y: 0))
+                mark.addLine(to: CGPoint(x: 4 * side, y: 5))
+            }
+            layer.stroke(
+                mark, with: .color(.black.opacity(0.8)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
         }
     }
 

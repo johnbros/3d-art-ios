@@ -314,13 +314,55 @@ import Testing
     @Test func glowIsSavedAndOldFilesStayTheSame() throws {
         var mesh = StartingShape.ball.makeMesh(detail: 4)
         let plain = MeshFile.encode(mesh)
-        #expect(!plain.contains("glow".data(using: .utf8)!))
+        #expect(!plain.contains("surface2".data(using: .utf8)!))
         #expect(try MeshFile.decode(plain) == mesh)
         mesh.surfaces[3].glow = 200
+        (mesh.surfaces[5].pattern, mesh.surfaces[5].grain) = (Pattern.bricks.rawValue, 77)
         #expect(try MeshFile.decode(MeshFile.encode(mesh)) == mesh)
     }
 }
 
 extension Data {
     fileprivate func contains(_ other: Data) -> Bool { range(of: other) != nil }
+}
+
+@Suite struct PatternTests {
+    @Test func everySurfaceStaysWithinReason() {
+        for p in Pattern.allCases {
+            var seen = Set<Int>()
+            for i in 0..<400 {
+                let q = Vec3(Float(i % 7) * 0.71, Float(i % 11) * 0.37, Float(i) * 0.113)
+                for n in [Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(0.6, 0, 0.8)] {
+                    let look = p.look(at: q, facing: n, up: n.y)
+                    #expect(look.tint.min() >= 0 && look.tint.max() < 2 && look.share >= 0 && look.share <= 1, "\(p) \(look)")
+                    #expect(abs(p.lean(at: q, facing: n, up: n.y).length - 1) < 1e-3)
+                    seen.insert(Int(look.tint.x * 100))
+                }
+            }
+            #expect(p == .plain ? seen.count == 1 : seen.count > 5, "\(p)")
+        }
+    }
+
+    @Test func bricksGrowWithTheirWallAndWoodFollowsItsBoard() {
+        var mesh = StartingShape.block.makeMesh(detail: 3)
+        let wood = Pattern.wood.along(Vec3(4, 1, 1))
+        for i in mesh.surfaces.indices { (mesh.surfaces[i].pattern, mesh.surfaces[i].grain) = (wood, Pattern.grain(0.25)) }
+        let up = Transform(rotation: Quat(angle: .pi / 2, axis: Vec3(0, 0, 1)), scale: Vec3(repeating: 2))
+        let turned = mesh.transformed(by: up.matrix)
+        #expect(Pattern(turned.surfaces[0]) == .wood)
+        #expect(turned.surfaces[0].pattern >> 6 == 1)
+        #expect(abs(Pattern.size(turned.surfaces[0].grain) - 0.5) < 0.03)
+    }
+
+    @Test func choosingASurfaceBringsItsColorUnlessOneWasChosen() {
+        var paint = Paint(color: Mesh.clayColor)
+        paint.take(.bricks)
+        #expect(paint.color == Pattern.bricks.usualColor)
+        paint.take(.marble)
+        #expect(paint.color == Pattern.marble.usualColor && paint.finish == .shiny)
+        paint.color = PointColor(1, 2, 3, 255)
+        paint.finish = .glass
+        paint.take(.wood)
+        #expect(paint.color == PointColor(1, 2, 3, 255) && paint.finish == .glass)
+    }
 }

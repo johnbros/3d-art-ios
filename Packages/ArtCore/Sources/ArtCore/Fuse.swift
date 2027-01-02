@@ -74,6 +74,14 @@ extension Mesh {
         if matrix == .identity { return self }
         var out = self
         for i in positions.indices { out.positions[i] = matrix.transformPoint(positions[i]) }
+        // Bricks grow along with their wall.
+        if surfaces.contains(where: { $0.pattern != 0 }) {
+            let grown = Pattern.steps(for: matrix.stretch)
+            for i in surfaces.indices where surfaces[i].pattern != 0 {
+                out.surfaces[i].grain = UInt8(clamping: Int(surfaces[i].grain) + grown)
+                out.surfaces[i].pattern = Pattern.turned(surfaces[i].pattern, by: matrix)
+            }
+        }
         if matrix.isReflection {
             // The first corner stays first, so each face still splits into the same triangles.
             for f in 0..<faceCount {
@@ -679,7 +687,11 @@ extension PointSurface {
     static func blend(_ a: Self, _ b: Self, _ c: Self, _ w: Vec3) -> Self {
         func p(_ s: Self) -> PointColor { PointColor(s.roughness, s.metallic, s.mask, s.clearness) }
         let v = PointColor.blend(p(a), p(b), p(c), w)
+        // There is nothing between brick and wood, so the nearest one counts.
+        let most = w.x >= w.y && w.x >= w.z ? a : w.y >= w.z ? b : c
         let glow = Float(a.glow) * w.x + Float(b.glow) * w.y + Float(c.glow) * w.z
-        return Self(roughness: v.x, metallic: v.y, mask: v.z, clearness: v.w, glow: UInt8(clamp(glow + 0.5, 0, 255)))
+        return Self(roughness: v.x, metallic: v.y, mask: v.z, clearness: v.w, glow: UInt8(clamp(glow + 0.5, 0, 255)),
+            pattern: most.pattern, grain: most.grain,
+            wear: UInt8(clamp(Float(a.wear) * w.x + Float(b.wear) * w.y + Float(c.wear) * w.z + 0.5, 0, 255)))
     }
 }

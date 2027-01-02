@@ -60,6 +60,7 @@ final class ShapesUITests: XCTestCase {
         keepPicture("7 nose")
 
         app.buttons["join"].tap()
+        menuItem("Melt into one", app).tap()
         sleep(2)
         keepPicture("8 joining")
         app.buttons["join-now"].tap()

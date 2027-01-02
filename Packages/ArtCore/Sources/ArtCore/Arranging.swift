@@ -16,8 +16,6 @@ public struct Handle: Equatable, Sendable {
         case ring
         /// Stretches along one direction.
         case stretch
-        /// Spreads out a row or a ring.
-        case spread
     }
     public var kind: Kind
     /// 0, 1 or 2 for x, y and z.
@@ -72,6 +70,8 @@ struct LiveMove {
     /// The way the shape is turned relative to standing straight up.
     var lean = Quat.identity
     var isStuck = false
+    /// What it has hopped onto the middle of.
+    var perch: String?
     /// The height of what it stood on to begin with, so turning and sizing leave it there.
     var footing: Float?
     /// The plane a drag without a handle stays in, by the direction that never changes.
@@ -207,6 +207,14 @@ extension SculptSession {
         return activeMatrix.transformPoint(b.center)
     }
 
+    /// How far down the screen there is room for handles, above the rows of buttons that come up over
+    /// the tools.
+    var lowestHandle: Float {
+        let rows: Float = mode != .shapes ? 0
+            : (document.scene.floor != nil ? 1 : 0) + (toolInUse == .bend || activeObject?.repeats != nil ? 1 : 0)
+        return viewport.size.y - viewport.bottomInset - (rows == 0 ? 0 : 46 * rows - 10)
+    }
+
     /// Lamps are round and shine every way, so moving is all there is to do.
     private var toolInUse: MoveTool {
         activeObject?.light != nil ? .move : mode == .animate ? animateTool.moveTool ?? .move : tool
@@ -236,8 +244,7 @@ extension SculptSession {
 
         // The buttons for straight views lie over the lower edge of a place, and those for arches
         // over them.
-        let rows: Float = mode != .shapes ? 0 : (document.scene.floor != nil ? 1 : 0) + (toolInUse == .bend ? 1 : 0)
-        let low = viewport.size.y - viewport.bottomInset - (rows == 0 ? 0 : 46 * rows - 10)
+        let low = lowestHandle
 
         /// Nearer is down and to the left, the way a third direction is drawn on paper.
         func slanting(_ kind: Handle.Kind, _ axis: Int, toward direction: Vec3) -> Handle? {
@@ -732,7 +739,7 @@ extension SculptSession {
                 note("middle", isClose ? "" : nil, &m)
                 measure = isClose ? .middle : .stuck
             } else {
-                measure = .stuck
+                measure = m.perch.map { .lined(Lineup(kind: .middle, name: $0)) } ?? .stuck
             }
             if m.mayStand {
                 t.rotation = (m.lean * Quat(from: Vec3(0, 1, 0), to: normal)).normalized
@@ -748,7 +755,7 @@ extension SculptSession {
                     // Against a wall, it still stands on the floor if the finger points low.
                     let low = ground(under: m.object, t.position + offset(q))
                     t.position.y = max(t.position.y, t.position.y + low - bottom(m.object, t))
-                } else if isPlace, !m.isTwin {
+                } else if isPlace, !m.isTwin, m.perch == nil {
                     let step = roomBeside(m.object, t, middle: t.position + offset(q))
                     if step != .zero {
                         t.position += step
@@ -821,6 +828,10 @@ extension SculptSession {
 
     /// Where a shape being dragged comes to rest.
     private func restingPlace(under point: Vec2, _ half: Vec3, _ m: inout LiveMove) -> (position: Vec3, normal: Vec3)? {
+        let perch = perch(near: point, half, m)
+        m.perch = perch?.name
+        note("perch", perch?.name, &m)
+        if let perch { return (perch.place, Vec3(0, 1, 0)) }
         guard var hit = supportHit(camera.ray(through: point, viewport), skipping: m.object) else { return nil }
         guard let floor = m.before.floor, hit.object != Self.floorID else {
             return (hit.position, steadyNormal(around: point, hit, skipping: m.object))
@@ -844,6 +855,34 @@ extension SculptSession {
         note("leg", isCentered ? "" : nil, &m)
         return isCentered ? (Vec3(support.center.x, support.max.y, support.center.z), Vec3(0, 1, 0))
             : (hit.position, steadyNormal(around: point, hit, skipping: m.object))
+    }
+
+    /// The middle of the top of something, when the foot of what is dragged comes near it on screen.
+    ///
+    /// A finger is far too thick to put a flame on a candle. Near it is enough, and the thinner the
+    /// candle the farther off that may be.
+    private func perch(near point: Vec2, _ half: Vec3, _ m: LiveMove) -> (place: Vec3, name: String)? {
+        guard m.before.floor != nil, !m.isTwin else { return nil }
+        var best: (place: Vec3, name: String, off: Float)?
+        for other in m.neighbors where !other.isLocked {
+            let box = other.box, top = Vec3(box.center.x, box.max.y, box.center.z)
+            guard let at = camera.project(top, viewport) else { continue }
+            let wide = max(box.size.x, box.size.z), onScreen = wide / 2 / camera.worldPerPoint(at: top, viewport)
+            let off = (at - point).length
+            guard off < clamp(38 - 0.35 * onScreen, 11, 30), off < best?.off ?? .infinity else { continue }
+            // Only what can be seen, and not what is behind something.
+            let way = top - camera.position, far = way.length
+            if let hit = sceneHit(Ray(origin: camera.position, direction: way / far), skipping: m.object), hit.distance < far - wide * 0.8 { continue }
+            // A ring or a bowl has nothing in the middle of its top.
+            let drop = sceneHit(Ray(origin: top + Vec3(0, box.size.y * 0.01 + 1e-3, 0), direction: Vec3(0, -1, 0)), skipping: m.object)
+            let height = drop.map(\.position.y) ?? -.infinity
+            if height > box.max.y - box.size.y * 0.2 {
+                best = (Vec3(top.x, height, top.z), other.name, off)
+            } else if min(half.x, half.z) * 2 > wide * 0.6 {
+                best = (top, other.name, off)
+            }
+        }
+        return best.map { ($0.place, $0.name) }
     }
 
     /// The nearest thing that could hold a shape up: another shape, or the floor.
@@ -1220,6 +1259,11 @@ extension SculptSession {
         guard let first = document.meshes[a], let second = document.meshes[b],
             document.scene[a]?.isVisible == true
         else { return false }
+        // Long rows make for many pairs, and most of them are far apart.
+        func box(_ mesh: SculptMesh, _ m: Mat4) -> Bounds {
+            let b = mesh.bounds.transformed(by: m), hair = Vec3(repeating: b.radius * 0.02)
+            return Bounds(min: b.min - hair, max: b.max + hair)
+        }
         /// Whether any point of one mesh, pushed out by a hair, is inside the other.
         func reaches(_ mesh: SculptMesh, into other: SculptMesh, by matrix: Mat4) -> Bool {
             let box = other.bounds, hair = box.radius * 0.01
@@ -1231,8 +1275,10 @@ extension SculptSession {
             }
             return false
         }
+        let others = document.scene.places(of: b).map { ($0, box(second, $0)) }
         for m in document.scene.places(of: a) {
-            for n in document.scene.places(of: b) {
+            let here = box(first, m)
+            for (n, there) in others where here.intersects(there) {
                 if reaches(first, into: second, by: n.affineInverse * m)
                     || reaches(second, into: first, by: m.affineInverse * n)
                 { return true }

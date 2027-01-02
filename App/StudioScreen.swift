@@ -379,6 +379,8 @@ struct StudioScreen: View {
         case .angle(let a): "\(Int((a * 180 / .pi).rounded()))°"
         case .size(let s): "\(Int((s * 100).rounded()))%"
         case .middle: "In the middle"
+        case .spread: "Drag to spread them out"
+        case .sideBySide: "Side by side"
         case .stuck: studio.isScene ? "Resting here" : "Attached"
         case .nearer(let d): d == 0 ? "Drag for nearer or farther" : d > 0 ? "Nearer to you" : "Farther away"
         case .higher(let d): d == 0 ? "Drag for higher or lower" : d > 0 ? "Higher" : "Lower"
@@ -437,7 +439,11 @@ struct StudioScreen: View {
                             shapeTools
                                 .overlay(alignment: .topLeading) { if studio.isScene { views.offset(y: -46) } }
                                 .overlay(alignment: .topLeading) {
-                                    if studio.tool == .bend, studio.canBend { arches.offset(y: studio.isScene ? -92 : -46) }
+                                    if studio.tool == .bend, studio.canBend {
+                                        arches.offset(y: studio.isScene ? -92 : -46)
+                                    } else if let repeats = studio.repeats {
+                                        repeatBar(repeats).offset(y: studio.isScene ? -92 : -46)
+                                    }
                                 }
                                 .allowsHitTesting(!isAdding)
                         case .draw: pens
@@ -659,11 +665,11 @@ struct StudioScreen: View {
             action("Color", "paintpalette", isOn: studio.isPicked) { isColoring = true }
                 .popover(isPresented: $isColoring, arrowEdge: .bottom) { 
                     SwatchGrid(
-                        chosen: studio.color, finish: studio.finish, choose: { studio.paint(color: $0) },
+                        chosen: studio.color, finish: studio.finish, surface: studio.surface, choose: { studio.paint(color: $0) },
                         tryOut: { studio.paint(color: $0, isTrial: true) }, chooseFinish: { studio.paint(finish: $0) })
                 }
-            action("Copy", "plus.square.on.square", isOn: studio.isPicked, studio.copyActive)
-            action("Join", "link", isOn: studio.canJoin, studio.beginJoining)
+            copyMenu
+            joinMenu
             action("Delete", "trash", isOn: studio.isPicked, studio.deleteActive)
         }
         .buttonStyle(.plain)
@@ -679,6 +685,94 @@ struct StudioScreen: View {
             }
         }
         .disabled(!isOn)
+        .accessibilityIdentifier(title.lowercased())
+    }
+
+    /// Another one, or many at once.
+    private var copyMenu: some View {
+        Menu {
+            Button("One more", systemImage: "plus.square.on.square", action: studio.copyActive)
+            Section("Many at once") {
+                Button("In a row", systemImage: "ellipsis", action: studio.repeatInRow).disabled(!studio.canRepeat)
+                Button("In a circle", systemImage: "circle.dotted", action: studio.repeatInRing).disabled(!studio.canRepeat)
+            }
+        } label: {
+            ToolLabel(title: "Copy", isChosen: false, isOn: studio.isPicked, choice: choice) {
+                Image(systemName: "plus.square.on.square").font(.system(size: 18, weight: .medium))
+            }
+        }
+        .menuOrder(.fixed)
+        .disabled(!studio.isPicked)
+        .accessibilityIdentifier("copy")
+    }
+
+    private var joinMenu: some View {
+        let isOn = studio.canJoin || studio.canTakeApart
+        return Menu {
+            Button { studio.beginJoining(keepingTogether: true) } label: {
+                Text("Keep together")
+                Text("Moves as one thing. Every part stays as it is.")
+                Image(systemName: "link")
+            }
+            .disabled(!studio.canJoin)
+            Button { studio.beginJoining() } label: {
+                Text("Melt into one")
+                Text("One lump of clay, to sculpt across")
+                Image(systemName: "drop")
+            }
+            .disabled(!studio.canJoin)
+            if studio.canTakeApart {
+                Button("Take apart", systemImage: "square.split.2x2", action: studio.takeApart)
+            }
+        } label: {
+            ToolLabel(title: "Join", isChosen: false, isOn: isOn, choice: choice) {
+                Image(systemName: "link").font(.system(size: 18, weight: .medium))
+            }
+        }
+        .menuOrder(.fixed)
+        .disabled(!isOn)
+        .accessibilityIdentifier("join")
+    }
+
+    /// How many there are in a row or a circle, and how alike.
+    private func repeatBar(_ repeats: Repeats) -> some View {
+        HStack(spacing: 0) {
+            stepper("minus", "Fewer", isOn: repeats.count > 2) { studio.setRepeatCount(repeats.count - 1) }
+            Text("\(repeats.count)")
+                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                .frame(minWidth: 24)
+                .contentTransition(.numericText())
+                .accessibilityIdentifier("repeat-count")
+            stepper("plus", "More", isOn: repeats.count < Repeats.limit) { studio.setRepeatCount(repeats.count + 1) }
+            Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 20).padding(.horizontal, 3)
+            Button { studio.setUneven(!repeats.isUneven) } label: { Self.word("Uneven", isChosen: repeats.isUneven) }
+                .accessibilityAddTraits(repeats.isUneven ? .isSelected : [])
+                .accessibilityHint("Makes each a little different in size and turn.")
+                .accessibilityIdentifier("uneven")
+            if repeats.isUneven {
+                Button(action: studio.shuffle) { Self.word("Shuffle", isChosen: false) }.accessibilityIdentifier("shuffle")
+            }
+            Button(action: studio.splitUp) { Self.word("Split up", isChosen: false) }
+                .accessibilityHint("Makes each a shape of its own, so one alone can be changed.")
+                .accessibilityIdentifier("split-up")
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 5)
+        .glassEffect(.panel.interactive(), in: .capsule)
+        .sensoryFeedback(.selection, trigger: repeats.count)
+    }
+
+    private func stepper(_ symbol: String, _ title: String, isOn: Bool, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.orange.opacity(isOn ? 1 : 0.35))
+                .frame(width: 40, height: 38)
+                .contentShape(.rect)
+        }
+        .buttonRepeatBehavior(.enabled)
+        .disabled(!isOn)
+        .accessibilityLabel(title)
         .accessibilityIdentifier(title.lowercased())
     }
 
@@ -856,13 +950,15 @@ struct StudioScreen: View {
                 .foregroundStyle(.white.opacity(0.8))
                 .frame(height: 58)
                 .padding(.horizontal, 16)
-            Text(studio.joinCount == 0 ? "Tap shapes to join to \(studio.activeName)" : "Tap a shape to leave it out. You can undo this.")
+            Text(studio.joinCount == 0
+                ? "Tap what belongs with \(studio.activeName)"
+                : studio.isKeepingTogether ? "These become one thing. Tap one to leave it out." : "Tap a shape to leave it out. You can undo this.")
                 .font(.footnote)
                 .foregroundStyle(.white.opacity(0.75))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
             Button(action: studio.join) {
-                Text("Join")
+                Text(studio.isKeepingTogether ? "Keep" : "Melt")
                     .fontWeight(.semibold)
                     .foregroundStyle(.black)
                     .padding(.horizontal, 18)
@@ -966,7 +1062,7 @@ extension PaintTool {
         switch self {
         case .brush: "Brush: paint on the shape"
         case .soften: "Soften: rub where two colors meet to blend them"
-        case .fill: "Fill: tap a shape to color all of it"
+        case .fill: "Fill: tap a shape, or one part of it, to color all of that"
         case .pick: "Pick: touch a shape to take its color"
         }
     }

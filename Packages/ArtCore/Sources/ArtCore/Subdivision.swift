@@ -30,7 +30,7 @@ extension Mesh {
             middle /= Float(n)
             outPositions[faceStart + f] = middle
             outColors[faceStart + f] = PointColor(truncatingIfNeeded: (color &+ n / 2) / n)
-            outSurfaces[faceStart + f] = PointSurface(wide: (surface &+ n / 2) / n)
+            outSurfaces[faceStart + f] = PointSurface(wide: (surface &+ n / 2) / n, like: surfaces[Int(c.first!)])
             for v in c {
                 faceSum[Int(v)] += middle
                 faceTally[Int(v)] += 1
@@ -58,7 +58,7 @@ extension Mesh {
             edgeTally[a] += 1; edgeTally[b] += 1
             let color = SIMD4<UInt32>(truncatingIfNeeded: colors[a]) &+ SIMD4(truncatingIfNeeded: colors[b])
             outColors[edgeStart + e] = PointColor(truncatingIfNeeded: (color &+ 1) / 2)
-            outSurfaces[edgeStart + e] = PointSurface(wide: (surfaces[a].wide &+ surfaces[b].wide &+ 1) / 2)
+            outSurfaces[edgeStart + e] = PointSurface(wide: (surfaces[a].wide &+ surfaces[b].wide &+ 1) / 2, like: surfaces[a])
         }
 
         for v in 0..<pointCount {
@@ -94,13 +94,15 @@ extension Mesh {
 
 extension PointSurface {
     var wide: SIMD8<UInt32> {
-        SIMD8(UInt32(roughness), UInt32(metallic), UInt32(mask), UInt32(clearness), UInt32(glow), 0, 0, 0)
+        SIMD8(UInt32(roughness), UInt32(metallic), UInt32(mask), UInt32(clearness), UInt32(glow), UInt32(wear), 0, 0)
     }
 
-    init(wide w: SIMD8<UInt32>) {
+    /// - Parameter like: gives what can't be averaged.
+    init(wide w: SIMD8<UInt32>, like other: PointSurface) {
         self.init(
             roughness: UInt8(truncatingIfNeeded: w[0]), metallic: UInt8(truncatingIfNeeded: w[1]),
-            mask: UInt8(truncatingIfNeeded: w[2]), clearness: UInt8(truncatingIfNeeded: w[3]), glow: UInt8(truncatingIfNeeded: w[4]))
+            mask: UInt8(truncatingIfNeeded: w[2]), clearness: UInt8(truncatingIfNeeded: w[3]), glow: UInt8(truncatingIfNeeded: w[4]),
+            pattern: other.pattern, grain: other.grain, wear: UInt8(truncatingIfNeeded: w[5]))
     }
 }
 
