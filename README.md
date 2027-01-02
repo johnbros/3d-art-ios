@@ -49,6 +49,9 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Stop a shape from being moved by accident | More, Keep this shape still |
 | Make touching shapes one piece of clay | Join |
 | Draw a line in the air or on a shape | Draw, then drag |
+| Push the last line or pull nearer or farther | Slide the Nearer / Farther wheel, during or after it |
+| Push or pull one spot of clay | Sculpt, Grab, tap the spot, then slide the wheel |
+| Choose how far away the next line goes | Draw, Next line, then slide the wheel. A sheet shows where |
 | Make a line straight | Rest at the end before lifting |
 | Turn an outline into a solid | Draw, Puff, then draw all the way around |
 | Keep lines on a flat sheet | Draw, Paper |

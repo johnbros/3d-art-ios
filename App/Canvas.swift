@@ -95,7 +95,7 @@ final class CanvasView: MTKView, MTKViewDelegate {
         // Only the sculpting. Drawing may also wait for the screen, which isn't work.
         noteSpeed(start: start, end: CACurrentMediaTime())
         studio.refresh()
-        renderer?.draw(session, bubble: studio.bubble, in: self)
+        renderer?.draw(session, bubble: studio.bubble, side: studio.sideWindow, in: self)
         // Stop drawing when nothing moves, which saves battery and heat. A few extra frames
         // let every copy of the points catch up first.
         restingFrames = busy ? 0 : restingFrames + 1

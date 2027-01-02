@@ -20,6 +20,36 @@ final class Studio {
     private(set) var isStroking = false
     private(set) var triangleCount = 0
     private(set) var bubble: Renderer.Bubble?
+    /// What the finger is doing, seen from the side.
+    private(set) var sideWindow: SideWindow?
+    /// Whether there is something that can be pushed nearer or farther, and the spot on screen.
+    private(set) var canSteer = false
+    private(set) var steeredSpot: CGPoint?
+    private(set) var hasLastMark = false
+    private(set) var isLastPuff = false
+    private(set) var lineFooting: LineFooting?
+    /// Where the next line goes is being shown, and whether that is behind something.
+    private(set) var showsNext = false
+    private(set) var isNextHidden = false
+    /// Goes up each time there is something else for the depth bar to move.
+    private(set) var markCount = 0
+    var steersNext = true {
+        didSet {
+            guard session.steersNext != steersNext else { return }
+            session.steersNext = steersNext
+            refresh()
+        }
+    }
+    /// Whether lines follow what they touch.
+    var linesStick = true {
+        didSet {
+            guard session.linesStick != linesStick else { return }
+            session.linesStick = linesStick
+            tell(linesStick
+                ? "Stick on: lines follow what they touch"
+                : "Stick off: lines stay as near or far as you set them below, whatever they touch", for: 4)
+        }
+    }
     private(set) var readout: Readout?
     private(set) var hasArt = false
     private(set) var hasSketch = false
@@ -469,6 +499,7 @@ final class Studio {
         new.mode = mode
         new.tool = tool
         new.sticks = sticks
+        new.linesStick = linesStick
         new.addsDetail = addsDetail
         new.paint = paint
         new.paintTool = paintTool
@@ -577,6 +608,20 @@ final class Studio {
         update(\.isStroking, session.isStroking || session.isDrawing)
         update(\.triangleCount, session.mesh?.triangleCount ?? 0)
         update(\.bubble, makeBubble())
+        update(\.sideWindow, makeSideWindow())
+        update(\.canSteer, session.canSteer)
+        update(\.hasLastMark, session.hasLastMark)
+        update(\.isLastPuff, session.isLastPuff)
+        update(\.lineFooting, session.lineFooting)
+        if steersNext != session.steersNext { steersNext = session.steersNext }
+        if linesStick != session.linesStick {
+            linesStick = session.linesStick
+        }
+        update(\.showsNext, session.showsNext)
+        update(\.isNextHidden, session.isNextHidden)
+        update(\.markCount, session.document.revision)
+        update(\.steeredSpot, session.steeredPlace.flatMap { session.camera.project($0, session.viewport) }
+            .map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) })
         update(\.hasArt, session.document.scene.objects.contains { $0.light == nil && session.document.meshes[$0.id] != nil })
         update(\.hasSketch, session.hasSketch)
         // Only asked for while it shows, since it looks at every point.
@@ -669,6 +714,8 @@ final class Studio {
     private func makeBubble() -> Renderer.Bubble? {
         // A raised brush isn't under the finger, so there is nothing to uncover.
         guard showsBubble, !raisesBrush, let cursor = session.cursor else { return nil }
+        // A big pull is watched from the side, and two windows are one too many.
+        if kind == .grab, mode == .sculpt, session.brush.screenRadius >= 40 || session.sideView != nil { return nil }
         let center = BubbleLayout.center(
             finger: cursor.finger, diameter: Float(Self.bubbleDiameter), in: session.viewport)
         return Renderer.Bubble(
@@ -676,11 +723,29 @@ final class Studio {
             diameter: Self.bubbleDiameter, magnification: 1.7)
     }
 
+    private func makeSideWindow() -> SideWindow? {
+        guard let view = session.sideView else { return nil }
+        let finger = session.cursor?.finger ?? session.camera.project(view.tip, session.viewport) ?? .zero
+        return SideWindow(view, finger: finger, seenFrom: session.camera, before: sideWindow, in: session.viewport)
+    }
+
+    /// Pushes what is in hand farther away, or nearer when negative.
+    func steer(by points: CGFloat) { command { $0.steer(by: Float(points)) } }
+
+    /// Shows where the next line goes. Asked again with nothing else to choose, it stops showing it.
+    func aimNext() { command { $0.steersNext = $0.hasLastMark || !$0.showsNext } }
+
+    func endSteering(isLearned: Bool = true) {
+        command { $0.endSteering() }
+        if isLearned { learn(mode == .draw ? .lineDepth : .steer) }
+    }
+
     // MARK: Explaining
 
     /// The next thing to show someone, or nil once they have tried everything.
     var lesson: Lesson? {
         guard isOpen, !showsGallery, joinCount == nil else { return nil }
+        if mode == .sculpt, kind == .grab, !learned.contains(.steer), !passedOver.contains(.steer) { return .steer }
         let left = lessons.filter { !learned.contains($0) }
         return left.first { !passedOver.contains($0) } ?? left.first
     }
@@ -710,7 +775,8 @@ final class Studio {
         guard !learned.contains(lesson) else { return }
         withAnimation(.snappy) { _ = learned.insert(lesson) }
         Lesson.remember(learned)
-        guard lessons.allSatisfy(learned.contains) else { return }
+        // Said when the last of the basics is done, which a lesson about one tool isn't.
+        guard lessons.contains(lesson), lessons.allSatisfy(learned.contains) else { return }
         switch mode {
         case .sculpt: tell("Those are the basics. Tap Shapes below to add arms, ears or a hat.", for: 7)
         case .animate: tell("Those are the basics. Tap Play to watch it, or Send to give friends the moving model or a video.", for: 6)
@@ -722,7 +788,7 @@ final class Studio {
     }
 
     func skipLessons() {
-        withAnimation(.snappy) { learned.formUnion(lessons) }
+        withAnimation(.snappy) { learned.formUnion(lessons + (lesson.map { [$0] } ?? [])) }
         Lesson.remember(learned)
     }
 

@@ -123,6 +123,32 @@ extension XCTestCase {
         }
         if closed { points.append(points[0]) }
 
+        let moves = points.enumerated().map { ($1, $0 == 0 ? 0 : 0.05 + seconds * Double($0) / Double(points.count - 1)) }
+        play([(moves, seconds + 0.1 + rest)])
+    }
+
+    /// Holds one finger down on the way between two places while another one slides along a
+    /// control, as two thumbs do.
+    func drag(
+        _ x0: CGFloat, _ y0: CGFloat, to x1: CGFloat, _ y1: CGFloat, while control: XCUIElement, slides way: CGFloat,
+        stay: Double = 0
+    ) {
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: canvas.frame.minX + canvas.frame.width * x, y: canvas.frame.minY + canvas.frame.height * y)
+        }
+        let a = at(x0, y0), b = at(x1, y1), middle = CGPoint(x: control.frame.midX, y: control.frame.midY)
+        let one = (0...20).map { i -> (CGPoint, Double) in
+            let t = CGFloat(i) / 20
+            return (CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), Double(t) * 0.8)
+        }
+        let two = (0...20).map { i -> (CGPoint, Double) in
+            let t = CGFloat(i) / 20
+            return (CGPoint(x: middle.x + way * t, y: middle.y), 1 + Double(t) * 0.8)
+        }
+        play([(one, 2.4 + stay), (two, 2 + stay)])
+    }
+
+    private func play(_ fingers: [(points: [(CGPoint, Double)], lift: Double)]) {
         func make(_ name: String) -> NSObject {
             (NSClassFromString(name) as! NSObject.Type).perform(NSSelectorFromString("alloc")).takeUnretainedValue() as! NSObject
         }
@@ -138,21 +164,20 @@ extension XCTestCase {
         typealias Add = @convention(c) (NSObject, Selector, NSObject) -> Void
         typealias Play = @convention(c) (NSObject, Selector, NSObject, @escaping @convention(block) (Bool, NSError?) -> Void) -> Void
 
-        let blank = make("XCPointerEventPath")
-        let (start, startName) = method(blank, "initForTouchAtPoint:offset:", Start.self)
-        let path = start(blank, startName, points[0], 0)
-        let (move, moveName) = method(path, "moveToPoint:atOffset:", Move.self)
-        for (i, p) in points.enumerated().dropFirst() {
-            move(path, moveName, p, 0.05 + seconds * Double(i) / Double(points.count - 1))
-        }
-        let (lift, liftName) = method(path, "liftUpAtOffset:", Lift.self)
-        lift(path, liftName, seconds + 0.1 + rest)
-
         let empty = make("XCSynthesizedEventRecord")
         let (named, namedName) = method(empty, "initWithName:interfaceOrientation:", Named.self)
         let record = named(empty, namedName, "Draw", 1)
         let (add, addName) = method(record, "addPointerEventPath:", Add.self)
-        add(record, addName, path)
+        for finger in fingers {
+            let blank = make("XCPointerEventPath")
+            let (start, startName) = method(blank, "initForTouchAtPoint:offset:", Start.self)
+            let path = start(blank, startName, finger.points[0].0, finger.points[0].1)
+            let (move, moveName) = method(path, "moveToPoint:atOffset:", Move.self)
+            for (p, time) in finger.points.dropFirst() { move(path, moveName, p, time) }
+            let (lift, liftName) = method(path, "liftUpAtOffset:", Lift.self)
+            lift(path, liftName, finger.lift)
+            add(record, addName, path)
+        }
         let player = XCUIDevice.shared.perform(NSSelectorFromString("eventSynthesizer")).takeUnretainedValue() as! NSObject
         let (play, playName) = method(player, "synthesizeEvent:completion:", Play.self)
         let done = XCTestExpectation(description: "drawn")
@@ -160,6 +185,6 @@ extension XCTestCase {
             XCTAssertTrue(worked, error.map { "\($0)" } ?? "")
             done.fulfill()
         }
-        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 20), .completed)
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 40), .completed)
     }
 }
