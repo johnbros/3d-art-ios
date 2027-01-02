@@ -630,7 +630,9 @@ public final class SculptSession {
         guard !box.isEmpty, let hit = sceneHit(point) else { return }
         let eye = camera.position, forward = -camera.back
         let depth = (hit.position - eye).dot(forward)
-        let goal = depth < box.radius * 0.8 ? depth : (box.center - eye).dot(forward)
+        // As near as it will be once a flat view is turned and the eye comes back.
+        let near = depth - camera.distance * (camera.lens - 1)
+        let goal = near < box.radius * 0.8 ? depth : (box.center - eye).dot(forward)
         guard OrbitCamera.distanceRange.contains(goal / camera.lens) else { return }
         camera.distance = goal / camera.lens
         camera.target = eye + forward * goal
@@ -683,7 +685,9 @@ public final class SculptSession {
         guard !box.isEmpty else { return }
         hasFramed = true
         let destination = camera.framing(
-            box, viewport, isWide: isPlace, headroom: mode == .shapes ? Self.handleRoom : 0)
+            box, viewport, isWide: isPlace, headroom: mode == .shapes ? Self.handleRoom : 0,
+            // A wall is pulled wider by a handle beside it, and the finger has to have somewhere to go.
+            sideroom: mode == .shapes && isPlace && camera.isFlat ? Self.handleRoom : 0)
         if animated { fly(to: destination) } else { camera = destination }
     }
 

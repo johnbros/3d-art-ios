@@ -819,7 +819,7 @@ final class Renderer {
         FrameUniforms(
             clipFromWorld: camera.projectionMatrix(viewport) * camera.viewMatrix,
             worldFromObject: .identity, worldNormalFromObject: .identity,
-            eye: Vec4(camera.position, 1),
+            eye: Vec4(camera.position, camera.lens),
             keyLight: Vec4((camera.right * -0.55 + camera.up * 0.75 + camera.back * 0.6).normalized(), 0),
             up: Vec4(camera.up, 0), circle: .zero, look: Vec4(0, 0, pixels.x, pixels.y),
             tint: Vec4(1.0, 0.36, 0.03, 1))

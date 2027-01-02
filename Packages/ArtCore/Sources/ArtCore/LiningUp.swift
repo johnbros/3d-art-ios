@@ -42,9 +42,11 @@ extension SculptSession {
 
     /// Everything that shows apart from the one in hand.
     func neighbors(of id: ObjectID) -> [Neighbor] {
-        document.scene.objects.compactMap { object in
-            guard object.id != id, object.isVisible, object.light == nil, document.meshes[object.id] != nil else { return nil }
-            return Neighbor(name: object.name, box: extent(object.id, object.transform))
+        document.scene.objects.flatMap { object -> [Neighbor] in
+            guard object.id != id, object.isVisible, object.light == nil, document.meshes[object.id] != nil else { return [] }
+            let box = extent(object.id, object.transform)
+            return [Neighbor(name: object.name, box: box)]
+                + (document.scene.isPair(object.id) ? [Neighbor(name: object.name, box: box.mirroredX)] : [])
         }
     }
 
@@ -79,22 +81,24 @@ extension SculptSession {
         guard let floor = m.before.floor else { return nil }
         let back = camera.back
         let plane = abs(back.y) > 0.75 ? Vec3(0, 1, 0) : abs(back.x) > abs(back.z) ? Vec3(1, 0, 0) : Vec3(0, 0, 1)
-        if camera.isFlat || !sticks || mode == .animate || activeObject?.light != nil { return plane }
-        if m.footing != nil { return nil }
+        if !sticks || mode == .animate || activeObject?.light != nil { return plane }
+        // From above it is plain to see what it would stand on, and straight from one side it isn't.
+        if m.footing != nil, !camera.isFlat || plane.y == 1 { return nil }
+        if camera.isFlat { return plane }
         // Hung on a wall, it is carried along the wall.
         let foot = Vec3(m.pivot.x, max(m.box.min.y, floor), m.pivot.z)
-        guard let at = camera.project(foot, viewport), let hit = sceneHit(camera.ray(through: at, viewport), skipping: m.object)
+        guard let at = camera.project(foot, viewport), let hit = supportHit(camera.ray(through: at, viewport), skipping: m.object)
         else { return plane }
         let near = Vec3(repeating: 0.03)
         let isCarried = Bounds(min: m.box.min - near, max: m.box.max + near).distanceSquared(to: hit.position) == 0
         return isCarried ? nil : plane
     }
 
-    /// Where a finger points on a plane through the middle of the shape in hand.
-    func place(under finger: Vec2, on plane: Vec3, _ m: LiveMove) -> Vec3? {
+    /// Where a finger points on a plane through a place.
+    func place(under finger: Vec2, on plane: Vec3, through middle: Vec3) -> Vec3? {
         let ray = camera.ray(through: finger, viewport), along = ray.direction.dot(plane)
         guard abs(along) > 0.05 else { return nil }
-        let distance = (m.pivot - ray.origin).dot(plane) / along
+        let distance = (middle - ray.origin).dot(plane) / along
         return distance > 0 ? ray.at(distance) : nil
     }
 
@@ -112,6 +116,8 @@ extension SculptSession {
             var best: (cost: Float, step: Float)?
             func consider(_ kind: Lineup.Kind, _ mine: Float, _ theirs: Float, _ other: Neighbor, cost: Float) {
                 let step = theirs - mine
+                // Under the floor is no place to be.
+                if axis == 1, let floor = m.before.floor, box.min.y + step < floor - 1e-3 { return }
                 guard abs(step) < slack, abs(step) + cost * point < best?.cost ?? .infinity else { return }
                 best = (abs(step) + cost * point, step)
                 found[axis] = (Lineup(kind: kind, name: other.name), theirs, other.box)
@@ -127,9 +133,11 @@ extension SculptSession {
                 }
                 // Far apart nobody would mean it, and in a full room there is always something.
                 let gap = pointwiseMax(pointwiseMax(box.min - other.box.max, other.box.min - box.max), .zero).length
-                guard gap < 0.8 * min(box.radius, other.box.radius) else { continue }
+                guard gap < 0.7 * max(box.radius, other.box.radius) else { continue }
                 consider(.level, box.min[axis], other.box.min[axis], other, cost: 1)
                 consider(.level, box.max[axis], other.box.max[axis], other, cost: 1)
+                // As high as the top of a wall, before it reaches that far.
+                if axis == 1, !isFacing { consider(.level, box.min.y, other.box.max.y, other, cost: 1) }
                 if axis != 1 { consider(.middle, box.center[axis], other.box.center[axis], other, cost: 2) }
             }
             if axis == 1, let floor = m.before.floor {

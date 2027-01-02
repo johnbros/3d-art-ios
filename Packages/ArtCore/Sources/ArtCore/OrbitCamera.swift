@@ -180,12 +180,15 @@ public struct OrbitCamera: Equatable, Codable, Sendable {
     /// - Parameter isWide: leave room for the corners, which a room reaches and a single form
     ///   rarely does.
     /// - Parameter headroom: points to leave free above it.
-    public func framing(_ bounds: Bounds, _ viewport: Viewport, isWide: Bool = false, headroom: Float = 0) -> OrbitCamera {
+    /// - Parameter sideroom: points to leave free on each side.
+    public func framing(
+        _ bounds: Bounds, _ viewport: Viewport, isWide: Bool = false, headroom: Float = 0, sideroom: Float = 0
+    ) -> OrbitCamera {
         var c = self
         c.target = bounds.center
         let half = bounds.size * 0.5
         let free = viewport.size.y - viewport.topInset - viewport.bottomInset - headroom
-        let f = Self.focal(viewport), wide = f / (max(viewport.size.x, 1) / 2), tall = f / (max(free, 1) / 2)
+        let f = Self.focal(viewport), wide = f / (max(viewport.size.x - 2 * sideroom, 1) / 2), tall = f / (max(free, 1) / 2)
         var distance: Float = 0.01
         if isWide {
             // Far enough that every corner is inside the edges.

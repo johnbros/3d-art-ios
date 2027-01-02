@@ -385,8 +385,9 @@ struct StudioScreen: View {
                             }
                         // Not while there is something to choose from in front of them.
                         case .shapes:
-                            shapeTools.allowsHitTesting(!isAdding)
+                            shapeTools
                                 .overlay(alignment: .topLeading) { if studio.isScene { views.offset(y: -46) } }
+                                .allowsHitTesting(!isAdding)
                         case .draw: pens
                         case .paint: paintTools
                         case .animate:

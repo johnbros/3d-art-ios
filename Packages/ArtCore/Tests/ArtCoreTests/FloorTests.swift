@@ -380,4 +380,90 @@ import Testing
         rest()
         #expect(abs(s.camera.yaw - home.yaw) < 1e-4 && abs(s.camera.pitch - home.pitch) < 1e-4)
     }
+
+    /// A camera that sees everything the same size, whatever its depth.
+    private func flat(yaw: Float = 0, pitch: Float = 0) -> OrbitCamera {
+        var c = OrbitCamera(target: Vec3(0, 1, 0), distance: 14, yaw: yaw, pitch: pitch)
+        c.lens = OrbitCamera.flatLens
+        return c
+    }
+
+    @Test func straightViewsStillHaveWallsAndAFloor() {
+        let s = furnished()
+        s.camera = flat()
+        let p = s.activeObject!.transform.position
+        drag(s, from: screen(s, p), to: screen(s, p) + Vec2(-230, 20))
+        #expect(box(s).min.x > -3.31 && box(s).min.x < -3.2, "\(box(s))")
+        #expect(box(s).min.y > -1e-3)
+    }
+
+    @Test func seenFromAboveAThingLandsOnATable() {
+        let s = session()
+        s.add(.block, mesh: mesh(.block))
+        let table = s.activeID
+        s.add(.ball, mesh: mesh(.ball))
+        var scene = s.document.scene
+        scene[table]!.transform.position = Vec3(0, 0.85, 0)
+        scene[s.activeID]!.transform = Transform(position: Vec3(2, 0.3, 0), scale: Vec3(repeating: 0.3))
+        s.document.perform(.scene(scene))
+        s.camera = flat(pitch: .pi / 2)
+        drag(s, from: screen(s, Vec3(2, 0.3, 0)), to: screen(s, Vec3(0.1, 0.3, 0.1)))
+        #expect(abs(box(s).min.y - box(s, table).max.y) < 1e-3)
+    }
+
+    @Test func aTwinIsDraggedAlongTheFloorToo() {
+        let s = session()
+        s.add(.block, mesh: mesh(.block))
+        var scene = s.document.scene
+        scene[s.activeID]!.mirrors = true
+        scene[s.activeID]!.transform.position = Vec3(2.5, 0.85, 0)
+        s.document.perform(.scene(scene))
+        let at = screen(s, Vec3(-2.5, 0.85, 0))
+        drag(s, from: at, to: at + Vec2(0, 60))
+        #expect(s.isOnTwin && s.activeObject!.transform.position.z > 0.5, "\(s.isOnTwin) \(s.activeObject!.transform.position)")
+        #expect(abs(box(s).min.y) < 1e-3, "\(box(s))")
+    }
+
+    @Test func turningTheViewWhileAShapeIsHeldDoesntFlingIt() {
+        let s = roofless()
+        let at = screen(s, s.activeObject!.transform.position)
+        s.touchBegan(.init(id: 1, point: at, time: 0))
+        for i in 1...20 {
+            s.touchMoved(.init(id: 1, point: at + Vec2(Float(i) * 4, 0), time: Double(i) * 0.01))
+            s.tick(time: Double(i) * 0.01)
+        }
+        let held = s.activeObject!.transform.position
+        for i in 0..<14 {
+            s.turn(by: Vec2(15, 0))
+            s.touchMoved(.init(id: 1, point: at + Vec2(80 + Float(i % 2), 0), time: 0.3 + Double(i) * 0.01))
+            #expect((s.activeObject!.transform.position - held).length < 0.4, "\(i) \(s.activeObject!.transform.position)")
+        }
+    }
+
+    @Test func aStraightViewThatWasZoomedTurnsAroundWhatIsNear() {
+        let s = SculptSession(document: ArtDocument(shape: .ball, detail: 24))
+        s.viewport = phone
+        s.look(yaw: 0, pitch: 0)
+        for i in 0..<60 { s.tick(time: Double(i) * 0.016) }
+        #expect(s.camera.isFlat)
+        var t = 10.0
+        let c = screen(s, .zero)
+        for _ in 0..<2 {
+            for (id, side) in [(1, Float(-1)), (2, 1)] { s.touchBegan(.init(id: id, point: c + Vec2(side * 30, 0), time: t)) }
+            for i in 1...20 {
+                t += 0.016
+                for (id, side) in [(1, Float(-1)), (2, 1)] { s.touchMoved(.init(id: id, point: c + Vec2(side * Float(30 + i * 4), 0), time: t)) }
+                s.tick(time: t)
+            }
+            for (id, side) in [(1, Float(-1)), (2, 1)] { s.touchEnded(.init(id: id, point: c + Vec2(side * 110, 0), time: t)) }
+            t += 1
+            s.tick(time: t)
+        }
+        for _ in 0..<60 {
+            t += 0.016
+            s.turn(by: Vec2(1, 0))
+            s.tick(time: t)
+        }
+        #expect(!s.camera.isFlat && s.camera.position.length > 1.02, "\(s.camera)")
+    }
 }
