@@ -9,6 +9,7 @@ struct StudioScreen: View {
     @Namespace private var choice
     @State private var isColoring = false
     @State private var isAdding = false
+    @State private var isOfferingScene = false
 
     private static let barHeight: CGFloat = 64
     private static let dockHeight: CGFloat = 216
@@ -278,6 +279,7 @@ struct StudioScreen: View {
         .padding(.trailing, 9)
         .padding(.vertical, 8)
         .glassEffect(.panel, in: .capsule)
+        .modifier(StepsAside(studio: studio))
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .transition(.blurReplace)
@@ -429,7 +431,15 @@ struct StudioScreen: View {
         .glassEffect(.panel.interactive(), in: .circle)
         .accessibilityLabel("Add a shape")
         .accessibilityIdentifier("add")
-        .popover(isPresented: $isAdding, arrowEdge: .bottom) { AddPanel(studio: studio, isShown: $isAdding) }
+        .popover(isPresented: $isAdding, arrowEdge: .bottom) {
+            AddPanel(studio: studio, isShown: $isAdding, isOfferingScene: $isOfferingScene)
+        }
+        .alert("Rooms go in a scene", isPresented: $isOfferingScene) {
+            Button("Start a scene", action: studio.startSceneWithRoom)
+            Button("Not now", role: .cancel) {}
+        } message: {
+            Text("A scene has a floor to set things out on. This piece stays in My art, and you can add it to the scene.")
+        }
     }
 
     /// Ways to change the picked shape, then things to do with it.
@@ -512,6 +522,7 @@ struct StudioScreen: View {
             ToolLabel(title: "Color", isChosen: false, isOn: isOn, choice: choice) {
                 Circle()
                     .fill(Color(color))
+                    .overlay { Circle().fill(.sheen) }
                     .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5) }
                     .frame(width: 21, height: 21)
             }
@@ -706,7 +717,9 @@ extension MoveTool {
 private struct AddPanel: View {
     let studio: Studio
     @Binding var isShown: Bool
+    @Binding var isOfferingScene: Bool
     @State private var wantsArt = false
+    @State private var wantsScene = false
 
     var body: some View {
         VStack(spacing: 10) {
@@ -728,14 +741,17 @@ private struct AddPanel: View {
                 }
             }
             HStack(spacing: 6) {
-                if studio.isScene {
-                    wide("Room", "house") { studio.addRoom() }
+                wide("Room", "house") {
+                    if studio.isScene { studio.addRoom() } else { wantsScene = true }
                 }
                 wide("From My art", "square.grid.2x2") { wantsArt = true }
             }
         }
         // One thing can come up only once the other is gone.
-        .onDisappear { if wantsArt { studio.isChoosingPiece = true } }
+        .onDisappear {
+            if wantsArt { studio.isChoosingPiece = true }
+            if wantsScene { isOfferingScene = true }
+        }
         .buttonStyle(.plain)
         .padding(14)
         .frame(width: 4 * 68 + 3 * 6 + 28)

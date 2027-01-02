@@ -79,6 +79,7 @@ struct BrushDial: View {
             Circle()
                 .fill(studio.mode == .paint && studio.paintTool != .soften
                     ? AnyShapeStyle(Color(studio.paint.color)) : AnyShapeStyle(.white.opacity(0.28)))
+                .overlay { if studio.mode == .paint { Circle().fill(.sheen) } }
                 .frame(width: dotSize, height: dotSize)
             // Small arrows, so it looks like something to push up and down.
             VStack {

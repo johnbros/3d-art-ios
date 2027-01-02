@@ -164,3 +164,11 @@ private struct FinishBall: View {
         .clipShape(.circle)
     }
 }
+
+extension ShapeStyle where Self == LinearGradient {
+    /// Light from above on a dot of color, so that black reads as paint and not as an empty ring.
+    static var sheen: LinearGradient {
+        LinearGradient(
+            colors: [.white.opacity(0.38), .white.opacity(0.06), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}

@@ -41,7 +41,7 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Keep brushes off a part, or hide it | Protect |
 | Hide a whole shape | Shapes, then More, Hide this shape |
 | Add a shape, or something you made | Shapes, then Add |
-| Start a room, with a floor and two walls | My art, New, Room or scene, then Add, Room |
+| Start a room, with a floor and two walls | Shapes, then Add, Room |
 | Move, turn or size a shape | Pick the tool, then drag the shape or a handle |
 | Color a shape | Color |
 | Stop a shape from being moved by accident | More, Keep this shape still |

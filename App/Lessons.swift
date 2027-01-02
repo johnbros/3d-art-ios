@@ -36,7 +36,7 @@ enum Lesson: String, CaseIterable {
     var text: String {
         switch self {
         case .sculpt: "Drag on the clay to shape it"
-        case .turn: "Drag the View dial, or any empty spot, to look around. Tap the dial to see it all."
+        case .turn: "Drag the View dial to look around. Tap it to see it all."
         case .moveView: "Pinch to get closer. Drag with two fingers to slide."
         case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"
@@ -129,7 +129,23 @@ struct LessonCard: View {
         .padding(.trailing, 10)
         .padding(.vertical, 9)
         .glassEffect(.panel, in: .capsule)
+        .modifier(StepsAside(studio: studio))
         .id(lesson)
         .transition(.blurReplace)
+    }
+}
+
+/// Fades a tip that lies over one of the handles, so that the handle can be seen and reached.
+struct StepsAside: ViewModifier {
+    let studio: Studio
+    @State private var bottom: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        let isInTheWay = studio.mode == .shapes && studio.handles.contains { $0.knob.map { CGFloat($0.y) < bottom + 6 } ?? false }
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom = $0 }
+            .opacity(isInTheWay ? 0.12 : 1)
+            .allowsHitTesting(!isInTheWay)
+            .animation(.easeInOut(duration: 0.25), value: isInTheWay)
     }
 }

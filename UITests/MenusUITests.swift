@@ -35,4 +35,23 @@ final class MenusUITests: XCTestCase {
         sleep(1)
         keepPicture("m2 from my art")
     }
+
+    /// A room needs a floor, so asking for one in a piece without starts a scene.
+    @MainActor func testARoomFromAPiece() {
+        let app = open()
+        app.buttons["mode-shapes"].tap()
+        pick("Room", from: "add", app)
+        XCTAssertTrue(app.buttons["Start a scene"].waitForExistence(timeout: 5))
+        keepPicture("m3 room in a piece")
+        app.buttons["Start a scene"].tap()
+        XCTAssertTrue(app.staticTexts["notice"].waitForExistence(timeout: 20))
+        sleep(2)
+        keepPicture("m4 a room")
+        pick("Block", from: "add", app)
+        app.buttons["mode-paint"].tap()
+        app.buttons["color"].tap()
+        app.buttons["Black"].firstMatch.tap()
+        sleep(1)
+        keepPicture("m5 black")
+    }
 }

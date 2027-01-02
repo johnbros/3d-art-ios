@@ -205,6 +205,15 @@ final class Studio {
         await change { await self.make(isScene: isScene, in: folder) }
     }
 
+    /// A new scene that starts with a room, beside the piece that was open.
+    func startSceneWithRoom() {
+        let folder = library.shelf.piece(pieceID)?.folder
+        Task {
+            await openNew(isScene: true, in: folder)
+            if session.document.scene.floor != nil { addRoom() }
+        }
+    }
+
     /// Changes which piece is on screen: one change at a time, and only once the piece there
     /// now is safely saved.
     private func change(_ body: () async -> Void) async {
