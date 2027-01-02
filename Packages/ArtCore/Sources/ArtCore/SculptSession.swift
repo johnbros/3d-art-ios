@@ -57,7 +57,11 @@ public final class SculptSession {
     /// The brush in hand, which depends on the mode.
     public var kind: BrushKind {
         get { mode == .paint ? (paintTool == .soften ? .soften : .paint) : sculptKind }
-        set { sculptKind = newValue }
+        set {
+            // The depth bar goes away with Grab, and nothing else would end a pull without a finger.
+            if newValue != sculptKind { endSteeringPull() }
+            sculptKind = newValue
+        }
     }
 
     // Painting. See Painting.swift.
@@ -105,6 +109,8 @@ public final class SculptSession {
     public var linesStick = true
     /// What was drawn last, for as long as it can be pushed nearer or farther.
     var lastMark: LastMark?
+    /// What was drawn in a row, for as long as more may be added to it. See Sketching.swift.
+    var figure: Figure?
     var markSteering: MarkSteering?
     /// The depth bar was told to leave the last line alone.
     var wantsNext = false
@@ -471,8 +477,11 @@ public final class SculptSession {
     private func reopenPull() {
         guard live == nil, hasLastPull, let pull = lastPull else { return }
         if pull.isRecorded { document.undo() }
-        guard var new = makeStroke(on: pull.object, isTwin: pull.isTwin, with: pull.brush, .grab, at: .zero) else { return }
-        takeHold(&new, of: Hold(pull.start, pull.normal, at: nil, tip: pull.tip, lift: pull.lift, camera), radius: pull.radius)
+        // Until a spot has been moved, it goes by the brush as it is now.
+        let b = pull.isRecorded ? pull.brush : brushes[.grab]!
+        let radius = pull.isRecorded ? pull.radius : brushRadius(.grab, at: pull.start)
+        guard var new = makeStroke(on: pull.object, isTwin: pull.isTwin, with: b, .grab, at: .zero) else { return }
+        takeHold(&new, of: Hold(pull.start, pull.normal, at: nil, tip: pull.tip, lift: pull.lift, camera), radius: radius)
         live = new
     }
 
@@ -572,6 +581,8 @@ public final class SculptSession {
     }
 
     private func cancelStroke() {
+        // A pull can come a long way by the other thumb while this finger hardly moves.
+        if hold?.isSteered == true { return finishStroke() }
         live?.stroke.cancel()
         document.dropPrepared()
         live = nil

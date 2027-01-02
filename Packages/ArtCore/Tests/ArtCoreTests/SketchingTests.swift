@@ -128,6 +128,55 @@ import Testing
         #expect(hoop.max()! > 0.8 && abs(hoop.min()!) < 0.1, "\(hoop.max()!) \(hoop.min()!)")
     }
 
+    private func circle(_ c: Vec2, _ r: Float) -> [Vec2] {
+        (0...60).map { c + Vec2(cos(Float($0) / 60 * 2 * .pi - .pi / 2), sin(Float($0) / 60 * 2 * .pi - .pi / 2)) * r }
+    }
+
+    @Test func aPersonDrawnHeadFirstStandsInOnePiece() {
+        let s = place()
+        draw(s, circle(Vec2(200, 400), 25))
+        let alone = lines(s)[0].points[0].position
+        draw(s, line(Vec2(201, 428), Vec2(200, 600)))
+        draw(s, line(Vec2(200, 480), Vec2(250, 470)))
+        let drawn = lines(s)
+        let foot = drawn[1].points.last!.position
+        #expect(abs(foot.y) < 0.05 && alone.z < foot.z - 2)
+        for l in drawn { for p in l.points { #expect(abs(p.position.z - foot.z) < 1e-2, "\(p.position.z) \(foot.z)") } }
+        // The head still looks the same.
+        #expect(abs(screen(s, drawn[0].points[0].position).y - 375) < 2)
+        // Taking the body back takes the head back to where it was.
+        s.undo(); s.undo()
+        #expect((lines(s)[0].points[0].position - alone).length < 1e-4)
+    }
+
+    @Test func aPuffedHeadComesAlongToo() throws {
+        let s = place()
+        s.pen = .puff
+        draw(s, circle(Vec2(200, 400), 25))
+        let plan = try #require(s.takePuff()), built = try #require(plan.build())
+        s.finishPuff(plan, with: built)
+        let head = s.activeID
+        s.pen = .line
+        // An eye first, which sits on the head and goes with it.
+        draw(s, line(Vec2(195, 398), Vec2(205, 398)))
+        draw(s, line(Vec2(200, 430), Vec2(200, 600)))
+        let foot = lines(s)[1].points.last!.position, at = s.bounds { $0 == head }.center
+        #expect(abs(at.z - foot.z) < 0.1 && (screen(s, at) - Vec2(200, 400)).length < 4, "\(at) \(foot)")
+        #expect(abs(lines(s)[0].points[0].position.z - at.z) < 0.5)
+        // Pushing the body keeps the head where it has come to.
+        s.steer(by: 10)
+        s.endSteering()
+        #expect((s.bounds { $0 == head }.center - at).length < 1e-3 && lines(s).count == 2)
+    }
+
+    @Test func aBodyDrawnUpToTheHeadBringsItNearer() {
+        let s = place()
+        draw(s, circle(Vec2(200, 400), 25))
+        draw(s, line(Vec2(200, 600), Vec2(200, 428)))
+        let z = lines(s)[1].points[0].position.z
+        for l in lines(s) { for p in l.points { #expect(abs(p.position.z - z) < 1e-2) } }
+    }
+
     @Test func aPuffStandsOnItsLowestPoint() throws {
         let s = place()
         s.pen = .puff

@@ -61,8 +61,9 @@ struct Hold {
     /// From the finger to what it holds. Turning the view moves one and not the other.
     private var slip = Vec2.zero
     private var view: OrbitCamera
-    /// How near or far it is was set on purpose, so the clay may go under the surface too.
-    private var isSteered = false
+    /// How near or far it is was set on purpose, by the other thumb or by turning the view. It no
+    /// longer goes by the surface then.
+    private(set) var isSteered = false
 
     init(_ start: Vec3, _ normal: Vec3, at finger: Vec2?, tip: Vec3? = nil, lift: Vec3 = .zero, _ camera: OrbitCamera) {
         self.normal = normal
@@ -94,6 +95,8 @@ struct Hold {
             // What is held stays where it is while the view turns around it.
             if let at = camera.project(tip, viewport) { slip = at - met }
             pane = Pane(through: tip, facing: camera)
+            // From another side, what the finger is over has nothing to do with what it holds.
+            if camera.yaw != view.yaw || camera.pitch != view.pitch { isSteered = true }
             view = camera
         }
         guard let finger, finger != met else { return }
@@ -155,6 +158,8 @@ struct LastMark {
     var center: Vec3
     /// Nothing else may have happened since.
     var revision: Int
+    /// What came nearer together with it.
+    var approach: Approach?
 }
 
 /// The depth bar is moving what was drawn last, or nothing but where the next line goes.
@@ -163,6 +168,7 @@ struct MarkSteering {
     var what: LastMark.What?
     /// The line is out of the sketch while it moves.
     var isTakenBack = false
+    var approach: Approach?
 }
 
 extension Drawing.Line {
@@ -280,6 +286,7 @@ extension SculptSession {
         markSteering = MarkSteering(before: document.scene, what: mark.what)
         if case .line = mark.what {
             markSteering!.isTakenBack = true
+            markSteering!.approach = mark.approach
             document.undo()
             // Shown as if it were under a finger until it is put back.
             keepActiveObject()
@@ -292,7 +299,7 @@ extension SculptSession {
         switch steering.what {
         case .line(let line):
             lineMesh = nil
-            addLine(line)
+            addLine(line, steering.approach)
             if linesStick { drawDepth = line.points.last?.position }
         case .puff(let id):
             document.keepPreview(since: steering.before)

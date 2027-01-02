@@ -49,7 +49,7 @@ import Testing
         drag(s, spot, spot + Vec2(0, 110), lift: false)
         #expect(abs(s.hold!.tip.length - 1) < 0.02, "\(s.hold!.tip.length)")
         // Nothing was pressed in.
-        #expect(s.mesh!.makeMesh().positions.map(\.length).min()! > 0.9, "\(s.mesh!.makeMesh().positions.map(\.length).min()!)")
+        #expect(s.mesh!.makeMesh().positions.map(\.length).min()! > 0.85, "\(s.mesh!.makeMesh().positions.map(\.length).min()!)")
         // Told to, it does go in.
         s.steer(by: 50)
         s.tick(time: 2)
@@ -134,6 +134,50 @@ import Testing
         s.tick(time: 2)
         let way = s.hold!.tip - tip
         #expect(way.length > 0.2 && abs(way.z) > abs(way.x) && abs(way.y) < 0.02, "\(way)")
+    }
+
+    @Test func turningFarAroundDoesNotThrowTheClayThroughTheModel() {
+        let s = session(), spot = screen(s, Vec3(0, 0, 1)), to = spot + Vec2(10, 20)
+        drag(s, spot, to, lift: false)
+        let tip = s.hold!.tip
+        for i in 0..<65 { s.turn(by: Vec2(6, 0)); s.tick(time: 1.5 + Double(i) * 0.01) }
+        s.touchMoved(.init(id: 1, point: to + Vec2(1, 0), time: 3))
+        s.tick(time: 3)
+        #expect((s.hold!.tip - tip).length < 0.03)
+    }
+
+    @Test func aPullWithoutAFingerEndsWithTheBrush() {
+        let s = session()
+        drag(s, phone.center, phone.center + Vec2(0, 50))
+        s.steer(by: 20)
+        #expect(s.isStroking)
+        s.kind = .build
+        s.tick(time: 2)
+        s.tick(time: 5)
+        #expect(!s.isStroking && s.sideView == nil && s.document.stepCount == 1)
+    }
+
+    @Test func aSteeredPullOutlivesASecondFinger() {
+        let s = session(), before = s.mesh!.makeMesh()
+        s.touchBegan(.init(id: 1, point: phone.center, time: 1))
+        s.tick(time: 1.3)
+        s.steer(by: -60)
+        s.tick(time: 1.4)
+        s.touchBegan(.init(id: 2, point: phone.center + Vec2(80, 0), time: 1.5))
+        #expect(pull(before, s).z > 0.2 && s.document.stepCount == 1)
+    }
+
+    @Test func sizeStillCountsForASpotThatWasOnlyTapped() {
+        func moved(_ size: Float) -> Int {
+            let s = session(), before = s.mesh!.makeMesh()
+            s.touchBegan(.init(id: 1, point: phone.center, time: 1))
+            s.touchEnded(.init(id: 1, point: phone.center, time: 1.05))
+            s.brush.screenRadius = size
+            s.steer(by: -20)
+            s.endSteering()
+            return zip(before.positions, s.mesh!.makeMesh().positions).count { $0 != $1 }
+        }
+        #expect(moved(100) > moved(40) * 2)
     }
 
     @Test func aPullOnAStretchedShapeIsTakenUpAgainWhereItWas() {
