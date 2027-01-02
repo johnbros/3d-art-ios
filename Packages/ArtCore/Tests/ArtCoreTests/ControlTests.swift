@@ -487,4 +487,23 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         drag(s, from: phone.center, to: phone.center + Vec2(6, 0), at: 0, lift: false)
         #expect(abs((s.cursor!.surface!.position - Vec3(3, 1, 0)).length - 2) < 0.15)
     }
+
+    @Test func theViewTurnsAroundWhatWasMade() {
+        let s = SculptSession(document: ArtDocument(scene: Scene(floor: 0)), camera: .overAPlace)
+        s.viewport = phone
+        s.mode = .shapes
+        s.add(.ball, mesh: SculptMesh(StartingShape.ball.makeMesh(detail: 12)))
+        // Far in front of the middle of the floor, and straight ahead.
+        var scene = s.document.scene, c = s.camera
+        scene[s.activeID]!.transform = Transform(position: c.position - c.back * 4, scale: Vec3(repeating: 0.4))
+        s.document.perform(.scene(scene))
+        func spot() -> Vec2 { s.camera.project(s.bounds { _ in true }.center, s.viewport)! }
+        let was = spot()
+        c = s.camera
+        s.touchBegan(.init(id: 1, point: Vec2(40, 260), time: 0))
+        for i in 1...30 { s.touchMoved(.init(id: 1, point: Vec2(40 + Float(i) * 8, 260), time: Double(i) * 0.02)) }
+        s.touchEnded(.init(id: 1, point: Vec2(280, 260), time: 0.7))
+        #expect(abs(s.camera.yaw - c.yaw) > 0.5)
+        #expect((spot() - was).length < 20, "\(was) \(spot())")
+    }
 }
