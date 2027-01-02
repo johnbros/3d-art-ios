@@ -23,6 +23,10 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
     /// How much it was stretched before that went into its points, for when a newer version,
     /// which was never stretched, takes their place.
     public var stretch: Vec3?
+    /// Shows it several times, in a row or around a circle.
+    public var repeats: Repeats?
+    /// What it was put together from, so that it can be taken apart.
+    public var parts: [Part]?
     /// What bends it, once someone has put bones in.
     public var skeleton: Skeleton?
     /// How its points were bowed, so that the arch can still be changed.
@@ -32,6 +36,13 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
     /// How its points were raised to do that.
     var filling: Filling?
     public var content: Content
+
+    /// One of the shapes that are kept together in this one.
+    public struct Part: Equatable, Codable, Sendable {
+        public var name: String
+        /// How many of the points are its own. They come in the order of the parts.
+        public var pointCount: Int
+    }
 
     public enum Content: Equatable, Codable, Sendable {
         /// The points and faces live in the document's `meshes`, under the same ID.
@@ -66,6 +77,9 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
         source = try c.decodeIfPresent(UUID.self, forKey: .source)
         sourceChanged = try c.decodeIfPresent(Date.self, forKey: .sourceChanged)
         stretch = try c.decodeIfPresent(Vec3.self, forKey: .stretch)
+        // A row that can't be read is one shape, and nothing worse.
+        repeats = try? c.decodeIfPresent(Repeats.self, forKey: .repeats)
+        parts = try? c.decodeIfPresent([Part].self, forKey: .parts)
         skeleton = try c.decodeIfPresent(Skeleton.self, forKey: .skeleton)
         arch = try c.decodeIfPresent(Arch.self, forKey: .arch)
         meets = try c.decodeIfPresent(ObjectID.self, forKey: .meets)
@@ -198,12 +212,6 @@ extension Scene {
     public func isPair(_ id: ObjectID) -> Bool {
         guard let object = self[id], object.mirrors else { return false }
         return abs(worldMatrix(of: id, at: motion.isEmpty ? nil : 0).c3.x) > Self.middle
-    }
-
-    /// Where an object shows up: once, or once on each side.
-    public func places(of id: ObjectID) -> [Mat4] {
-        let matrix = worldMatrix(of: id)
-        return isPair(id) ? [matrix, .mirrorX * matrix] : [matrix]
     }
 
     /// A name nothing else has: "Ball", then "Ball 2".

@@ -16,6 +16,8 @@ public struct Handle: Equatable, Sendable {
         case ring
         /// Stretches along one direction.
         case stretch
+        /// Spreads out a row or a ring.
+        case spread
     }
     public var kind: Kind
     /// 0, 1 or 2 for x, y and z.
@@ -40,11 +42,16 @@ public struct Handle: Equatable, Sendable {
 /// A move, turn or change of size that a finger is in the middle of.
 struct LiveMove {
     var object: ObjectID
+    /// Which of a row or a ring is in hand. Everything below is about that one, as if it stood there
+    /// by itself, until `first` says what it means for the one they all follow.
+    var copy = 0
     var isTwin: Bool
     var tool: MoveTool
     var handle: (kind: Handle.Kind, axis: Int)?
     var before: Scene
     var start: Transform
+    /// Where it has come to.
+    var now: Transform?
     var finger: Vec2
 
     /// The middle of the shape when the finger landed.
@@ -99,12 +106,16 @@ extension SculptSession {
         case nearer(Float)
         /// The same seen from above.
         case higher(Float)
+        /// How far apart the shapes of a row or a ring are.
+        case spread(Float)
+        /// A row with no gaps.
+        case sideBySide
         /// Being bowed, and into which of the ready arches if it is one.
         case arch(ReadyArch?)
     }
 
     /// Whether a finger is dragging a shape or a handle.
-    public var isMoving: Bool { move != nil }
+    public var isMoving: Bool { move != nil || spreading != nil }
 
     /// Which handle is being dragged.
     public var heldHandle: (kind: Handle.Kind, axis: Int)? { move?.handle }
@@ -175,6 +186,7 @@ extension SculptSession {
             if joining!.remove(hit.object) == nil { joining!.insert(hit.object) }
             return
         }
+        if isOnSpreadKnob(point) { return }
         // A tap on the end of a handle was going to pull it, not to reach what is behind it.
         if isOnKnob(point) { return }
         guard let hit, mode != .scene || document.scene[hit.object]?.light != nil else {
@@ -183,6 +195,7 @@ extension SculptSession {
         }
         activeID = hit.object
         isOnTwin = hit.isTwin
+        activeCopy = hit.copy
         isPicked = true
     }
 
@@ -321,6 +334,8 @@ extension SculptSession {
     /// stands beside it can still be picked.
     func isOnKnob(_ point: Vec2) -> Bool { handle(at: point)?.knob.map { ($0 - point).length < 19 } ?? false }
 
+    func isOnSpreadKnob(_ point: Vec2) -> Bool { spreadKnob.map { ($0 - point).length < 26 } ?? false }
+
     /// The handle under a finger.
     func handle(at point: Vec2) -> Handle? {
         var best: (handle: Handle, distance: Float)?
@@ -352,26 +367,31 @@ extension SculptSession {
         guard joining == nil else { return pick(at: finger) }
         finishAdjusting()
         moveStart = finger
+        // The arrows of the one in hand come first where they cross.
+        if isOnSpreadKnob(finger), handle(at: finger) == nil { return beginSpreading(finger) }
         let held = handle(at: finger)
         if held == nil {
             guard let hit = shownHit(finger) else { return }
             activeID = hit.object
             isOnTwin = hit.isTwin
+            activeCopy = hit.copy
             isPicked = true
         }
         guard let object = activeObject, !object.isLocked else { return }
-        let isTwin = isOnTwin && document.scene.isPair(activeID)
+        let isTwin = isOnTwin && document.scene.isPair(activeID), start = transformInHand(object)
         var new = LiveMove(
             object: activeID, isTwin: isTwin, tool: toolInUse, handle: held.map { ($0.kind, $0.axis) },
-            before: document.scene, start: object.transform, finger: finger, pivot: pivot)
+            before: document.scene, start: start, finger: finger, pivot: pivot)
+        if object.repeats != nil { new.copy = activeCopy }
         if document.scene.floor != nil {
-            new.box = extent(activeID, object.transform)
+            // All of a row lines up with what is near, and only the one in hand is sized.
+            new.box = new.tool == .move ? extentOfAll(activeID) : extent(activeID, start)
             if isTwin { new.box = new.box.mirroredX }
             // Measuring everything else is work, and turning never asks.
             if sticks, mode == .shapes, new.tool != .turn { new.neighbors = neighbors(of: activeID) }
         }
         if document.scene.floor != nil, !isTwin {
-            let low = bottom(activeID, object.transform), ground = ground(under: activeID, pivot)
+            let low = bottom(activeID, start), ground = ground(under: activeID, pivot)
             if abs(low - ground) < 0.03 { new.footing = ground }
         }
         if new.tool == .bend {
@@ -397,6 +417,7 @@ extension SculptSession {
     }
 
     func continueMove(_ finger: Vec2) {
+        if spreading != nil { return continueSpreading(finger) }
         guard var m = move else { return }
         let last = m.finger
         var next = m.start
@@ -460,14 +481,30 @@ extension SculptSession {
             next.position.y += footing - bottom(m.object, next)
         }
         m.finger = finger
+        m.now = next
         move = m
         var scene = m.before
-        scene[m.object]?.transform = next
+        scene[m.object]?.transform = first(next, m)
         if mode == .animate { writeDown(m.object, in: &scene, since: m.before) }
         // Outside of animating, where it starts is what moves, and its whole way with it.
         document.preview(document.isAnimating ? scene : scene.followed())
         // Crossing the middle swaps which side is the twin's, but not what is in hand.
         isOnTwin = m.isTwin && document.scene.isPair(m.object)
+    }
+
+    /// What a move of one in a row or a ring means for the first, which all of them follow.
+    private func first(_ next: Transform, _ m: LiveMove) -> Transform {
+        guard m.copy != 0, let object = m.before[m.object], let repeats = object.repeats else { return next }
+        var out = object.transform
+        let move = next.position - m.start.position
+        // A whole ring moves the way the finger does. Turned or sized, each does so on the spot, and
+        // the first one faces another way.
+        let back = repeats.turn(m.copy).inverse
+        out.position += m.tool == .move ? move : back.rotate(move)
+        let turn = (next.rotation * m.start.rotation.inverse).normalized
+        if turn != .identity { out.rotation = (back * turn * back.inverse * out.rotation).normalized }
+        out.scale = out.scale * (next.scale / m.start.scale)
+        return out
     }
 
     /// Bowing follows the finger the way pulling an arrow does. The points move once for every
@@ -509,6 +546,7 @@ extension SculptSession {
     }
 
     func endMove() {
+        if spreading != nil { return endSpreading() }
         guard let m = move else { return }
         if let live = bending {
             showBend()
@@ -534,6 +572,7 @@ extension SculptSession {
     }
 
     func cancelMove() {
+        if spreading != nil { return cancelSpreading() }
         guard let m = move else { return }
         if let live = bending { cancelBend(live) }
         bending = nil
@@ -725,7 +764,7 @@ extension SculptSession {
         // Over nothing. Stay as far from the viewer as it is now.
         if m.isStuck { note("stuck", nil, &m) }
         m.isStuck = false
-        let now = document.scene[m.object]?.transform ?? t
+        let now = m.now ?? m.start
         t.rotation = now.rotation
         let middleNow = now.position + offset(now.rotation)
         let anchor = m.isTwin ? middleNow.mirroredX : middleNow
@@ -753,7 +792,7 @@ extension SculptSession {
 
     /// Slides a shape in a flat plane under the finger, so that only what can be seen changes.
     private func slide(_ t: inout Transform, _ m: inout LiveMove, _ finger: Vec2) {
-        let now = document.scene[m.object]?.transform ?? t
+        let now = m.now ?? m.start
         if m.slideFrom?.camera != camera {
             let sofar = now.position - t.position
             m.slideFrom = (camera, m.slideFrom == nil ? moveStart ?? finger : m.finger, m.isTwin ? sofar.mirroredX : sofar)
@@ -852,7 +891,7 @@ extension SculptSession {
         guard sticks, m.before.floor != nil, !m.isTwin, offset.y == 0, offset.lengthSquared > 0,
             let bounds = document.meshes[m.object]?.bounds
         else { return offset }
-        let way = offset.normalized(), middle = m.before.worldMatrix(of: m.object).transformPoint(bounds.center)
+        let way = offset.normalized(), middle = m.copy == 0 ? m.before.worldMatrix(of: m.object).transformPoint(bounds.center) : m.start.matrix.transformPoint(bounds.center)
         guard let hit = sceneHit(Ray(origin: middle, direction: way), skipping: m.object, onlyLocked: true),
             hit.normal.dot(way) < -0.7
         else { return offset }
@@ -1092,6 +1131,7 @@ extension SculptSession {
             scene[object.id]?.sourceChanged = changed
             scene[object.id]?.stretch = nil
             (scene[object.id]!.arch, scene[object.id]!.meets, scene[object.id]!.filling) = (nil, nil, nil)
+            scene[object.id]!.parts = nil
             scene[object.id]?.content = .mesh
             changes.append(.mesh(object.id, new))
         }
@@ -1116,6 +1156,8 @@ extension SculptSession {
         object.stretch = original.stretch
         object.skeleton = original.skeleton
         object.arch = original.arch
+        object.repeats = original.repeats
+        object.parts = original.parts
         let size = mesh.bounds.transformed(by: original.transform.matrix).size
         object.transform.position += document.scene.floor != nil
             ? Vec3(size.x * 1.1, 0, 0) : original.mirrors && !document.scene.isPair(id)
@@ -1154,7 +1196,9 @@ extension SculptSession {
     /// Starts choosing what to join the active shape with. To begin with that is every shape it
     /// touches, and what those touch, which is nearly always the whole character. In a place
     /// things touch just by standing there, so only its own neighbors are chosen.
-    public func beginJoining() {
+    ///
+    /// - Parameter isTogether: to keep them as they are. Then all of a stack is meant, in a place too.
+    public func beginJoining(isTogether: Bool = false) {
         finishTouch()
         guard canJoin else { return }
         let isPlace = document.scene.floor != nil
@@ -1164,7 +1208,7 @@ extension SculptSession {
             let found = left.filter { touches($0, next) }
             left.removeAll(where: found.contains)
             chosen.formUnion(found)
-            if !isPlace { edge += found }
+            if !isPlace || isTogether { edge += found }
         }
         joining = chosen
     }

@@ -6,9 +6,11 @@ import Foundation
 public final class SculptSession {
     public let document: ArtDocument
     /// The object being worked on. It may have been deleted since.
-    public internal(set) var activeID: ObjectID
+    public internal(set) var activeID: ObjectID { didSet { if activeID != oldValue { activeCopy = 0 } } }
     /// Whether the twin is the one that was touched, when the active object has one.
     public internal(set) var isOnTwin = false
+    /// Which one of a row or a ring was touched.
+    public internal(set) var activeCopy = 0
 
     /// What one finger on the model does.
     public enum Mode: String, CaseIterable, Sendable {
@@ -82,6 +84,8 @@ public final class SculptSession {
     /// Shapes chosen so far to be joined with the active one. Nil when not joining.
     public internal(set) var joining: Set<ObjectID>?
     var move: LiveMove?
+    /// The row or ring being spread out.
+    var spreading: Spreading?
     /// The shape being bowed.
     var bending: LiveBend?
     /// Which way a shape is to be bowed, once someone has said so.
@@ -155,7 +159,7 @@ public final class SculptSession {
 
     /// Things a person has now done with their fingers, so the app can stop explaining them.
     public enum Skill: String, CaseIterable, Sendable {
-        case sculpt, turn, moveView, undo, moveShape, draw, paint, pose, secondPose, play, bone, bend
+        case sculpt, turn, moveView, undo, moveShape, spread, together, draw, paint, pose, secondPose, play, bone, bend
     }
 
     // Animating. See Animating.swift.
@@ -172,6 +176,8 @@ public final class SculptSession {
     var skins: [ObjectID: (instance: UUID, revision: UInt64, skeleton: Skeleton, skin: BoneSkin)] = [:]
 
     public internal(set) var practiced: Set<Skill> = []
+    /// What glows in each shape, as last found.
+    var glowing: [ObjectID: (instance: UUID, revision: UInt64, glows: [Glow])] = [:]
 
     private var touches = TouchInterpreter()
     private(set) var live: LiveStroke?
@@ -204,6 +210,7 @@ public final class SculptSession {
     private struct LastPull {
         var object: ObjectID
         var isTwin: Bool
+        var copy: Int
         var brush: Brush
         var start: Vec3
         var normal: Vec3
@@ -337,6 +344,7 @@ public final class SculptSession {
     struct SceneHit {
         var object: ObjectID
         var isTwin: Bool
+        var copy = 0
         var local: SculptMesh.Hit
         var position: Vec3
         var normal: Vec3
@@ -358,13 +366,17 @@ public final class SculptSession {
             // Lamps are there only while a picture is being set up, and never hold anything up.
             if object.light != nil, mode != .scene || skipped != nil { continue }
             guard let mesh = document.meshes[object.id] else { continue }
-            for (i, matrix) in document.scene.places(of: object.id).enumerated() {
+            let places = document.scene.placings(of: object.id), box = places.count > 2 ? mesh.bounds : .empty
+            for place in places {
+                let matrix = place.matrix
+                // Most of a long row is nowhere near.
+                if !box.isEmpty, ray.entry(into: box.transformed(by: matrix)) == nil { continue }
                 guard let hit = hit(mesh, ray, toObject: matrix.affineInverse, toWorld: matrix)
                 else { continue }
                 let distance = (hit.world - ray.origin).length
                 if distance < best?.distance ?? .infinity {
                     best = SceneHit(
-                        object: object.id, isTwin: i == 1, local: hit.local, position: hit.world,
+                        object: object.id, isTwin: place.isTwin, copy: place.copy, local: hit.local, position: hit.world,
                         normal: hit.worldNormal, distance: distance)
                 }
             }
@@ -378,7 +390,7 @@ public final class SculptSession {
     private func canWork(at point: Vec2) -> Bool {
         // A pen can start anywhere. The View dial turns things while it is out.
         if mode == .draw { return true }
-        if mode == .shapes || mode == .scene, handle(at: point) != nil { return true }
+        if mode == .shapes || mode == .scene, handle(at: point) != nil || isOnSpreadKnob(point) { return true }
         if mode == .animate { return canPose(at: point) }
         guard let hit = sceneHit(raised(point)) else { return false }
         // While setting up a picture only lamps move, so a finger can turn the view from
@@ -390,8 +402,8 @@ public final class SculptSession {
 
     /// Where the active object is, on the side that was touched.
     var activeMatrix: Mat4 {
-        let places = document.scene.places(of: activeID)
-        return places[isOnTwin && places.count > 1 ? 1 : 0]
+        let places = document.scene.placings(of: activeID)
+        return (places.first { $0.copy == activeCopy && $0.isTwin == isOnTwin } ?? places.first { $0.copy == activeCopy } ?? places[0]).matrix
     }
 
     private func hit(_ mesh: SculptMesh, _ ray: Ray, toObject: Mat4, toWorld: Mat4)
@@ -421,7 +433,7 @@ public final class SculptSession {
             mode == .paint || !object.isLocked
         else { return }
         cursor = Cursor(finger: finger, point: raised(finger))
-        guard var new = makeStroke(on: hit.object, isTwin: hit.isTwin, with: brush, kind, at: finger) else { return }
+        guard var new = makeStroke(on: hit.object, isTwin: hit.isTwin, copy: hit.copy, with: brush, kind, at: finger) else { return }
         if kind == .grab {
             takeHold(
                 &new, of: Hold(hit.position, hit.normal, at: raised(finger), camera), radius: brushRadius(.grab, at: hit.position))
@@ -433,11 +445,12 @@ public final class SculptSession {
 
     /// Gets an object ready to be brushed.
     private func makeStroke(
-        on id: ObjectID, isTwin: Bool, with b: Brush, _ kind: BrushKind, at finger: Vec2
+        on id: ObjectID, isTwin: Bool, copy: Int, with b: Brush, _ kind: BrushKind, at finger: Vec2
     ) -> LiveStroke? {
         guard let object = document.scene[id] else { return nil }
         activeID = id
         isOnTwin = isTwin
+        activeCopy = copy
         // Once it is sculpted, a drawing is clay.
         if let scene = sceneWithClay(activeID) { document.prepare(.scene(scene)) }
         evenOutScale()
@@ -481,7 +494,7 @@ public final class SculptSession {
         finishStroke()
         guard kind == .grab, let hit = sceneHit(raised(p)), document.scene[hit.object]?.isLocked != true else { return }
         lastPull = LastPull(
-            object: hit.object, isTwin: hit.isTwin, brush: brush, start: hit.position, normal: hit.normal, tip: hit.position, lift: .zero,
+            object: hit.object, isTwin: hit.isTwin, copy: hit.copy, brush: brush, start: hit.position, normal: hit.normal, tip: hit.position, lift: .zero,
             radius: brushRadius(.grab, at: hit.position), revision: document.revision, isRecorded: false)
     }
 
@@ -492,7 +505,7 @@ public final class SculptSession {
         // Until a spot has been moved, it goes by the brush as it is now.
         let b = pull.isRecorded ? pull.brush : brushes[.grab]!
         let radius = pull.isRecorded ? pull.radius : brushRadius(.grab, at: pull.start)
-        guard var new = makeStroke(on: pull.object, isTwin: pull.isTwin, with: b, .grab, at: .zero) else { return }
+        guard var new = makeStroke(on: pull.object, isTwin: pull.isTwin, copy: pull.copy, with: b, .grab, at: .zero) else { return }
         takeHold(&new, of: Hold(pull.start, pull.normal, at: nil, tip: pull.tip, lift: pull.lift, camera), radius: radius)
         live = new
     }
@@ -618,6 +631,7 @@ public final class SculptSession {
         paintBefore = nil
         finishStroke()
         endMove()
+        endSpreading()
         endBone()
         endLine()
         endSteeringMark()
@@ -692,7 +706,7 @@ public final class SculptSession {
             }
             if let hold = current.hold {
                 lastPull = LastPull(
-                    object: current.object, isTwin: isOnTwin, brush: current.stroke.brush, start: hold.start, normal: hold.normal,
+                    object: current.object, isTwin: isOnTwin, copy: activeCopy, brush: current.stroke.brush, start: hold.start, normal: hold.normal,
                     tip: delta == nil ? hold.start : hold.tip, lift: delta == nil ? .zero : hold.lift, radius: current.radius, revision: document.revision,
                     isRecorded: delta != nil)
             }

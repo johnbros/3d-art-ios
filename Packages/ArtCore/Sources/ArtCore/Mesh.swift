@@ -9,10 +9,12 @@ public struct PointSurface: Equatable, Sendable {
     public var mask: UInt8
     /// 255 lets light straight through, which is what glass needs.
     public var clearness: UInt8
+    /// 255 shines by itself, and lights what is around it in a scene.
+    public var glow: UInt8
 
-    public init(roughness: UInt8 = 150, metallic: UInt8 = 0, mask: UInt8 = 0, clearness: UInt8 = 0) {
+    public init(roughness: UInt8 = 150, metallic: UInt8 = 0, mask: UInt8 = 0, clearness: UInt8 = 0, glow: UInt8 = 0) {
         self.roughness = roughness; self.metallic = metallic
-        self.mask = mask; self.clearness = clearness
+        self.mask = mask; self.clearness = clearness; self.glow = glow
     }
 
     public static let clay = PointSurface()

@@ -231,7 +231,9 @@ public enum MeshFile {
     public static func encode(_ mesh: Mesh) -> Data {
         var data = Data(magic)
         data.append(version)
-        data.append(UInt32(5))
+        // Only where something shines, so that everything else stays the file it was.
+        let glows = mesh.surfaces.contains { $0.glow > 0 }
+        data.append(UInt32(glows ? 6 : 5))
         var flat = [Float]()
         flat.reserveCapacity(mesh.positions.count * 3)
         for p in mesh.positions { flat.append(p.x); flat.append(p.y); flat.append(p.z) }
@@ -239,7 +241,8 @@ public enum MeshFile {
         add("faceOffset", .index, 1, mesh.faceOffsets, &data)
         add("corner", .index, 1, mesh.corners, &data)
         add("color", .byte, 4, mesh.colors, &data)
-        add("surface", .byte, 4, mesh.surfaces, &data)
+        add("surface", .byte, 4, mesh.surfaces.map { PointColor($0.roughness, $0.metallic, $0.mask, $0.clearness) }, &data)
+        if glows { add("glow", .byte, 1, mesh.surfaces.map(\.glow), &data) }
         return data
     }
 
@@ -270,12 +273,20 @@ public enum MeshFile {
         }
         let flat = try array("position", Float.self)
         guard flat.count % 3 == 0 else { throw ArtStore.Failure.damaged("position") }
+        var surfaces = try array("surface", PointColor.self).map {
+            PointSurface(roughness: $0.x, metallic: $0.y, mask: $0.z, clearness: $0.w)
+        }
+        if blocks["glow"] != nil {
+            let glow = try array("glow", UInt8.self)
+            guard glow.count == surfaces.count else { throw ArtStore.Failure.damaged("glow") }
+            for i in glow.indices { surfaces[i].glow = glow[i] }
+        }
         let mesh = Mesh(
             positions: (0..<flat.count / 3).map { Vec3(flat[$0 * 3], flat[$0 * 3 + 1], flat[$0 * 3 + 2]) },
             faceOffsets: try array("faceOffset", UInt32.self),
             corners: try array("corner", UInt32.self),
             colors: try array("color", PointColor.self),
-            surfaces: try array("surface", PointSurface.self))
+            surfaces: surfaces)
         do { try mesh.validate() } catch { throw ArtStore.Failure.damaged("mesh: \(error)") }
         return mesh
     }

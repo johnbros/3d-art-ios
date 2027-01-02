@@ -679,6 +679,7 @@ extension PointSurface {
     static func blend(_ a: Self, _ b: Self, _ c: Self, _ w: Vec3) -> Self {
         func p(_ s: Self) -> PointColor { PointColor(s.roughness, s.metallic, s.mask, s.clearness) }
         let v = PointColor.blend(p(a), p(b), p(c), w)
-        return Self(roughness: v.x, metallic: v.y, mask: v.z, clearness: v.w)
+        let glow = Float(a.glow) * w.x + Float(b.glow) * w.y + Float(c.glow) * w.z
+        return Self(roughness: v.x, metallic: v.y, mask: v.z, clearness: v.w, glow: UInt8(clamp(glow + 0.5, 0, 255)))
     }
 }

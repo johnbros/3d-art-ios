@@ -44,9 +44,10 @@ extension SculptSession {
     func neighbors(of id: ObjectID) -> [Neighbor] {
         document.scene.objects.flatMap { object -> [Neighbor] in
             guard object.id != id, object.isVisible, object.light == nil, document.meshes[object.id] != nil else { return [] }
-            let box = extent(object.id, object.transform)
-            return [Neighbor(name: object.name, box: box)]
-                + (document.scene.isPair(object.id) ? [Neighbor(name: object.name, box: box.mirroredX)] : [])
+            let all = (0..<(object.repeats?.count ?? 1)).map { copy in
+                Neighbor(name: object.name, box: extent(object.id, object.repeats?.transform(copy, of: object.transform) ?? object.transform))
+            }
+            return all + (document.scene.isPair(object.id) ? all.map { Neighbor(name: $0.name, box: $0.box.mirroredX) } : [])
         }
     }
 
@@ -54,7 +55,7 @@ extension SculptSession {
     /// be too big.
     func extent(_ id: ObjectID, _ t: Transform) -> Bounds {
         guard let bounds = document.meshes[id]?.bounds else { return .empty }
-        let middle = document.scene[id]?.parent == nil ? t.matrix.transformPoint(bounds.center)
+        let middle = document.scene[id]?.parent == nil || document.scene[id]?.repeats != nil ? t.matrix.transformPoint(bounds.center)
             : document.scene.worldMatrix(of: id).transformPoint(bounds.center)
         let q = t.rotation
         // Nothing to measure when it is turned by quarters.

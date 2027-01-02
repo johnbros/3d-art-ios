@@ -11,6 +11,8 @@ public enum USDWriter {
         public var id: ObjectID
         public var name: String
         public var isTwin: Bool
+        /// Which of a row or a ring.
+        public var copy = 0
         public var matrix: Mat4
         public var mesh: SculptMesh.Snapshot
         public var moves: Moves?
@@ -46,11 +48,14 @@ public enum USDWriter {
         return scene.objects.filter { $0.isVisible && $0.light == nil }.flatMap { object -> [Part] in
             guard let mesh = document.meshes[object.id] else { return [] }
             let snapshot = mesh.snapshot()
-            return scene.places(of: object.id).enumerated().map { i, matrix in
-                var part = Part(id: object.id, name: object.name, isTwin: i == 1, matrix: matrix, mesh: snapshot)
+            // Where each is at every frame, in the same order.
+            let ways = frames > 0 && isMoving(object) ? times.map { scene.placings(of: object.id, at: $0) } : []
+            return scene.placings(of: object.id).enumerated().map { i, place in
+                var part = Part(
+                    id: object.id, name: object.name + (place.copy == 0 ? "" : " \(place.copy + 1)"), isTwin: place.isTwin, copy: place.copy,
+                    matrix: place.matrix, mesh: snapshot)
                 if frames > 0, isMoving(object) {
-                    let way = times.map { scene.worldMatrix(of: object.id, at: $0) }
-                    part.moves = Moves(matrices: i == 1 ? way.map { .mirrorX * $0 } : way)
+                    part.moves = Moves(matrices: ways.map { $0[i].matrix })
                     if let skeleton = object.skeleton, let skin = skins[object.id] {
                         part.moves!.bones = (skeleton, skin, times.map { scene.motion[object.id]?.pose(at: $0)?.turns ?? [:] })
                     }
@@ -255,6 +260,14 @@ public enum USDWriter {
         out.add("        matrix4d primvars:skel:geomBindTransform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )\n")
     }
 
+    /// What shines by itself does so in its own color.
+    private static func emission(_ m: Material) -> String {
+        guard m.finish == .glow else { return " = (0, 0, 0)" }
+        guard let color = m.color else { return " = (0.9, 0.7, 0.4)" }
+        let c = linear(color)
+        return " = (\(c.x), \(c.y), \(c.z))"
+    }
+
     private static func write(_ m: Material, named name: String, to out: inout Text) {
         let path = "/Art/Materials/\(name)", s = m.finish.surface
         out.add("""
@@ -276,6 +289,7 @@ public enum USDWriter {
         out.add("""
                             float inputs:metallic = \(Float(s.metallic) / 255)
                             float inputs:roughness = \(max(0.05, Float(s.roughness) / 255))
+                            color3f inputs:emissiveColor\(emission(m))
                             float inputs:opacity = \(1 - Float(s.clearness) / 255 * 0.8)
                             token outputs:surface
                         }

@@ -3,7 +3,9 @@ import Foundation
 /// One point as the graphics chip reads it. 28 bytes, matching `PackedVertex` in the shader.
 public struct PackedVertex: Sendable {
     public var px, py, pz: Float
-    public var nx, ny, nz, nw: Int16
+    public var nx, ny, nz: Int16
+    /// How much it shines by itself.
+    public var glow: Int16
     public var color: PointColor
     public var roughness, metallic, mask, clearness: UInt8
 }
@@ -650,7 +652,7 @@ public final class SculptMesh: @unchecked Sendable {
             let p = positions[v], n = normals[v] * 32767, s = surfaces[v]
             destination[v] = PackedVertex(
                 px: p.x, py: p.y, pz: p.z,
-                nx: Int16(n.x), ny: Int16(n.y), nz: Int16(n.z), nw: 0,
+                nx: Int16(n.x), ny: Int16(n.y), nz: Int16(n.z), glow: Int16(s.glow) * 128,
                 color: colors[v],
                 roughness: s.roughness, metallic: s.metallic, mask: s.mask, clearness: s.clearness)
         }

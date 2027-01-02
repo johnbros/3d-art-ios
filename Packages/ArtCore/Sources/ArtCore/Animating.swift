@@ -387,6 +387,7 @@ extension SculptSession {
         if let hit {
             activeID = hit.object
             isOnTwin = hit.isTwin
+            activeCopy = hit.copy
         }
         if animateTool == .pose, activeObject?.skeleton == nil { animateTool = .move }
     }
@@ -394,7 +395,7 @@ extension SculptSession {
     // MARK: Bones on screen
 
     private func places(_ id: ObjectID) -> [(matrix: Mat4, isTwin: Bool)] {
-        document.scene.places(of: id).enumerated().map { ($1, $0 == 1) }
+        document.scene.placings(of: id).filter { $0.copy == 0 }.map { ($0.matrix, $0.isTwin) }
     }
 
     /// The bones of the shape in hand, to draw and to catch fingers with.
@@ -455,16 +456,16 @@ extension SculptSession {
     }
 
     /// What is under a finger, with everything bent the way it shows.
-    func shownHit(_ point: Vec2) -> (object: ObjectID, isTwin: Bool, position: Vec3)? {
+    func shownHit(_ point: Vec2) -> (object: ObjectID, isTwin: Bool, copy: Int, position: Vec3)? {
         let ray = camera.ray(through: point, viewport)
         let bent = document.scene.objects.filter { $0.isVisible && $0.skeleton.map { $0 != $0.atRest } == true && skin(of: $0.id) != nil }
-        var best = sceneHit(ray, skippingAll: Set(bent.map(\.id))).map { (object: $0.object, isTwin: $0.isTwin, distance: $0.distance) }
+        var best = sceneHit(ray, skippingAll: Set(bent.map(\.id))).map { (object: $0.object, isTwin: $0.isTwin, copy: $0.copy, distance: $0.distance) }
         for object in bent {
             guard let mesh = document.meshes[object.id], let skin = skin(of: object.id), let matrices = object.skeleton?.matrices else { continue }
             let positions = mesh.positions
             let posed = positions.indices.map { skin.move(positions[$0], $0, by: matrices) }
-            for (i, matrix) in document.scene.places(of: object.id).enumerated() {
-                let inside = matrix.affineInverse
+            for place in document.scene.placings(of: object.id) {
+                let inside = place.matrix.affineInverse
                 let from = inside.transformPoint(ray.origin), way = inside.transformVector(ray.direction)
                 for t in 0..<mesh.triangleCount {
                     let (a, b, c) = mesh.corners(t)
@@ -476,11 +477,11 @@ extension SculptSession {
                     let q = s.cross(ab), v = way.dot(q) / det, d = ac.dot(q) / det
                     guard v >= 0, u + v <= 1, d > 0, d < best?.distance ?? .infinity else { continue }
                     if hidesProtected, mesh.isHidden(t) { continue }
-                    best = (object.id, i == 1, d)
+                    best = (object.id, place.isTwin, place.copy, d)
                 }
             }
         }
-        return best.map { ($0.object, $0.isTwin, ray.at($0.distance)) }
+        return best.map { ($0.object, $0.isTwin, $0.copy, ray.at($0.distance)) }
     }
 
     // MARK: Bending

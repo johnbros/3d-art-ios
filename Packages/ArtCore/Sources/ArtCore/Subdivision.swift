@@ -20,7 +20,7 @@ extension Mesh {
         for f in 0..<faceCount {
             let c = face(f)
             var middle = Vec3.zero
-            var color = SIMD4<UInt32>.zero, surface = SIMD4<UInt32>.zero
+            var color = SIMD4<UInt32>.zero, surface = SIMD8<UInt32>.zero
             for v in c {
                 middle += positions[Int(v)]
                 color &+= SIMD4<UInt32>(truncatingIfNeeded: colors[Int(v)])
@@ -93,14 +93,14 @@ extension Mesh {
 }
 
 extension PointSurface {
-    var wide: SIMD4<UInt32> {
-        SIMD4(UInt32(roughness), UInt32(metallic), UInt32(mask), UInt32(clearness))
+    var wide: SIMD8<UInt32> {
+        SIMD8(UInt32(roughness), UInt32(metallic), UInt32(mask), UInt32(clearness), UInt32(glow), 0, 0, 0)
     }
 
-    init(wide w: SIMD4<UInt32>) {
+    init(wide w: SIMD8<UInt32>) {
         self.init(
-            roughness: UInt8(truncatingIfNeeded: w.x), metallic: UInt8(truncatingIfNeeded: w.y),
-            mask: UInt8(truncatingIfNeeded: w.z), clearness: UInt8(truncatingIfNeeded: w.w))
+            roughness: UInt8(truncatingIfNeeded: w[0]), metallic: UInt8(truncatingIfNeeded: w[1]),
+            mask: UInt8(truncatingIfNeeded: w[2]), clearness: UInt8(truncatingIfNeeded: w[3]), glow: UInt8(truncatingIfNeeded: w[4]))
     }
 }
 

@@ -438,7 +438,7 @@ extension ArtDocument {
         func put(_ item: Exchange.Item, as id: ObjectID, name: String) {
             var object = SceneObject(
                 id: id, name: name, transform: item.transform, mirrors: item.mirrors, content: .mesh)
-            if let old = scene[id] { object.parent = old.parent; object.isVisible = old.isVisible; object.isLocked = old.isLocked; object.source = old.source; object.sourceChanged = old.sourceChanged; object.stretch = old.stretch; object.skeleton = old.skeleton }
+            if let old = scene[id] { object.parent = old.parent; object.isVisible = old.isVisible; object.isLocked = old.isLocked; object.source = old.source; object.sourceChanged = old.sourceChanged; object.stretch = old.stretch; object.skeleton = old.skeleton; object.repeats = old.repeats }
             scene[id] = object
             changes.append(.mesh(id, plan.built[item.id]!))
         }
@@ -451,7 +451,7 @@ extension ArtDocument {
             changes.append(.mesh(id, plan.built[id]!))
             // Whatever it was before, what comes back is points and faces.
             scene[id]!.content = .mesh
-            (scene[id]!.arch, scene[id]!.meets, scene[id]!.filling) = (nil, nil, nil)
+            (scene[id]!.arch, scene[id]!.meets, scene[id]!.filling, scene[id]!.parts) = (nil, nil, nil, nil)
         }
         for id in plan.newPlaces {
             scene[id]?.transform = items[id]!.transform

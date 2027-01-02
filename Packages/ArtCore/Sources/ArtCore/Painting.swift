@@ -3,6 +3,8 @@ import Foundation
 /// How a surface takes the light.
 public enum Finish: String, CaseIterable, Codable, Sendable {
     case clay, satin, shiny, metal, glass
+    /// Shines by itself, and lights what is around it in a scene.
+    case glow
 
     public var surface: PointSurface {
         switch self {
@@ -11,12 +13,14 @@ public enum Finish: String, CaseIterable, Codable, Sendable {
         case .shiny: PointSurface(roughness: 25)
         case .metal: PointSurface(roughness: 70, metallic: 255)
         case .glass: PointSurface(roughness: 15, clearness: 200)
+        case .glow: PointSurface(glow: 255)
         }
     }
 
     /// The one a surface is most like.
     public init(_ s: PointSurface) {
-        if s.clearness > 100 { self = .glass
+        if s.glow > 127 { self = .glow
+        } else if s.clearness > 100 { self = .glass
         } else if s.metallic > 127 { self = .metal
         } else if s.roughness > 120 { self = .clay
         } else if s.roughness > 57 { self = .satin
@@ -74,6 +78,7 @@ extension SculptStroke {
                     surfaces[v].roughness = surfaces[v].roughness.moved(toward: goal.roughness, by: w)
                     surfaces[v].metallic = surfaces[v].metallic.moved(toward: goal.metallic, by: w)
                     surfaces[v].clearness = surfaces[v].clearness.moved(toward: goal.clearness, by: w)
+                    surfaces[v].glow = surfaces[v].glow.moved(toward: goal.glow, by: w)
                 }
             }
         }
@@ -85,11 +90,12 @@ extension SculptStroke {
         new.reserveCapacity(points.count)
         for (i, v) in points.enumerated() {
             let around = mesh.neighbors[Int(v)]
-            var sum = Vec4.zero, rough: Float = 0, metal: Float = 0, clear: Float = 0
+            var sum = Vec4.zero, rough: Float = 0, metal: Float = 0, clear: Float = 0, glow: Float = 0
             for u in around {
                 let c = mesh.colors[Int(u)], s = mesh.surfaces[Int(u)]
                 sum += Vec4(Float(c.x), Float(c.y), Float(c.z), Float(c.w))
                 rough += Float(s.roughness); metal += Float(s.metallic); clear += Float(s.clearness)
+                glow += Float(s.glow)
             }
             var c = mesh.colors[Int(v)], s = mesh.surfaces[Int(v)]
             if !around.isEmpty {
@@ -102,6 +108,7 @@ extension SculptStroke {
                 s.roughness = toward(s.roughness, rough * n)
                 s.metallic = toward(s.metallic, metal * n)
                 s.clearness = toward(s.clearness, clear * n)
+                s.glow = toward(s.glow, glow * n)
             }
             new.append((c, s))
         }
@@ -140,20 +147,25 @@ extension SculptMesh {
 
     /// What it takes to cover the whole mesh, except where it is protected. What isn't given
     /// stays as it is.
-    func filling(color: PointColor?, finish: Finish?) -> SculptDelta {
+    ///
+    /// - Parameter only: some of the points, or nil for all.
+    func filling(color: PointColor?, finish: Finish?, only: Set<UInt32>? = nil) -> SculptDelta {
         let goal = finish?.surface
         return SculptDelta(pieces: chunks.indices.map { c in
             var piece = SculptDelta.Piece(chunk: c)
+            func isIn(_ v: Int) -> Bool { only?.contains(UInt32(v)) ?? true }
             piece.colors = chunks[c].points.map { v in
-                color.map { colors[v].moved(toward: $0, by: 1 - Float(surfaces[v].mask) / 255) } ?? colors[v]
+                guard isIn(v) else { return colors[v] }
+                return color.map { colors[v].moved(toward: $0, by: 1 - Float(surfaces[v].mask) / 255) } ?? colors[v]
             }
             piece.surfaces = chunks[c].points.map { v in
                 var s = surfaces[v]
-                guard let goal else { return s }
+                guard let goal, isIn(v) else { return s }
                 let w = 1 - Float(s.mask) / 255
                 s.roughness = s.roughness.moved(toward: goal.roughness, by: w)
                 s.metallic = s.metallic.moved(toward: goal.metallic, by: w)
                 s.clearness = s.clearness.moved(toward: goal.clearness, by: w)
+                s.glow = s.glow.moved(toward: goal.glow, by: w)
                 return s
             }
             return piece
@@ -179,7 +191,10 @@ extension SculptSession {
         guard let hit = sceneHit(point) else { return }
         activeID = hit.object
         isOnTwin = hit.isTwin
-        paintActive(paint)
+        activeCopy = hit.copy
+        // What is put together is colored part by part.
+        let part = activeObject?.parts == nil ? nil : document.meshes[hit.object]?.shell(at: hit.local.position)
+        paintActive(color: paint.color, finish: paint.finish, only: part)
         practiced.insert(.paint)
     }
 
@@ -199,7 +214,7 @@ extension SculptSession {
     ///
     /// - Parameter isTrial: one of many while someone is still choosing. Each takes the place of
     ///   the one before it, so together they are one step to undo.
-    public func paintActive(color: PointColor?, finish newFinish: Finish? = nil, isTrial: Bool = false) {
+    public func paintActive(color: PointColor?, finish newFinish: Finish? = nil, only: Set<UInt32>? = nil, isTrial: Bool = false) {
         finishTouch()
         if isTrial, let last = trial, last.object == activeID, last.revision == document.revision { document.undo() }
         trial = nil
@@ -214,7 +229,7 @@ extension SculptSession {
             document.perform(.group([.mesh(activeID, SculptMesh(drawing.makeMesh())), .scene(scene)]))
             return
         }
-        let delta = mesh.filling(color: color, finish: newFinish)
+        let delta = mesh.filling(color: color, finish: newFinish, only: only)
         guard zip(mesh.chunks, delta.pieces).contains(where: { chunk, piece in
             !mesh.colors[chunk.points].elementsEqual(piece.colors!)
                 || !mesh.surfaces[chunk.points].elementsEqual(piece.surfaces!)
