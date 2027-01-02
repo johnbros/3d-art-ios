@@ -172,6 +172,7 @@ struct StudioScreen: View {
                             Button("Front", systemImage: "person.fill") { studio.look(from: .front) }
                             Button("Side", systemImage: "person.fill.turn.right") { studio.look(from: .side) }
                             Button("Top", systemImage: "arrow.down.to.line") { studio.look(from: .top) }
+                            Button("Angle", systemImage: "rotate.3d") { studio.look(from: .usual) }
                         }
                         if studio.mode == .shapes {
                             Toggle("Keep this shape still", systemImage: "pin", isOn: Binding(
@@ -349,6 +350,17 @@ struct StudioScreen: View {
         case .size(let s): "\(Int((s * 100).rounded()))%"
         case .middle: "In the middle"
         case .stuck: studio.isScene ? "Resting here" : "Attached"
+        case .nearer(let d): d == 0 ? "Drag for nearer or farther" : d > 0 ? "Nearer to you" : "Farther away"
+        case .higher(let d): d == 0 ? "Drag for higher or lower" : d > 0 ? "Higher" : "Lower"
+        case .lined(let lineup):
+            switch lineup.kind {
+            case .onTop: "On top of \(lineup.name)"
+            case .under: "Right under \(lineup.name)"
+            case .touching: "Up against \(lineup.name)"
+            case .level: "In line with \(lineup.name)"
+            case .middle: "In the middle of \(lineup.name)"
+            case .floor: "On the ground"
+            }
         case nil: nil
         }
     }
@@ -372,7 +384,9 @@ struct StudioScreen: View {
                                 .animation(.easeInOut(duration: 0.2), value: studio.hasProtection)
                             }
                         // Not while there is something to choose from in front of them.
-                        case .shapes: shapeTools.allowsHitTesting(!isAdding)
+                        case .shapes:
+                            shapeTools.allowsHitTesting(!isAdding)
+                                .overlay(alignment: .topLeading) { if studio.isScene { views.offset(y: -46) } }
                         case .draw: pens
                         case .paint: paintTools
                         case .animate:
@@ -491,6 +505,30 @@ struct StudioScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(title.lowercased())
+    }
+
+    /// Straight views, for putting things exactly where they belong.
+    private var views: some View {
+        HStack(spacing: 0) {
+            ForEach(Studio.Angle.allCases, id: \.self) { angle in
+                let isChosen = studio.facing == angle.facing
+                Button { studio.look(from: angle) } label: {
+                    Text(angle.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(isChosen ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.8)))
+                        .padding(.horizontal, 11)
+                        .frame(height: 38)
+                        .contentShape(.rect)
+                }
+                .accessibilityLabel("Look from: \(angle.title)")
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+                .accessibilityIdentifier("look-\(angle.title.lowercased())")
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 5)
+        .glassEffect(.panel.interactive(), in: .capsule)
+        .sensoryFeedback(.selection, trigger: studio.facing)
     }
 
     private var addButton: some View {

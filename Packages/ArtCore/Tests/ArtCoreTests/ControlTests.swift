@@ -61,11 +61,40 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         #expect(widest > 140)
     }
 
-    @Test func tiltStopsAtStraightUpAndDown() {
+    @Test func tiltStopsBeforeTurningOnlySpinsThePicture() {
         var c = camera
         c.orbit(by: Vec2(0, 10_000))
-        #expect(c.pitch == .pi / 2)
-        #expect(abs(c.up.length - 1) < 1e-5)
+        #expect(c.pitch < 1.2 && c.pitch > 1)
+        c.orbit(by: Vec2(0, -20_000))
+        #expect(c.pitch > -1.2 && c.pitch < -1)
+        // From straight above, turning tips it back, a little at a time.
+        c.pitch = .pi / 2
+        c.orbit(by: Vec2(10, 0))
+        #expect(c.pitch < .pi / 2 && c.pitch > 1.4)
+        for _ in 0..<10 { c.orbit(by: Vec2(10, 0)) }
+        #expect(c.pitch < 1.2 && c.pitch > 1)
+    }
+
+    @Test func aFlatViewShowsWhatIsInLineInLine() {
+        var c = OrbitCamera(target: Vec3(0.5, 1, 0), distance: 9, yaw: 0, pitch: 0)
+        func gap() -> Float { (c.project(Vec3(3, 2, 3), phone)! - c.project(Vec3(3, 2, -3), phone)!).length }
+        #expect(gap() > 20)
+        let wide = c.project(Vec3(3, 1, 0), phone)!
+        c.lens = OrbitCamera.flatLens
+        #expect(gap() < 3)
+        // What is as far away as the middle stays where it was.
+        #expect((c.project(Vec3(3, 1, 0), phone)! - wide).length < 0.01)
+        let p = Vec3(1.2, 2.3, -2), at = c.project(p, phone)!
+        #expect((c.unproject(at, facingPlaneThrough: p, phone) - p).length < 0.01)
+    }
+
+    @Test func aViewSavedBeforeThereWereFlatOnesStillOpens() throws {
+        let old = #"{"target":[0,1,0],"distance":4,"yaw":0.5,"pitch":0.2}"#
+        let c = try JSONDecoder().decode(OrbitCamera.self, from: Data(old.utf8))
+        #expect(c.lens == 1 && c.distance == 4)
+        var flat = c
+        flat.lens = OrbitCamera.flatLens
+        #expect(try JSONDecoder().decode(OrbitCamera.self, from: JSONEncoder().encode(flat)) == flat)
     }
 
     @Test func theBubbleShowsTheBrushInItsMiddle() {

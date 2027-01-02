@@ -31,6 +31,9 @@ final class Studio {
     private(set) var joinCount: Int?
     private(set) var activeName = ""
     private(set) var handles: [Handle] = []
+    /// What the shape in hand has clicked into line with.
+    private(set) var guides: [[Vec2]] = []
+    private(set) var groundLine: Float?
     private(set) var measure: SculptSession.Measure?
     private(set) var snapCount = 0
     /// Where the view is from, in words.
@@ -318,7 +321,7 @@ final class Studio {
         if isScene {
             use(SculptSession(
                 document: ArtDocument(scene: ArtCore.Scene(floor: 0)),
-                camera: nil, startingAt: OrbitCamera(distance: 12, yaw: 0.6, pitch: 0.42)), as: id, savedIn: store)
+                camera: nil, startingAt: .overAPlace), as: id, savedIn: store)
             mode = .shapes
         } else {
             let mesh = await Self.make(.ball)
@@ -639,6 +642,8 @@ final class Studio {
         update(\.measure, session.measure)
         update(\.snapCount, session.snapCount)
         update(\.facing, Self.words(for: session.camera))
+        update(\.guides, session.guides)
+        update(\.groundLine, session.groundLine)
         update(\.handles, session.isMoving && session.heldHandle == nil ? [] : session.handles)
         if mode != session.mode { mode = session.mode }
         if tool != session.tool { tool = session.tool }
@@ -660,8 +665,8 @@ final class Studio {
 
     private static func words(for camera: OrbitCamera) -> String {
         let yaw = camera.yaw.remainder(dividingBy: 2 * .pi)
+        guard camera.isFlat else { return "At an angle" }
         if camera.pitch > 1.4 { return "From above" }
-        guard abs(camera.pitch) < 0.05 else { return "At an angle" }
         if abs(yaw) < 0.05 { return "From the front" }
         return abs(yaw - .pi / 2) < 0.05 ? "From the side" : "At an angle"
     }
@@ -748,7 +753,12 @@ final class Studio {
         command { $0.undo() }
     }
     func redo() { command { $0.redo() } }
-    func frameAll() { command { $0.frameAll(animated: true) } }
+    /// Back to the view a piece opens in, however far it was turned.
+    func resetView() {
+        command { $0.resetView() }
+        // The lesson about the dial is done only by turning it.
+        if lesson != .turn { tell("Back to the usual view") }
+    }
     func turn(by drag: CGSize) {
         command { $0.turn(by: Vec2(Float(drag.width), Float(drag.height))) }
         if mode == .draw { learn(.lookAround) }
@@ -872,7 +882,27 @@ final class Studio {
         }
     }
 
-    enum Angle { case front, side, top }
+    enum Angle: CaseIterable {
+        case front, side, top, usual
+
+        var title: String {
+            switch self {
+            case .front: "Front"
+            case .side: "Side"
+            case .top: "Top"
+            case .usual: "Angle"
+            }
+        }
+
+        var facing: String {
+            switch self {
+            case .front: "From the front"
+            case .side: "From the side"
+            case .top: "From above"
+            case .usual: "At an angle"
+            }
+        }
+    }
 
     func look(from angle: Angle) {
         command { session in
@@ -880,6 +910,7 @@ final class Studio {
             case .front: session.look(yaw: 0, pitch: 0)
             case .side: session.look(yaw: .pi / 2, pitch: 0)
             case .top: session.look(yaw: 0, pitch: .pi / 2)
+            case .usual: session.resetView()
             }
         }
     }
