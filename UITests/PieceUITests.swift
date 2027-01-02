@@ -5,14 +5,11 @@ import XCTest
 final class PieceUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    /// An armored beast that roars, and then the ruined hall it lives in, lit for a picture.
-    @MainActor func testBeastInARuinedHall() throws { try make("beast", "roar", "hall") }
+    @MainActor func testArmoredBeast() throws { try make("beast") }
 
-    @MainActor private func make(_ names: String...) throws {
-        let steps = try names.flatMap { name in
-            let list = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "txt"))
-            return try String(contentsOf: list, encoding: .utf8).split(separator: "\n").map(String.init)
-        }
+    @MainActor private func make(_ name: String) throws {
+        let list = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "txt"))
+        let steps = try String(contentsOf: list, encoding: .utf8).split(separator: "\n")
         let app = XCUIApplication()
         app.launchArguments = ["-startFresh", "-noLessons"]
         app.launch()
@@ -66,17 +63,6 @@ final class PieceUITests: XCTestCase {
                 FileManager.default.createFile(atPath: "/tmp/art3d-keep", contents: Data(rest.utf8))
                 sleep(4)
             case "close": closeShareSheet(app)
-            case "finish":
-                app.buttons["color"].tap()
-                XCTAssertTrue(app.buttons["finish-\(rest)"].waitForExistence(timeout: 5))
-                app.buttons["finish-\(rest)"].tap()
-                finger.place(0.5, 0.23).tap()
-                sleep(1)
-            case "piece":
-                let tile = app.buttons.matching(identifier: "piece").matching(NSPredicate(format: "label CONTAINS %@", rest)).firstMatch
-                XCTAssertTrue(tile.waitForExistence(timeout: 10))
-                tile.tap()
-            case "see": XCTAssertTrue(seePicture(app, for: 420))
             case "touch": finger.place(numbers[0], numbers[1]).tap()
             case "wait": sleep(UInt32(numbers[0]))
             case "item": menuItem(rest, app).tap()

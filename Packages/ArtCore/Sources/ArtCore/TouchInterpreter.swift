@@ -59,8 +59,6 @@ public struct TouchInterpreter: Sendable {
     static let tapTime = 0.3
     /// A stroke shorter than this gives way when a second finger lands.
     static let giveWayDistance: Float = 14
-    /// A longer one stays when the system takes the finger away.
-    static let keepDistance: Float = 60
 
     public init() {}
 
@@ -143,17 +141,12 @@ public struct TouchInterpreter: Sendable {
         fingers.remove(at: i)
         var actions: [TouchAction] = []
         switch state {
-        case .undecided(let buffer):
-            // So quick that it was over before it was seen to move.
-            if (sample.point - buffer[0]).length > Self.slop {
-                actions = beginStroke(buffer + [sample.point]) + [.strokeEnded]
-            } else {
-                actions = tap(sample)
-            }
+        case .undecided:
+            actions = tap(sample)
             state = .waiting
-        case .stroking(_, let last):
+        case .stroking:
             if sample.id == firstTouch?.id {
-                actions = sample.point == last ? [.strokeEnded] : [.strokeMoved(sample.point), .strokeEnded]
+                actions = [.strokeEnded]
                 state = .waiting
             }
         case .turning:
@@ -185,8 +178,7 @@ public struct TouchInterpreter: Sendable {
             firstTouch = nil
             lastTap = nil
         }
-        // What has come this far was meant, and a call in the middle of it shouldn't undo it.
-        if case .stroking(let travel, _) = state { return [travel < Self.keepDistance ? .strokeCancelled : .strokeEnded] }
+        if case .stroking = state { return [.strokeCancelled] }
         return []
     }
 

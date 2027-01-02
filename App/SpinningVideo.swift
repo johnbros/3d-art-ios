@@ -6,9 +6,10 @@ import UIKit
 extension Sending {
     nonisolated static let videoSide = 1080
     nonisolated private static let framesPerSecond = 30
+    nonisolated private static let seconds = 6
 
     /// - Parameter picture: draws the piece as it looks that far through the video, from 0 to 1.
-    @MainActor static func video(title: String, seconds: Double, picture: (Float) -> CGImage?) async throws -> URL {
+    @MainActor static func video(title: String, picture: (Float) -> CGImage?) async throws -> URL {
         let out = try place(title, "mp4"), side = videoSide
         let writer = try AVAssetWriter(outputURL: out, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -29,7 +30,7 @@ extension Sending {
         }
         try check(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
-        let count = Int((seconds * Double(framesPerSecond)).rounded())
+        let count = seconds * framesPerSecond
         for i in 0..<count {
             while !input.isReadyForMoreMediaData {
                 try check(writer.status == .writing)

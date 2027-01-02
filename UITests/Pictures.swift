@@ -28,11 +28,6 @@ extension XCTestCase {
         sleep(2)
     }
 
-    /// Waits for a finished picture to come up.
-    @MainActor func seePicture(_ app: XCUIApplication, for seconds: TimeInterval) -> Bool {
-        app.buttons["Done"].waitForExistence(timeout: seconds)
-    }
-
     /// Swipes the system's share sheet away, which is how a person closes it.
     ///
     /// - Parameter name: the button under it that has to be back in reach.

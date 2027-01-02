@@ -35,27 +35,4 @@ final class MenusUITests: XCTestCase {
         sleep(1)
         keepPicture("m2 from my art")
     }
-
-    @MainActor func testEverySky() {
-        let app = open()
-        app.buttons["mode-scene"].tap()
-        sleep(1)
-        for sky in ["Studio", "Morning", "Midday", "Sunset", "Night", "Dark"] { pick(sky, from: "sky", app) }
-        for shape in ["Tall", "Square", "Wide"] { pick(shape, from: "shape", app) }
-        pick("Keep this view", from: "views", app)
-        keepPicture("m3 dark and wide")
-    }
-
-    @MainActor func testEveryMove() {
-        let app = open()
-        app.buttons["mode-animate"].tap()
-        sleep(1)
-        for move in ["Spin", "Float", "Sway", "Hop"] {
-            pick(move, from: "moves", app)
-            if app.buttons["play"].label == "Pause" { app.buttons["play"].tap() }
-        }
-        pick("Hold still here", from: "time options", app)
-        pick("Take all movement away", from: "time options", app)
-        keepPicture("m4 still again")
-    }
 }

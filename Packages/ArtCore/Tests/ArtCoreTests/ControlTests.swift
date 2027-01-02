@@ -242,19 +242,6 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         _ = move(&t, 1, 150, 100, 0.02)
         #expect(t.cancelled() == [.strokeCancelled])
         #expect(t.isIdle)
-        // A long one was meant, and a phone call in the middle of it keeps it.
-        _ = begin(&t, 1, 100, 100, 1)
-        for i in 1...8 { _ = move(&t, 1, 100 + Float(i) * 10, 100, 1 + Double(i) * 0.02) }
-        #expect(t.cancelled() == [.strokeEnded] && t.isIdle)
-    }
-
-    @Test func aDragThatIsOverBeforeItWasSeenIsStillADrag() {
-        var t = TouchInterpreter()
-        _ = begin(&t, 1, 100, 100, 0)
-        #expect(end(&t, 1, 160, 100, 0.1) == [.strokeBegan(Vec2(100, 100)), .strokeMoved(Vec2(160, 100)), .strokeEnded])
-        _ = begin(&t, 1, 100, 100, 1)
-        _ = move(&t, 1, 120, 100, 1.02)
-        #expect(end(&t, 1, 140, 100, 1.1) == [.strokeMoved(Vec2(140, 100)), .strokeEnded])
     }
 }
 
