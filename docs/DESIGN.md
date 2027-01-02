@@ -87,6 +87,25 @@ faces where the result crosses zero. Parts hidden inside are gone, so a brush ca
 seam. Six parts take about half a second on a 4-core Linux machine. Evening out a
 single shape is the same step.
 
+### Pulling, and how near or far
+
+Glass has no depth, so a finger that drags clay down says nothing about whether it should also come
+closer. **Grab** moves along a pane that stands straight up through the spot it took hold of, so down
+on the screen is down for the clay however the view is tilted. Seen from high above, the pane lies
+flat. What is held slides over clay that bulges out in front of the pane, because going through it
+would press a dent. A long slide takes more of the clay around it along, or the skin would fold.
+
+Two things make the depth visible and adjustable:
+
+- **From the side:** while the finger is down, a round window at the top shows the same thing from
+  the viewer's right, with near on the left and far on the right. It keeps away from the finger.
+- **Nearer and Farther:** a wheel above the tools. The other thumb can turn it during a pull. After
+  the finger lifts it goes on moving the last pull, as part of the same undo step, so one finger is
+  enough. A tap with Grab chooses a spot without moving it, which the wheel then pushes or pulls.
+
+Turning the view during a pull leaves the clay where it is, and from there the finger moves it along
+a pane that faces the new view.
+
 ### Detail where it is needed
 
 A brush is as fine as its size on screen, so moving closer makes finer marks, and the clay has to

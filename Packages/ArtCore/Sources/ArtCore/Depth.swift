@@ -48,7 +48,11 @@ public struct Pane: Equatable, Sendable {
 struct Hold {
     /// Where it was taken, and where it is now.
     let start: Vec3
+    /// Which way the clay faced there.
+    let normal: Vec3
     private(set) var tip: Vec3
+    /// How much the way over the clay rises above a straight one, halfway along.
+    private(set) var lift: Vec3
     private(set) var pane: Pane
     /// Nil once the finger has lifted and only the depth is being changed.
     var finger: Vec2?
@@ -57,8 +61,12 @@ struct Hold {
     /// From the finger to what it holds. Turning the view moves one and not the other.
     private var slip = Vec2.zero
     private var view: OrbitCamera
+    /// How near or far it is was set on purpose, so the clay may go under the surface too.
+    private var isSteered = false
 
-    init(_ start: Vec3, at finger: Vec2?, tip: Vec3? = nil, _ camera: OrbitCamera) {
+    init(_ start: Vec3, _ normal: Vec3, at finger: Vec2?, tip: Vec3? = nil, lift: Vec3 = .zero, _ camera: OrbitCamera) {
+        self.normal = normal
+        self.lift = lift
         self.start = start
         self.tip = tip ?? start
         self.finger = finger
@@ -67,22 +75,45 @@ struct Hold {
         pane = Pane(through: self.tip, facing: camera)
     }
 
+    /// How far around the clay has to come along. Sliding skin sideways by more than about half
+    /// the brush folds it over what lies ahead, so a longer slide takes more with it. Pulling
+    /// straight out doesn't.
+    func reach(_ radius: Float) -> Float {
+        let way = tip - start, slide = (way - normal * way.dot(normal)).length * 1.75
+        guard slide > radius else { return radius }
+        // In steps, so it isn't gathered anew for every hair's breadth.
+        return radius * min(1.4, pow(1.12, (log2(slide / radius) / log2(1.12)).rounded(.up)))
+    }
+
     /// Catches up with the finger and the view.
-    mutating func follow(_ camera: OrbitCamera, _ viewport: Viewport) {
+    ///
+    /// - Parameter surface: where a line of sight meets the clay as it was before the pull. What is
+    ///   held slides over it, or pulling down the front of a ball would press a dent into it.
+    mutating func follow(_ camera: OrbitCamera, _ viewport: Viewport, over surface: (Ray) -> Vec3?) {
         if camera != view {
             // What is held stays where it is while the view turns around it.
             if let at = camera.project(tip, viewport) { slip = at - met }
             pane = Pane(through: tip, facing: camera)
             view = camera
         }
-        guard let finger else { return }
-        if let p = pane.meet(camera.ray(through: finger + slip, viewport)) { tip = p }
+        guard let finger, finger != met else { return }
+        let ray = camera.ray(through: finger + slip, viewport)
+        let flat = pane.meet(ray), above = isSteered ? nil : surface(ray)
+        func away(_ p: Vec3?) -> Float { p.map { ($0 - ray.origin).length } ?? .infinity }
+        if let p = away(above) < away(flat) ? above : flat { tip = p }
         met = finger
+        guard !isSteered, let from = camera.project(start, viewport) else { return }
+        let halfway = camera.ray(through: (from + finger + slip) / 2, viewport), straight = (start + tip) / 2
+        let rise = surface(halfway).map { $0 - straight } ?? .zero
+        lift = rise.dot(halfway.direction) < 0 ? rise : .zero
     }
 
-    mutating func push(_ distance: Float) {
+    mutating func push(_ distance: Float, _ viewport: Viewport) {
+        // From where it is now, which may be out in front of the pane.
+        pane.through = tip
         pane.push(distance)
-        if finger == nil { tip -= pane.normal * distance }
+        isSteered = true
+        if let finger, let p = pane.meet(view.ray(through: finger + slip, viewport)) { tip = p } else { tip -= pane.normal * distance }
     }
 }
 
@@ -327,8 +358,10 @@ extension SculptSession {
         let box = sceneBounds
         // All of it, or as much as shows on the screen after moving closer.
         let shown = camera.worldPerPoint(at: spot, viewport) * viewport.size.x * 0.5
-        let isWhole = !box.isEmpty && box.radius * 1.15 < shown * 1.25
-        let radius = isWhole ? box.radius * 1.15 : shown
+        let back = Pane(through: spot, facing: OrbitCamera(yaw: camera.yaw, pitch: 0)).normal
+        let whole = max(box.size.y, abs(box.size.x * back.x) + abs(box.size.z * back.z)) * 0.5 * 1.25
+        let isWhole = !box.isEmpty && whole < shown * 1.5
+        let radius = isWhole ? whole : shown
         let toSide = OrbitCamera(yaw: camera.yaw + .pi / 2, pitch: 0).back
         let blocking = document.scene.objects.filter { object in
             guard object.isVisible, object.id != activeID || live == nil else { return false }

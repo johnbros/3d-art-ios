@@ -64,7 +64,9 @@ public final class SculptStroke {
         var weights: [Vec2]
         var origins: [Vec3]
         var chunks: [Int]
-        var radius: Float
+        var dab: Dab
+        /// Of the brush itself, which sets how fine the clay has to be.
+        var brushRadius: Float
     }
 
     /// The length of a triangle's side where a brush adds detail, as a share of its radius.
@@ -293,19 +295,37 @@ public final class SculptStroke {
         gather(dabs, facingOnly: false)
         grab = Grab(
             points: points, weights: weights, origins: points.map { mesh.positions[Int($0)] },
-            chunks: touchedChunks(), radius: dab.radius)
+            chunks: touchedChunks(), dab: dab, brushRadius: dab.radius)
+    }
+
+    /// Takes more or less of the clay around along. `moveGrab` has to follow.
+    func reachGrab(_ radius: Float) {
+        guard let old = grab, old.dab.radius != radius else { return }
+        if !saved.isEmpty { moveGrab(to: .zero) }
+        beginGrab(Dab(center: old.dab.center, normal: old.dab.normal, radius: radius))
+        grab?.brushRadius = old.brushRadius
+    }
+
+    /// Looks at the clay as it was before the pull. `moveGrab` has to follow.
+    func beforeGrab<T>(_ look: () -> T) -> T {
+        if !saved.isEmpty { moveGrab(to: .zero) }
+        return look()
     }
 
     /// Moves what was picked up to `offset` from where it started.
-    public func moveGrab(to offset: Vec3) {
+    ///
+    /// - Parameter lift: how far the way there arches over the clay. What is only partly held
+    ///   trails behind along that arch, and doesn't cut through below it.
+    public func moveGrab(to offset: Vec3, lift: Vec3 = .zero) {
         guard let grab, !grab.points.isEmpty else { return }
         for c in grab.chunks { save(c) }
         let s = brush.strength
-        let other = offset.mirroredX
+        let other = offset.mirroredX, otherLift = lift.mirroredX
         mesh.positions.withUnsafeMutableBufferPointer { p in
             for (i, v) in grab.points.enumerated() {
                 let w = grab.weights[i]
-                let move = (offset * w.x + other * w.y) * (Self.overlapScale(w) * s)
+                let arch = lift * (4 * w.x * (1 - w.x)) + otherLift * (4 * w.y * (1 - w.y))
+                let move = (offset * w.x + other * w.y + arch) * (Self.overlapScale(w) * s)
                 p[Int(v)] = grab.origins[i] + move
             }
         }
@@ -348,7 +368,7 @@ public final class SculptStroke {
         guard detailLimit > mesh.triangleCount else { return }
         var new = mesh.startPatch()
         if mesh.refine(
-            around: grab.points, edge: grab.radius * Self.detailShare, limit: detailLimit, into: &new)
+            around: grab.points, edge: grab.brushRadius * Self.detailShare, limit: detailLimit, into: &new)
         { patch = new }
     }
 
