@@ -229,6 +229,24 @@ import Testing
         }
     }
 
+    @Test func atTheEdgeAHandlePointsTheOtherWayAndStillPullsTheRightWay() throws {
+        let s = session()
+        s.look(yaw: 0, pitch: 0)
+        s.frameAll(animated: false)
+        // So far over that there is no room for the arrow on that side.
+        s.camera.target.x -= s.camera.worldPerPoint(at: .zero, s.viewport) * 190
+        for tool in [MoveTool.move, .size] {
+            s.tool = tool
+            let center = screen(s, .zero), knob = try #require(s.handles.first { $0.axis == 0 }?.knob)
+            #expect(center.x > 372 && knob.x < center.x - 24)
+            let was = s.activeObject!.transform
+            drag(s, from: knob, to: knob - Vec2(40, 0))
+            let now = s.activeObject!.transform
+            if tool == .move { #expect(now.position.x < was.position.x - 0.05) } else { #expect(now.scale.x > was.scale.x * 1.05) }
+            s.undo()
+        }
+    }
+
     @Test func tappingPicksAndLetsGo() {
         let s = session()
         tap(s, Vec2(20, 200))

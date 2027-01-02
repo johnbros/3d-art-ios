@@ -14,5 +14,7 @@ on a real iPhone can judge. Cross one out once it has been tried.
   it to, and not when you don't?
 - **Painting:** is the color you pick the color you see on the screen? Is the brush easy to keep
   inside a shape?
-- **Blender:** AirDrop a piece to a computer, change it there, and bring it back.
+- **Finished pictures:** how long does one take, and does the phone get hot?
+- **Blender:** AirDrop a piece to a computer, change it there, and bring it back. Then open one made on
+  the computer: does it ask where to go, and is it there afterwards?
 - **Heat and battery:** does the phone stay comfortable after twenty minutes?

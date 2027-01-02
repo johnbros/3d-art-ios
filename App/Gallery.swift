@@ -186,15 +186,18 @@ private struct ShelfPage: View {
             }
         }
         .sheet(item: $moving) { item in
-            MoveSheet(shelf: library.shelf, name: item.name, movingFolder: item.folderID) { destination in
+            PlacePicker(
+                library: library, title: "Move \(item.name)", action: "Move here", start: folder, movingFolder: item.folderID
+            ) { place in
+                moving = nil
+                guard let place else { return }
                 library.change { shelf in
                     switch item {
-                    case .piece(let p): shelf.move(piece: p.id, to: destination)
-                    case .folder(let f): shelf.move(folder: f.id, to: destination)
+                    case .piece(let p): shelf.move(piece: p.id, to: place.folder)
+                    case .folder(let f): shelf.move(folder: f.id, to: place.folder)
                     }
                 }
             }
-            .presentationDetents([.medium, .large])
         }
     }
 
@@ -256,54 +259,6 @@ private struct ShelfPage: View {
 
     private func isShowing(_ item: Binding<Item?>) -> Binding<Bool> {
         Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
-    }
-}
-
-/// Every project and folder in order, to choose where something goes.
-private struct MoveSheet: View {
-    let shelf: PieceShelf
-    let name: String
-    /// A folder can't go inside itself, so it is left out.
-    let movingFolder: UUID?
-    let move: (UUID?) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    private struct Row: Identifiable {
-        var id: UUID
-        var name: String
-        var depth: Int
-    }
-
-    private var rows: [Row] {
-        func list(_ parent: UUID?, _ depth: Int) -> [Row] {
-            shelf.folders(in: parent).filter { $0.id != movingFolder }
-                .flatMap { [Row(id: $0.id, name: $0.name, depth: depth)] + list($0.id, depth + 1) }
-        }
-        return list(nil, 0)
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                choice("My art, outside any project", "square.grid.2x2", nil, depth: 0)
-                ForEach(rows) { row in choice(row.name, "folder", row.id, depth: row.depth) }
-            }
-            .navigationTitle("Move \(name)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } }
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-
-    private func choice(_ title: String, _ symbol: String, _ id: UUID?, depth: Int) -> some View {
-        Button {
-            move(id)
-            dismiss()
-        } label: {
-            Label(title, systemImage: symbol).padding(.leading, CGFloat(depth) * 22)
-        }
     }
 }
 

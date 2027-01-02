@@ -47,6 +47,10 @@ final class CanvasView: MTKView, MTKViewDelegate {
             guard let self else { return nil }
             return renderer?.picture(of: self.studio.session, width: width, height: height)
         }
+        studio.finishPicture = { [weak self] shape, progress in
+            guard let self else { return nil }
+            return await renderer?.finishedPicture(of: self.studio.session, shape: shape, progress: progress)
+        }
         studio.takeVideoPicture = { [weak self] side, moment in
             guard let self else { return nil }
             return renderer?.picture(of: self.studio.session, width: side, height: side, moment: moment)
@@ -54,6 +58,14 @@ final class CanvasView: MTKView, MTKViewDelegate {
     }
 
     required init(coder: NSCoder) { fatalError("Made in code only") }
+
+    private static let tellsTests = ProcessInfo.processInfo.arguments.contains("-tellTests")
+
+    /// What is in hand. Tests that play long pieces read more, to notice a finger that missed.
+    override var accessibilityValue: String? {
+        get { Self.tellsTests ? studio.session.standing : studio.mode == .shapes && studio.isPicked ? "\(studio.activeName) is picked" : nil }
+        set {}
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()

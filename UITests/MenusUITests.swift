@@ -36,6 +36,16 @@ final class MenusUITests: XCTestCase {
         keepPicture("m2 from my art")
     }
 
+    @MainActor func testEverySky() {
+        let app = open()
+        app.buttons["mode-scene"].tap()
+        sleep(1)
+        for sky in ["Studio", "Morning", "Midday", "Sunset", "Night", "Dark"] { pick(sky, from: "sky", app) }
+        for shape in ["Tall", "Square", "Wide"] { pick(shape, from: "shape", app) }
+        pick("Keep this view", from: "views", app)
+        keepPicture("m3 dark and wide")
+    }
+
     /// A room needs a floor, so asking for one in a piece without starts a scene.
     @MainActor func testARoomFromAPiece() {
         let app = open()

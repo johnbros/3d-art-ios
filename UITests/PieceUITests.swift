@@ -5,18 +5,16 @@ import XCTest
 final class PieceUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    /// What was on the screen when a step went wrong.
-    @MainActor override func tearDown() async throws {
-        if let run = testRun, !run.hasSucceeded { keepPicture("stopped here") }
-    }
+    /// An armored beast, and then the ruined hall it lives in, lit for a picture.
+    @MainActor func testBeastInARuinedHall() throws { try make("beast", "hall") }
 
-    @MainActor func testArmoredBeast() throws { try make("beast") }
-
-    @MainActor private func make(_ name: String) throws {
-        let list = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "txt"))
-        let steps = try String(contentsOf: list, encoding: .utf8).split(separator: "\n")
+    @MainActor private func make(_ names: String...) throws {
+        let steps = try names.flatMap { name in
+            let list = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "txt"))
+            return try String(contentsOf: list, encoding: .utf8).split(separator: "\n").map(String.init)
+        }
         let app = XCUIApplication()
-        app.launchArguments = ["-startFresh", "-noLessons"]
+        app.launchArguments = ["-startFresh", "-noLessons", "-tellTests"]
         app.launch()
         let canvas = app.descendants(matching: .any)["canvas"]
         XCTAssertTrue(canvas.waitForExistence(timeout: 30))
@@ -25,7 +23,7 @@ final class PieceUITests: XCTestCase {
         // Dials remember where they are, and so does this.
         var size: [String: Double] = [:], strength: [String: Double] = [:]
 
-        for step in steps {
+        func perform(_ step: String) throws {
             let words = step.split(separator: " ", maxSplits: 1).map(String.init), rest = words.count > 1 ? words[1] : ""
             let numbers = rest.split(separator: " ").compactMap { Double($0) }.map { CGFloat($0) }
             switch words[0] {
@@ -75,6 +73,11 @@ final class PieceUITests: XCTestCase {
                 app.buttons["finish-\(rest)"].tap()
                 finger.place(0.5, 0.23).tap()
                 sleep(1)
+            case "piece":
+                let tile = app.buttons.matching(identifier: "piece").matching(NSPredicate(format: "label CONTAINS %@", rest)).firstMatch
+                XCTAssertTrue(tile.waitForExistence(timeout: 10))
+                tile.tap()
+            case "see": XCTAssertTrue(seePicture(app, for: 420))
             case "touch": finger.place(numbers[0], numbers[1]).tap()
             case "wait": sleep(UInt32(numbers[0]))
             case "item": menuItem(rest, app).tap()
@@ -92,6 +95,68 @@ final class PieceUITests: XCTestCase {
                 keepPicture(rest)
             default: XCTFail("No such step: \(step)")
             }
+        }
+
+        // A slow machine can miss a finger, and everything after it builds on it. So a step that
+        // changes something is followed by what there should be then, as the core worked it out.
+        var view: [String] = [], retried = 0, farthest = 0.0
+        for (n, step) in steps.enumerated() {
+            let kind = step.split(separator: " ")[0]
+            if ["is", "has", "did"].contains(kind) { continue }
+            let check = n + 1 < steps.count && ["is", "has", "did"].contains(steps[n + 1].split(separator: " ")[0]) ? steps[n + 1] : nil
+            if kind == "look" { view = [] }
+            guard let check else {
+                try perform(step)
+                if kind == "look" || kind == "drag" || kind == "twice" || step == "tap turn" {
+                    view.append(step)
+                    _ = Standing.still(canvas)
+                }
+                continue
+            }
+            let before = Standing.still(canvas)
+            var isRight = false
+            for attempt in 0..<4 where !isRight {
+                if attempt > 0 {
+                    retried += 1
+                    print("step \(n) again: \(step), wanted \(check), got \(Standing.still(canvas))")
+                    for _ in 0..<4 where Standing.still(canvas).steps > before.steps { app.buttons["undo"].tap() }
+                    for v in view { try perform(v); _ = Standing.still(canvas) }
+                }
+                try perform(step)
+                let now = Standing.still(canvas), off = now.distance(from: check)
+                isRight = (kind == "touch" && !check.hasPrefix("did") || now.changes > before.changes) && off < 0.15
+                if isRight { farthest = max(farthest, off) }
+            }
+            if !isRight { keepPicture("stopped here") }
+            XCTAssertTrue(isRight, "step \(n): \(step), wanted \(check), got \(Standing.still(canvas))")
+        }
+        print("\(retried) steps done again, never more than \(farthest) off")
+    }
+
+    /// What the app says about itself when it is started for a test like this.
+    private struct Standing: CustomStringConvertible {
+        /// Goes up with everything that changes, and how many of those can be taken back.
+        var changes = -1, steps = 0
+        var numbers: [Double] = []
+        var description: String { "\(changes) \(numbers)" }
+
+        /// Once nothing is on its way any more.
+        @MainActor static func still(_ canvas: XCUIElement) -> Standing {
+            var parts: [Substring] = []
+            for _ in 0..<50 {
+                parts = (canvas.value as? String ?? "").split(separator: "|")
+                if parts.count == 3, parts[1] == "still" { break }
+                usleep(100_000)
+            }
+            guard parts.count == 3 else { return Standing() }
+            let counts = parts[0].split(separator: " ").compactMap { Int($0) }
+            return Standing(changes: counts[0], steps: counts[1], numbers: parts[2].split(separator: " ").compactMap { Double($0) })
+        }
+
+        /// How far this is from what there should be, at the worst of its numbers.
+        func distance(from check: String) -> Double {
+            let wanted = check.split(separator: " ").dropFirst().compactMap { Double($0) }
+            return zip(wanted, numbers).map { abs($0 - $1) }.max() ?? 0
         }
     }
 

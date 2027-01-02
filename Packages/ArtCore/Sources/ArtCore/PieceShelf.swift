@@ -198,9 +198,9 @@ public final class PieceShelf {
     }
 
     /// Makes room for a piece that arrived from elsewhere and already has an ID.
-    public func addPiece(_ id: UUID, title: String) {
+    public func addPiece(_ id: UUID, title: String, in folder: UUID? = nil) {
         try? files.createDirectory(at: place(of: id), withIntermediateDirectories: true)
-        write(Card(title: clean(title) ?? "Untitled"), of: id)
+        write(Card(title: clean(title) ?? "Untitled", folder: home(of: folder)), of: id)
     }
 
     private func change(_ id: UUID, _ edit: (inout Piece) -> Void) {

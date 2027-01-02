@@ -159,7 +159,15 @@ a wall stop there. With Stick off they go anywhere, through walls too.
 
 A place has a sun that stays put and throws soft shadows, because without them nobody can tell
 what stands where. A form on its own has light that follows the viewer, and no shadows, so it
-always reads the same way while it is sculpted. Placing lights comes in stage 7.
+always reads the same way while it is sculpted.
+
+Scene is the mode for light and pictures. **Sky** is a time of day, which sets the sun, the sky
+and the ground together so that they always fit, and a dial moves the sun. Up to four lamps can be
+hung anywhere; they look like small bulbs while they are being placed, and never in a picture.
+**Angles** keeps angles worth coming back to. **Picture** adds up about a hundred quick ones, each
+with the light and the view moved by a hair, which gives soft shadows, light from the whole sky
+and clean edges with the same drawing code as the screen. Following light as it bounces would
+look better still, but the time it takes on a phone is unknown until one has tried it.
 
 Any piece can be put in any other, whichever project it is in. It arrives as a **copy that
 remembers its original**, not as a live link. When the original changes, picking the copy
@@ -178,6 +186,10 @@ Projects hold pieces and folders, all inside the app. Nobody has to use them: a 
 outside any project. Each piece carries its own card saying where it belongs, and only the
 list of names is shared, so damage to that list costs some sorting and never any art. Deleted
 pieces can be brought back for 30 days, along with the folders they were in.
+
+A piece that arrives from Blender or from someone else asks where it goes, starting beside the
+piece that is open, and a new project or folder can be made right there. A piece that started on
+this phone isn't asked about: it goes back into the one it came from.
 
 ### Undo
 
@@ -239,7 +251,7 @@ Later modes swap the brush row and keep everything else where it is.
 | Draw | Lines in the air, on shapes and on a flat sheet, as solids; puffed outlines; erasing | Moving single lines, several sheets, line styles |
 | Sculpt | Seven brushes, mirror, detail under the brush, evening out, joining, protecting and hiding | Stepping between coarse and fine, more brushes |
 | Paint | A brush, soften, fill, pick, five finishes, glass | Patterns, pictures to paint with, a palette of one's own |
-| Scenes | Many objects, a floor, moving and placing, plain pictures; lights and cameras as data | Lights to place, shadows, cameras, finished pictures |
+| Scenes | A floor, rooms, skies, a sun, lamps, soft shadows, kept views, finished pictures | Bounced light, blur with distance, haze |
 | Animate | Keys per object with easing | A timeline, playback, skeletons, weights, posing |
 | Share | Lasting IDs, stable point order, USDZ models, pictures, a video of it turning, Blender and back | Stickers |
 
@@ -280,8 +292,8 @@ Each stage is something to use, and keeps the code of the one before.
    work to lose.
 4. **Draw.** *(done)* Sketches, lines in space, lines on surfaces.
 5. **Sculpt in full.** *(done)* Detail only where it is needed, remeshing, masks, hiding parts.
-6. **Paint.** *(this stage)* Color and five finishes on the points themselves.
-7. **Scenes.** Lights, shadows, cameras, finished pictures, glass.
+6. **Paint.** *(done)* Color and five finishes on the points themselves.
+7. **Scenes.** *(this stage)* Lights, shadows, cameras, finished pictures, glass.
 8. **Animate.** Objects first, then skeletons and posing.
 
 Basic sculpting is first, ahead of arranging shapes, because its speed and feel are the

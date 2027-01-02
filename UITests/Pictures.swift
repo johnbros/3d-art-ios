@@ -18,6 +18,19 @@ extension XCTestCase {
 
 /// What a person does with the shape controls.
 extension XCTestCase {
+    /// Writes in the one field there is, once it really has the keyboard, which a slow Mac can
+    /// take a while over.
+    @MainActor func write(_ text: String, _ app: XCUIApplication) {
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        for _ in 0..<5 {
+            if field.value(forKey: "hasKeyboardFocus") as? Bool == true { break }
+            field.tap()
+            sleep(1)
+        }
+        field.typeText(text)
+    }
+
     @MainActor func addShape(_ name: String, _ app: XCUIApplication) {
         app.buttons["add"].tap()
         XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
@@ -26,6 +39,11 @@ extension XCTestCase {
         // A menu that is still opening can miss a tap.
         if !item.waitForNonExistence(timeout: 3) { item.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap() }
         sleep(2)
+    }
+
+    /// Waits for a finished picture to come up.
+    @MainActor func seePicture(_ app: XCUIApplication, for seconds: TimeInterval) -> Bool {
+        app.buttons["Done"].waitForExistence(timeout: seconds)
     }
 
     /// Swipes the system's share sheet away, which is how a person closes it.

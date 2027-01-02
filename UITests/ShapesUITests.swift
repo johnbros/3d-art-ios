@@ -130,9 +130,7 @@ final class ShapesUITests: XCTestCase {
         app.buttons["pieces"].tap()
         XCTAssertTrue(app.buttons["new-folder"].waitForExistence(timeout: 10))
         app.buttons["new-folder"].tap()
-        let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.typeText("Castle")
+        write("Castle", app)
         app.buttons["Make"].tap()
         XCTAssertTrue(app.buttons["folder"].waitForExistence(timeout: 5))
         sleep(1)

@@ -133,6 +133,7 @@ public actor ArtStore {
         }
         for object in index.scene.objects {
             if case .drawing(let drawing) = object.content { meshes[object.id] = SculptMesh(drawing.makeMesh()) }
+            if object.light != nil { meshes[object.id] = .bulb() }
         }
         return Loaded(
             scene: index.scene, camera: index.camera, meshes: meshes, ledger: index.exchanged ?? Exchange.Ledger())
