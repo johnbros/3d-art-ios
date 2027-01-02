@@ -205,7 +205,7 @@ extension SculptSession {
         trial = nil
         let steps = document.stepCount
         defer { if isTrial, document.stepCount > steps { trial = (activeID, document.revision) } }
-        guard let mesh, activeObject?.light == nil else { return }
+        guard let mesh else { return }
         if case .drawing(var drawing)? = activeObject?.content, newFinish ?? .clay == .clay, finish == .clay {
             guard let color, drawing.lines.contains(where: { $0.color != color }) else { return }
             for i in drawing.lines.indices { drawing.lines[i].color = color }
