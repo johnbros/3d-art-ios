@@ -45,8 +45,8 @@ extension Bench {
         switch version {
         case 1:
             // Many candles on a stone, which is one candle copied and changed.
-            b.add(.ball, "Stone", Vec3(3.1, 0.5, 2.5), at: Vec3(0, -0.16, 0), Hue.darkGray, detail: 24)
-            let pebble = b.add(.ball, "Pebble", Vec3(0.34, 0.2, 0.28), at: Vec3(1.62, 0, 0), Hue.gray, detail: 8)
+            b.add(.ball, "Stone", Vec3(3.1, 0.5, 2.5), at: Vec3(0, -0.16, 0), Hue.gray, detail: 24, of: .stone, grain: 0.5)
+            let pebble = b.add(.ball, "Pebble", Vec3(0.34, 0.2, 0.28), at: Vec3(1.62, 0, 0), Hue.gray, detail: 8, of: .stone, grain: 0.25)
             b.ring(pebble, 17, uneven: true, dice: 5)
             let spots: [(x: Float, z: Float, h: Float, w: Float, c: PointColor)] = [
                 (-0.05, -0.35, 1.9, 0.46, Hue.cream), (0.62, -0.1, 1.25, 0.5, Hue.white), (-0.72, 0.02, 1.45, 0.42, Hue.white),
@@ -99,11 +99,11 @@ extension Bench {
         case 1:
             // A long one for a feast. Everything on it is a row, and the far side is the near one again.
             let wood = Hue.darkBrown
-            let leg = b.add(.block, "Leg", Vec3(0.34, 1.5, 0.34), at: Vec3(0.62, 0, 3.2), wood)
+            let leg = b.add(.block, "Leg", Vec3(0.34, 1.5, 0.34), at: Vec3(0.62, 0, 3.2), wood, .satin, of: .wood, grain: 0.4)
             b.row(b.mirror(leg), 4, step: Vec3(0, 0, -2.13))
-            b.row(b.add(.block, "Beam", Vec3(1.5, 0.2, 0.22), at: Vec3(0, 0.45, 3.2), wood), 4, step: Vec3(0, 0, -2.13))
-            b.row(b.add(.block, "Plank", Vec3(0.42, 0.16, 7.6), at: Vec3(-0.84, 1.5, 0), Hue.brown, .satin, detail: 16), 5, step: Vec3(0.42, 0, 0))
-            b.add(.slab, "Cloth", Vec3(0.74, 0.03, 7.7), at: Vec3(0, 1.655, 0), Hue.red, detail: 12)
+            b.row(b.add(.block, "Beam", Vec3(1.5, 0.2, 0.22), at: Vec3(0, 0.45, 3.2), wood, .satin, of: .wood, grain: 0.4), 4, step: Vec3(0, 0, -2.13))
+            b.row(b.add(.block, "Plank", Vec3(0.42, 0.16, 7.6), at: Vec3(-0.84, 1.5, 0), Hue.brown, .satin, detail: 16, of: .wood, grain: 0.5), 5, step: Vec3(0.42, 0, 0))
+            b.add(.slab, "Cloth", Vec3(0.74, 0.03, 7.7), at: Vec3(0, 1.655, 0), Hue.red, detail: 12, of: .brocade, grain: 0.3)
             b.row(b.mirror(b.add(.tube, "Plate", Vec3(0.56, 0.05, 0.56), at: Vec3(0.68, 1.66, 3.2), Hue.gold, .metal, detail: 10)), 7, step: Vec3(0, 0, -1.06))
             b.row(b.mirror(b.add(.ball, "Bread", Vec3(0.3, 0.2, 0.24), at: Vec3(0.68, 1.69, 3.2), Hue.sand, detail: 8)), 7, step: Vec3(0, 0, -1.06), uneven: true, dice: 3)
             let cup = b.together("Goblet") { b.goblet(at: Vec3(0.44, 1.66, 2.78), height: 0.46, Hue.gold, .metal) }
@@ -113,8 +113,8 @@ extension Bench {
                 b.candle(at: Vec3(0, 1.72, 2.6), height: 0.72, width: 0.2, Hue.white, drips: 5)
             }
             b.row(light, 5, step: Vec3(0, 0, -1.3))
-            b.mirror(b.add(.block, "Bench", Vec3(0.62, 0.16, 7.2), at: Vec3(1.75, 0.8, 0), Hue.brown, detail: 14))
-            b.row(b.mirror(b.add(.block, "Bench leg", Vec3(0.5, 0.8, 0.2), at: Vec3(1.75, 0, 3), wood, detail: 8)), 4, step: Vec3(0, 0, -2))
+            b.mirror(b.add(.block, "Bench", Vec3(0.62, 0.16, 7.2), at: Vec3(1.75, 0.8, 0), Hue.brown, .satin, detail: 14, of: .wood, grain: 0.5))
+            b.row(b.mirror(b.add(.block, "Bench leg", Vec3(0.5, 0.8, 0.2), at: Vec3(1.75, 0, 3), wood, detail: 8, of: .wood, grain: 0.4)), 4, step: Vec3(0, 0, -2))
             b.light(.night)
             b.camera = OrbitCamera(target: Vec3(0, 1.2, 0.5), distance: 15, yaw: 0.52, pitch: 0.42)
         case 2:
@@ -150,11 +150,11 @@ extension Bench {
         default:
             // Round, with a place for everyone.
             let wood = Hue.brown, dark = Hue.darkBrown, legs = 6, seats = 8
-            b.ring(b.add(.tube, "Leg", Vec3(0.24, 1.5, 0.24), at: Vec3(1.15, 0, 0), dark, detail: 9), legs)
+            b.ring(b.add(.tube, "Leg", Vec3(0.24, 1.5, 0.24), at: Vec3(1.15, 0, 0), dark, .satin, detail: 9, of: .wood, grain: 0.3), legs)
             b.ring(b.add(.ball, "Knee", Vec3(0.42, 0.34, 0.42), at: Vec3(1.15, 0.86, 0), dark, detail: 9), legs)
             b.ring(b.add(.ball, "Shoe", Vec3(0.44, 0.24, 0.44), at: Vec3(1.15, 0, 0), dark, detail: 9), legs)
             b.add(.ring, "Brace", Vec3(2.5, 2.5, 0.14), at: Vec3(0, 0.34, 0), dark, turn: flat(), detail: 14)
-            b.add(.tube, "Top", Vec3(4.2, 0.2, 4.2), at: Vec3(0, 1.5, 0), wood, .satin, detail: 24)
+            b.add(.tube, "Top", Vec3(4.2, 0.2, 4.2), at: Vec3(0, 1.5, 0), wood, .satin, detail: 24, of: .planks, grain: 0.52)
             b.add(.ring, "Edge", Vec3(4.34, 4.34, 0.2), at: Vec3(0, 1.49, 0), dark, .satin, turn: flat(), detail: 20)
             let y: Float = 1.7
             b.ring(b.add(.tube, "Plate", Vec3(0.72, 0.05, 0.72), at: Vec3(1.5, y, 0), Hue.gray, .metal, detail: 12), seats)
@@ -171,8 +171,8 @@ extension Bench {
             let stool = b.together("Stool") {
                 let c = Vec3(3.0, 0, 0)
                 b.ring(b.add(.tube, "Leg", Vec3(0.11, 0.84, 0.11), at: c + Vec3(0.24, 0, 0), dark, detail: 5), 4, around: c)
-                b.add(.tube, "Seat", Vec3(0.86, 0.14, 0.86), at: c + Vec3(0, 0.82, 0), wood, .satin, detail: 11)
-                b.add(.ball, "Cushion", Vec3(0.76, 0.2, 0.76), at: c + Vec3(0, 0.9, 0), Hue.darkGreen, detail: 11)
+                b.add(.tube, "Seat", Vec3(0.86, 0.14, 0.86), at: c + Vec3(0, 0.82, 0), wood, .satin, detail: 11, of: .wood, grain: 0.35)
+                b.add(.ball, "Cushion", Vec3(0.76, 0.2, 0.76), at: c + Vec3(0, 0.9, 0), Hue.darkGreen, detail: 11, of: .brocade, grain: 0.16)
             }
             b.ring(stool, seats)
             b.light(.night)
@@ -190,15 +190,15 @@ extension Bench {
             case 1:
                 // White stone with grooves, which are sixteen thin tubes.
                 let stone = Hue.white
-                add(.slab, "Foot", Vec3(1.9, 0.26, 1.9), at: .zero, stone)
-                add(.ring, "Ring", Vec3(1.72, 1.72, 0.34), at: Vec3(0, 0.22, 0), stone, turn: flat(), detail: 13)
+                add(.slab, "Foot", Vec3(1.9, 0.26, 1.9), at: .zero, stone, .satin, of: .marble, grain: 1)
+                add(.ring, "Ring", Vec3(1.72, 1.72, 0.34), at: Vec3(0, 0.22, 0), stone, .satin, turn: flat(), detail: 13, of: .marble, grain: 1)
                 add(.ring, "Ring", Vec3(1.5, 1.5, 0.24), at: Vec3(0, 0.5, 0), stone, turn: flat(), detail: 12)
-                add(.tube, "Body", Vec3(1.1, 5.2, 1.1), at: Vec3(0, 0.3, 0), stone)
-                ring(add(.tube, "Groove", Vec3(0.2, 4.7, 0.2), at: Vec3(0.55, 0.6, 0), stone, detail: 6), 16)
+                add(.tube, "Body", Vec3(1.1, 5.2, 1.1), at: Vec3(0, 0.3, 0), stone, .satin, of: .marble, grain: 1)
+                ring(add(.tube, "Groove", Vec3(0.2, 4.7, 0.2), at: Vec3(0.55, 0.6, 0), stone, .satin, detail: 6, of: .marble, grain: 1), 16)
                 add(.ring, "Ring", Vec3(1.5, 1.5, 0.22), at: Vec3(0, 5.28, 0), stone, turn: flat(), detail: 12)
                 ring(add(.egg, "Leaf", Vec3(0.34, 0.8, 0.22), at: Vec3(0.66, 5.44, 0), Hue.gold, .metal, turn: lean(-0.45), detail: 8), 12)
                 add(.cone, "Head", Vec3(1.9, 0.9, 1.9), at: Vec3(0, 5.4, 0), stone, turn: Quat(angle: .pi, axis: Vec3(1, 0, 0)), detail: 12)
-                add(.slab, "Cap", Vec3(2.1, 0.26, 2.1), at: Vec3(0, 6.26, 0), stone)
+                add(.slab, "Cap", Vec3(2.1, 0.26, 2.1), at: Vec3(0, 6.26, 0), stone, .satin, of: .marble, grain: 1)
             case 2:
                 // Glass and light, from a place nobody has been.
                 let dark = Hue.navy
@@ -215,15 +215,15 @@ extension Bench {
             default:
                 // Eight thin ones around a thick one, tied with gold.
                 let stone = Hue.sand, pale = Hue.clay
-                add(.tube, "Foot", Vec3(2.2, 0.34, 2.2), at: .zero, stone)
-                add(.tube, "Step", Vec3(1.9, 0.3, 1.9), at: Vec3(0, 0.32, 0), pale)
-                add(.tube, "Body", Vec3(1.0, 5.2, 1.0), at: Vec3(0, 0.5, 0), stone)
-                ring(add(.tube, "Shaft", Vec3(0.3, 4.9, 0.3), at: Vec3(0.62, 0.6, 0), pale, detail: 9), 8)
+                add(.tube, "Foot", Vec3(2.2, 0.34, 2.2), at: .zero, stone, of: .blocks, grain: 0.34)
+                add(.tube, "Step", Vec3(1.9, 0.3, 1.9), at: Vec3(0, 0.32, 0), pale, of: .stone, grain: 0.6)
+                add(.tube, "Body", Vec3(1.0, 5.2, 1.0), at: Vec3(0, 0.5, 0), stone, of: .blocks, grain: 0.5)
+                ring(add(.tube, "Shaft", Vec3(0.3, 4.9, 0.3), at: Vec3(0.62, 0.6, 0), pale, detail: 9, of: .stone, grain: 0.7), 8)
                 ring(add(.ball, "Shoe", Vec3(0.48, 0.34, 0.48), at: Vec3(0.66, 0.6, 0), stone, detail: 9), 8)
                 for y in [Float(2.1), 3.9] { add(.ring, "Band", Vec3(1.78, 1.78, 0.2), at: Vec3(0, y, 0), Hue.gold, .metal, turn: flat(), detail: 13) }
                 ring(add(.ball, "Bud", Vec3(0.44, 0.52, 0.44), at: Vec3(0.68, 5.3, 0), Hue.gold, .metal, detail: 9), 8)
-                add(.cone, "Head", Vec3(2.2, 0.85, 2.2), at: Vec3(0, 5.42, 0), pale, turn: Quat(angle: .pi, axis: Vec3(1, 0, 0)))
-                add(.tube, "Cap", Vec3(2.3, 0.3, 2.3), at: Vec3(0, 6.22, 0), stone)
+                add(.cone, "Head", Vec3(2.2, 0.85, 2.2), at: Vec3(0, 5.42, 0), pale, turn: Quat(angle: .pi, axis: Vec3(1, 0, 0)), of: .stone, grain: 0.7)
+                add(.tube, "Cap", Vec3(2.3, 0.3, 2.3), at: Vec3(0, 6.22, 0), stone, of: .blocks, grain: 0.32)
             }
         }
     }
@@ -235,10 +235,8 @@ extension Bench {
         b.row(b.mirror(one), version == 2 ? 6 : 7, step: Vec3(0, 0, -3.4))
         switch version {
         case 1:
-            b.row(b.mirror(b.add(.block, "Beam", Vec3(1.6, 0.9, 3.4), at: Vec3(2.6, 6.52, 1.5), Hue.white, detail: 10)), 7, step: Vec3(0, 0, -3.4))
-            b.row(b.add(.slab, "Tile", Vec3(3.3, 0.08, 3.3), at: Vec3(-3.4, -0.06, 1.5), Hue.gray, .shiny, detail: 8), 7, step: Vec3(0, 0, -3.4))
-            b.row(b.add(.slab, "Tile", Vec3(3.3, 0.08, 3.3), at: Vec3(0, -0.06, 1.5), Hue.sand, .shiny, detail: 8), 7, step: Vec3(0, 0, -3.4))
-            b.row(b.add(.slab, "Tile", Vec3(3.3, 0.08, 3.3), at: Vec3(3.4, -0.06, 1.5), Hue.gray, .shiny, detail: 8), 7, step: Vec3(0, 0, -3.4))
+            b.row(b.mirror(b.add(.block, "Beam", Vec3(1.6, 0.9, 3.4), at: Vec3(2.6, 6.52, 1.5), Hue.white, .satin, detail: 10, of: .marble, grain: 1.2)), 7, step: Vec3(0, 0, -3.4))
+            b.add(.slab, "Floor", Vec3(11, 0.1, 27), at: Vec3(0, -0.06, -8.7), Hue.white, .shiny, detail: 24, of: .checks, grain: 1.35)
             b.light(.midday, yaw: 1.15, pitch: 0.62)
             b.camera = OrbitCamera(target: Vec3(0, 3.0, -4), distance: 17, yaw: 0.24, pitch: 0.06)
         case 2:
@@ -246,7 +244,8 @@ extension Bench {
             b.light(.night)
             b.camera = OrbitCamera(target: Vec3(0, 3.1, -4), distance: 16, yaw: 0.1, pitch: 0.05)
         default:
-            b.add(.slab, "Carpet", Vec3(2, 0.06, 26), at: Vec3(0, -0.02, -8), Hue.red, detail: 20)
+            b.add(.slab, "Carpet", Vec3(2, 0.06, 26), at: Vec3(0, -0.02, -8), Hue.red, detail: 20, of: .brocade, grain: 0.55)
+            b.add(.slab, "Floor", Vec3(11, 0.06, 27), at: Vec3(0, -0.055, -8.7), Hue.sand, detail: 24, of: .blocks, grain: 0.7)
             b.light(.sunset, yaw: 1.25, pitch: 0.3)
             b.camera = OrbitCamera(target: Vec3(0.2, 2.9, -3), distance: 16.5, yaw: 0.32, pitch: 0.08)
         }
@@ -262,12 +261,12 @@ extension Bench {
             // Ice: a row of cones, no two alike.
             let ice = Hue.sky
             for (i, w) in [Float(6), 4.9, 3.8].enumerated() {
-                b.add(.tube, "Step", Vec3(w, 0.34, w), at: Vec3(0, Float(i) * 0.32, 0), i == 1 ? Hue.white : ice, .shiny, detail: 18)
+                b.add(.tube, "Step", Vec3(w, 0.34, w), at: Vec3(0, Float(i) * 0.32, 0), i == 1 ? Hue.white : ice, .shiny, detail: 18, of: .cracked, grain: 0.7)
             }
             let y: Float = 0.98
-            b.add(.block, "Seat", Vec3(1.7, 1.0, 1.5), at: Vec3(0, y, 0.1), Hue.blue, .shiny)
+            b.add(.block, "Seat", Vec3(1.7, 1.0, 1.5), at: Vec3(0, y, 0.1), Hue.blue, .shiny, of: .cracked, grain: 0.5)
             b.add(.ball, "Cushion", Vec3(1.5, 0.34, 1.3), at: Vec3(0, y + 0.86, 0.15), Hue.white)
-            b.add(.block, "Back", Vec3(1.7, 3.0, 0.4), at: Vec3(0, y, -0.72), Hue.blue, .shiny)
+            b.add(.block, "Back", Vec3(1.7, 3.0, 0.4), at: Vec3(0, y, -0.72), Hue.blue, .shiny, of: .cracked, grain: 0.5)
             b.add(.cone, "Spike", Vec3(0.62, 4.4, 0.5), at: Vec3(0, y + 0.6, -0.85), ice, .glass, detail: 12)
             for (x, h, t) in [(Float(0.45), Float(3.7), Float(-0.09)), (0.85, 2.9, -0.2), (1.2, 2.1, -0.34), (1.5, 1.35, -0.5)] {
                 b.mirror(b.add(.cone, "Spike", Vec3(0.5, h, 0.42), at: Vec3(x, y + 0.4, -0.85), ice, .glass, turn: lean(t), detail: 11))
@@ -278,44 +277,41 @@ extension Bench {
             b.light(.night, brightness: 1.5)
             b.camera = OrbitCamera(target: Vec3(0, 2.2, 0), distance: 14, yaw: 0.28, pitch: 0.12)
         case 2:
-            // A tree that is a chair, and the mushrooms around it.
-            let bark = Hue.darkBrown, moss = Hue.green
-            b.add(.ball, "Hill", Vec3(6.4, 1.3, 5.6), at: Vec3(0, -0.72, 0), Hue.darkGreen, detail: 22)
-            let y: Float = 0.5
-            b.add(.tube, "Stump", Vec3(2.1, 1.1, 1.9), at: Vec3(0, y - 0.1, 0.1), bark)
-            b.add(.tube, "Rings", Vec3(1.8, 0.1, 1.62), at: Vec3(0, y + 0.96, 0.1), Hue.sand, detail: 12)
-            b.add(.ball, "Moss", Vec3(1.7, 0.36, 1.5), at: Vec3(0, y + 0.92, 0.1), moss, detail: 13)
-            b.ring(b.add(.egg, "Root", Vec3(0.5, 1.5, 0.5), at: Vec3(1.15, y - 0.5, 0.1), bark, turn: lean(0.85), detail: 10), 8, around: Vec3(0, 0, 0.1), uneven: true, dice: 4)
-            for (x, h, t) in [(Float(0), Float(3.3), Float(0)), (0.42, 3.0, -0.1), (0.8, 2.5, -0.22)] {
-                let id = b.add(.egg, "Trunk", Vec3(0.62, h, 0.5), at: Vec3(x, y + 0.5, -0.75), bark, turn: lean(t), detail: 12)
-                if x > 0 { b.mirror(id) }
+            // What is left of one, a thousand years later.
+            let stone = Hue.clay
+            b.add(.ball, "Hill", Vec3(13, 1.6, 11), at: Vec3(0, -1.2, -0.6), Pattern.ground.usualColor!, detail: 26, of: .ground, grain: 0.5)
+            for (i, w) in [Float(6.0), 4.8, 3.7].enumerated() {
+                b.add(.block, "Step", Vec3(w, 0.42, w * 0.84), at: Vec3(0, 0.1 + Float(i) * 0.4, 0.1), stone, detail: 16, of: .mossy, grain: 0.42)
             }
-            b.mirror(b.add(.egg, "Arm", Vec3(0.36, 1.7, 0.36), at: Vec3(1.05, y + 1.35, 0.1), bark, turn: flat(1.4), detail: 10))
-            b.row(b.add(.ball, "Leaves", Vec3(0.95, 0.72, 0.8), at: Vec3(-1.3, y + 2.95, -0.8), moss, detail: 11), 5, step: Vec3(0.65, 0, 0), uneven: true, dice: 8)
-            b.row(b.add(.ball, "Leaves", Vec3(0.9, 0.7, 0.8), at: Vec3(-0.8, y + 3.5, -0.8), Hue.lime, detail: 11), 3, step: Vec3(0.8, 0, 0), uneven: true, dice: 2)
-            let shroom = b.together("Mushroom") {
-                let c = Vec3(0, 0, 2.75)
-                b.add(.tube, "Stalk", Vec3(0.2, 0.6, 0.2), at: c, Hue.cream, detail: 7)
-                b.add(.ball, "Hat", Vec3(0.72, 0.4, 0.72), at: c + Vec3(0, 0.48, 0), Hue.teal, .glow, detail: 10)
-            }
-            b.ring(shroom, 11, uneven: true, dice: 21)
-            b.light(.night, brightness: 1.6)
-            b.camera = OrbitCamera(target: Vec3(0, 1.75, 0), distance: 12.6, yaw: -0.3, pitch: 0.2)
+            let y: Float = 1.3
+            b.add(.block, "Seat", Vec3(1.9, 1.0, 1.6), at: Vec3(0, y, 0), stone, detail: 16, of: .mossy, grain: 0.5)
+            b.add(.block, "Back", Vec3(1.9, 3.9, 0.5), at: Vec3(0, y, -0.8), stone, detail: 18, of: .mossy, grain: 0.5)
+            b.mirror(b.add(.block, "Shoulder", Vec3(0.62, 3.0, 0.66), at: Vec3(1.1, y, -0.8), stone, turn: lean(-0.04), detail: 14, of: .mossy, grain: 0.44))
+            b.mirror(b.add(.ball, "Knob", Vec3(0.66, 0.6, 0.66), at: Vec3(1.17, y + 2.9, -0.8), stone, detail: 11, of: .stone, grain: 0.4))
+            b.mirror(b.add(.block, "Arm", Vec3(0.44, 1.5, 1.7), at: Vec3(1.1, y, 0.05), stone, detail: 13, of: .mossy, grain: 0.44))
+            b.add(.ring, "Sun", Vec3(1.1, 1.1, 0.4), at: Vec3(0, y + 2.4, -0.58), stone, detail: 12, of: .stone, grain: 0.4)
+            b.mirror(b.add(.tube, "Broken pillar", Vec3(1.1, 4.6, 1.1), at: Vec3(3.5, -0.3, -1.6), stone, detail: 16, of: .mossy, grain: 0.5))
+            b.add(.tube, "Fallen pillar", Vec3(1.05, 3.8, 1.05), at: Vec3(-3.3, -0.3, 2.3), stone, turn: Quat(angle: 0.5, axis: Vec3(0, 1, 0)) * lean(1.52), detail: 16, of: .mossy, grain: 0.5)
+            b.ring(b.add(.block, "Rubble", Vec3(0.6, 0.44, 0.5), at: Vec3(3.7, -0.32, 1.4), stone, detail: 8, of: .stone, grain: 0.4), 19, uneven: true, dice: 44)
+            b.ring(b.add(.cone, "Grass", Vec3(0.09, 0.62, 0.09), at: Vec3(3.1, -0.16, 1), Hue.green, detail: 4), 46, uneven: true, dice: 7)
+            b.ring(b.add(.cone, "Grass", Vec3(0.08, 0.5, 0.08), at: Vec3(4.1, -0.24, 0.6), Hue.lime, detail: 4), 52, uneven: true, dice: 3)
+            b.light(.morning, yaw: -2.2, pitch: 0.5, brightness: 1.15)
+            b.camera = OrbitCamera(target: Vec3(0, 2.0, 0), distance: 15, yaw: 0.34, pitch: 0.08)
         default:
             // Gold and red, on steps.
             let gold = Hue.gold, red = Hue.red, dark = Hue.darkBrown
             for (i, w) in [Float(6.2), 5.1, 4.0].enumerated() {
-                b.add(.block, "Step", Vec3(w, 0.34, w * 0.84), at: Vec3(0, Float(i) * 0.33, 0.1), i == 1 ? Hue.sand : Hue.clay, detail: 16)
+                b.add(.block, "Step", Vec3(w, 0.34, w * 0.84), at: Vec3(0, Float(i) * 0.33, 0.1), i == 1 ? Hue.sand : Hue.white, .satin, detail: 16, of: .marble, grain: 0.9)
             }
             let y: Float = 1.0
-            b.add(.slab, "Carpet", Vec3(1.5, 0.04, 2.2), at: Vec3(0, y - 0.01, 0.9), red, detail: 10)
-            b.add(.block, "Seat", Vec3(1.8, 0.8, 1.6), at: Vec3(0, y + 0.2, 0), dark, .satin)
+            b.add(.slab, "Carpet", Vec3(1.5, 0.04, 2.2), at: Vec3(0, y - 0.01, 0.9), red, detail: 10, of: .brocade, grain: 0.3)
+            b.add(.block, "Seat", Vec3(1.8, 0.8, 1.6), at: Vec3(0, y + 0.2, 0), dark, .satin, of: .wood, grain: 0.4)
             b.mirror(b.add(.ball, "Paw", Vec3(0.44, 0.34, 0.5), at: Vec3(0.78, y, 0.68), gold, .metal, detail: 10))
             b.mirror(b.add(.ball, "Paw", Vec3(0.44, 0.34, 0.5), at: Vec3(0.78, y, -0.66), gold, .metal, detail: 10))
             b.row(b.add(.ball, "Stud", Vec3(repeating: 0.14), at: Vec3(-0.72, y + 0.52, 0.8), gold, .metal, detail: 6), 9, step: Vec3(0.18, 0, 0))
-            b.add(.block, "Cushion", Vec3(1.56, 0.36, 1.4), at: Vec3(0, y + 0.96, 0.06), red, .satin, detail: 16)
-            b.add(.block, "Back", Vec3(1.8, 3.4, 0.34), at: Vec3(0, y + 0.3, -0.72), dark, .satin, detail: 16)
-            b.add(.block, "Velvet", Vec3(1.34, 2.1, 0.2), at: Vec3(0, y + 1.3, -0.58), red, detail: 16)
+            b.add(.block, "Cushion", Vec3(1.56, 0.36, 1.4), at: Vec3(0, y + 0.96, 0.06), red, detail: 16, of: .brocade, grain: 0.26)
+            b.add(.block, "Back", Vec3(1.8, 3.4, 0.34), at: Vec3(0, y + 0.3, -0.72), dark, .satin, detail: 16, of: .wood, grain: 0.5)
+            b.add(.block, "Velvet", Vec3(1.34, 2.1, 0.2), at: Vec3(0, y + 1.3, -0.58), red, detail: 16, of: .brocade, grain: 0.3)
             for i in 0..<3 {
                 b.row(b.add(.ball, "Button", Vec3(0.12, 0.12, 0.1), at: Vec3(-0.45, y + 1.7 + Float(i) * 0.5, -0.47), gold, .metal, detail: 5), 4, step: Vec3(0.3, 0, 0))
             }

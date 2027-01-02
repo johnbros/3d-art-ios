@@ -64,11 +64,13 @@ struct LightBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text(studio.lamp != nil ? "This lamp" : studio.look.sky == .night ? "Moonlight" : isDark ? "Tap Lamp. Nothing else gives light here." : "Sunlight")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.white.opacity(0.85))
-                .fixedSize()
-                .accessibilityHidden(!isDark)
+            if studio.lamp != nil || isDark {
+                Text(isDark ? "Tap Lamp. Nothing else gives light here." : "This lamp")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .fixedSize()
+                    .accessibilityHidden(!isDark)
+            }
             if let lamp = studio.lamp {
                 ColorPicker("Lamp color", selection: Binding(
                     get: { Color(.sRGBLinear, red: Double(lamp.color.x), green: Double(lamp.color.y), blue: Double(lamp.color.z)) },
@@ -96,6 +98,14 @@ struct LightBar: View {
                 .accessibilityIdentifier("delete lamp")
             } else if !isDark {
                 slider(Double(log2(studio.look.brightness)), in: -3...1.5) { studio.setBrightness(exp2(Float($0))) }
+                Slider(value: Binding(get: { Double(studio.look.haze) }, set: { studio.setHaze(Float($0)) }), in: 0...1) {
+                    Text("Haze in the air")
+                } minimumValueLabel: {
+                    Text("Haze").font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.85))
+                } maximumValueLabel: {
+                    EmptyView()
+                } onEditingChanged: { if !$0 { studio.finishAdjusting() } }
+                    .accessibilityIdentifier("haze")
             }
         }
         .padding(.leading, 14)

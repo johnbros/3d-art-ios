@@ -59,6 +59,10 @@ final class CanvasView: MTKView, MTKViewDelegate {
 
     required init(coder: NSCoder) { fatalError("Made in code only") }
 
+    /// Tests on a slow computer go without, unless they are after the looks.
+    private static let refines = !ProcessInfo.processInfo.arguments.contains("-startFresh")
+        || ProcessInfo.processInfo.arguments.contains("-refines")
+
     private static let tellsTests = ProcessInfo.processInfo.arguments.contains("-tellTests")
 
     /// What is in hand. Tests that play long pieces read more, to notice a finger that missed.
@@ -95,11 +99,12 @@ final class CanvasView: MTKView, MTKViewDelegate {
         // Only the sculpting. Drawing may also wait for the screen, which isn't work.
         noteSpeed(start: start, end: CACurrentMediaTime())
         studio.refresh()
-        renderer?.draw(session, bubble: studio.bubble, side: studio.sideWindow, in: self)
-        // Stop drawing when nothing moves, which saves battery and heat. A few extra frames
-        // let every copy of the points catch up first.
         restingFrames = busy ? 0 : restingFrames + 1
-        if restingFrames > 4, !studio.showsSpeed { isPaused = true }
+        let improves = renderer?.draw(
+            session, bubble: studio.bubble, side: studio.sideWindow, isResting: restingFrames > 5 && Self.refines, in: self) ?? false
+        // Stop drawing when nothing moves and the picture is as good as it gets, which saves battery and
+        // heat. A few extra frames let every copy of the points catch up first.
+        if restingFrames > 6, !improves, !studio.showsSpeed { isPaused = true }
     }
 
     private func noteSpeed(start: Double, end: Double) {

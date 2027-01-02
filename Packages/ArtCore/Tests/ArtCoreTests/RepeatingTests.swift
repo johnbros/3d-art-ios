@@ -366,3 +366,37 @@ extension Data {
         #expect(paint.color == PointColor(1, 2, 3, 255) && paint.finish == .glass)
     }
 }
+
+@Suite struct BounceTests {
+    @Test func lightBouncesOffWhatItLandsOn() {
+        let b = Bench()
+        b.add(.slab, nil, Vec3(4, 0.2, 4), at: .zero, Hue.red)
+        b.light(.midday)
+        let s = SculptSession(document: b.document, camera: OrbitCamera(distance: 10))
+        let all = s.bounces(32)
+        #expect(all.count > 10)
+        let onRed = all.filter { $0.place.y > 0.15 }
+        #expect(onRed.count > 3)
+        #expect(onRed.contains { $0.way.y > 0.9 })
+        #expect(onRed.reduce(0) { $0 + $1.color.x } > 3 * onRed.reduce(0) { $0 + $1.color.z })
+        // The whole of it is no more than what came in.
+        let area = Float.pi * s.sceneBounds.radius * s.sceneBounds.radius
+        #expect(all.reduce(0) { $0 + $1.color.x } < 2 * area)
+    }
+
+    @Test func aFlameInTheDarkIsWhereAllOfItComesFrom() {
+        let b = Bench()
+        b.add(.slab, nil, Vec3(4, 0.2, 4), at: .zero, Hue.white)
+        b.add(.ball, nil, Vec3(repeating: 0.2), at: Vec3(0, 1, 0), Hue.orange, .glow)
+        b.light(.dark)
+        let s = SculptSession(document: b.document, camera: OrbitCamera(distance: 10))
+        #expect(s.shines.count == 1)
+        let all = s.bounces(32)
+        #expect(all.reduce(0) { $0 + $1.color.x } > 5 * all.reduce(0) { $0 + $1.color.z })
+    }
+
+    @Test func oldLooksHaveNoHaze() throws {
+        let old = Data(#"{"sky":"night","sunYaw":1,"sunPitch":0.5,"brightness":1}"#.utf8)
+        #expect(try JSONDecoder().decode(Look.self, from: old).haze == 0)
+    }
+}

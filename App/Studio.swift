@@ -376,8 +376,10 @@ final class Studio {
         let id = library.change { $0.addPiece(in: folder, isScene: isScene) }
         let store = ArtStore(folder: library.shelf.place(of: id))
         if isScene {
+            var scene = ArtCore.Scene(floor: 0)
+            scene.look = .fresh
             use(SculptSession(
-                document: ArtDocument(scene: ArtCore.Scene(floor: 0)),
+                document: ArtDocument(scene: scene),
                 camera: nil, startingAt: .overAPlace), as: id, savedIn: store)
             mode = .shapes
         } else {
@@ -1423,6 +1425,7 @@ final class Studio {
     }
 
     func setBrightness(_ v: Float) { command { $0.setBrightness(v) } }
+    func setHaze(_ v: Float) { command { $0.setHaze(v) } }
     func setLamp(_ change: (inout Light) -> Void) { command { $0.setLamp(change) } }
     func finishAdjusting() { command { $0.finishAdjusting() } }
 

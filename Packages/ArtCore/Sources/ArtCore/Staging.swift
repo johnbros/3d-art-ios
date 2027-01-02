@@ -19,13 +19,32 @@ public struct Look: Equatable, Codable, Sendable {
     public var sunPitch: Float
     /// 1 is as the sky comes.
     public var brightness: Float
+    /// How much there is in the air, from 0 to 1. It makes what is far away fade, and light show.
+    public var haze: Float
 
-    public init(sky: Sky = .studio, sunYaw: Float? = nil, sunPitch: Float? = nil, brightness: Float = 1) {
+    public init(sky: Sky = .studio, sunYaw: Float? = nil, sunPitch: Float? = nil, brightness: Float = 1, haze: Float = 0.3) {
         self.sky = sky
         self.sunYaw = sunYaw ?? 0.96
         self.sunPitch = sunPitch ?? Self.height(sky)
         self.brightness = brightness
+        self.haze = haze
     }
+
+    /// Anything added after the first version of the file has a value to fall back on.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sky = try c.decode(Sky.self, forKey: .sky)
+        sunYaw = try c.decode(Float.self, forKey: .sunYaw)
+        sunPitch = try c.decode(Float.self, forKey: .sunPitch)
+        brightness = try c.decode(Float.self, forKey: .brightness)
+        haze = try c.decodeIfPresent(Float.self, forKey: .haze) ?? 0
+    }
+
+    /// What a new scene starts with: low sun from one side, which shows every shape at its best.
+    public static let fresh = Look(sky: .morning, sunYaw: 0.96, sunPitch: 0.62)
+
+    /// How light it is, all in all.
+    public var day: Float { (colors.sun * 0.5 + colors.above + colors.horizon).dot(Vec3(0.3, 0.6, 0.1)) }
 
     private static func height(_ sky: Sky) -> Float {
         switch sky {
@@ -157,6 +176,7 @@ extension SculptSession {
         var scene = document.scene
         var new = Look(sky: sky, sunYaw: look.sunYaw)
         new.brightness = look.brightness
+        new.haze = look.haze
         scene.look = new
         document.perform(.scene(scene))
     }
@@ -175,6 +195,14 @@ extension SculptSession {
         adjust { scene in
             var look = scene.look ?? Look()
             look.brightness = clamp(v, 0.1, 3)
+            scene.look = look
+        }
+    }
+
+    public func setHaze(_ v: Float) {
+        adjust { scene in
+            var look = scene.look ?? Look()
+            look.haze = clamp(v, 0, 1)
             scene.look = look
         }
     }

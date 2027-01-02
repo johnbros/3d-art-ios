@@ -41,7 +41,7 @@ struct FrameUniforms {
 // The light in a scene, when it is being set up or a finished picture is made.
 struct Lighting {
     float4 sun;      // rgb; w: 1 when any of this counts
-    float4 above;    // colors of the sky, then of the ground
+    float4 above;    // colors of the sky, then of the ground. w: light from the viewer, to work by at night
     float4 horizon;
     float4 below;
     float4 corner;   // the line of sight through the bottom left of the picture,
@@ -49,7 +49,9 @@ struct Lighting {
     float4 upward;   // and up
     float4 settings;      // x: number of lamps, y: 1 for a finished picture, z: 1 for a plain backdrop, w: lamps with shadows
     float4x4 domeFromWorld;
-    float4 dome;     // xyz: the way to one part of the sky, w: size of a sample, 0 when there is none
+    float4 dome;     // xyz: the way to one part of the sky, w: size of a sample, 0 when there is none, below 0 for
+                     // a look straight up that stands for all of the sky
+    float4 air;      // x: how thick the haze is, y: where it begins, z: how deep it goes, w: which part of it is looked at
 };
 
 // Something that lights up what is around it. Must match Renderer.Lamp.
@@ -57,6 +59,7 @@ struct Lamp {
     float4 place;  // xyz: place, w: nearest depth in its shadow map
     float4 color;  // as bright as at a distance of 1, w: keeps what is right next to it from burning out
     float4 halo;   // xyz: color of the light in the air around it, w: how far that reaches
+    float4 way;    // xyz: the way the spot faces, for light thrown back by a surface. w: 1 for those
 };
 
 struct RingUniforms {
@@ -452,6 +455,20 @@ static float3 skylight(float3 world, float3 n, constant Lighting &light, depth2d
 {
     // What the ground throws back.
     float3 color = light.below.rgb * (0.5 - 0.5 * n.y);
+    float open = 1;
+    if (light.dome.w < 0) {
+        // While things move there is only time for one look, straight up, and a wide soft edge.
+        constexpr sampler nearer(filter::linear, address::clamp_to_edge, compare_func::less_equal);
+        float4 p = light.domeFromWorld * float4(world + n * light.dome.w * -6, 1);
+        float2 place = float2(p.x, -p.y) * 0.5 + 0.5;
+        float sum = 0;
+        for (int i = 0; i < 12; ++i) {
+            float turn = float(i) * 2.4, far = sqrt((float(i) + 0.5) / 12) * 0.05;
+            sum += dome.sample_compare(nearer, place + float2(cos(turn), sin(turn)) * far, saturate(p.z - 0.002));
+        }
+        open = sum / 12;
+        color *= 0.55 + 0.45 * open;
+    }
     if (light.dome.w > 0) {
         // One part of the sky at a time. A finished picture adds up many.
         float facing = saturate(dot(n, light.dome.xyz));
@@ -462,7 +479,7 @@ static float3 skylight(float3 world, float3 n, constant Lighting &light, depth2d
         return color;
     }
     float3 sky = mix(light.horizon.rgb, light.above.rgb, saturate(0.45 + n.y * 0.35));
-    return color + sky * (0.5 + 0.5 * n.y);
+    return color + sky * (0.5 + 0.5 * n.y) * (0.3 + 0.7 * open);
 }
 
 struct LampShadows {
@@ -478,6 +495,7 @@ static float3 lamplight(float3 world, float3 n, constant Lighting &light, consta
         float r2 = max(dot(way, way), 1e-5);
         float facing = saturate(dot(n, way) / sqrt(r2));
         if (facing <= 0) { continue; }
+        if (lamps[i].way.w > 0) { facing *= saturate(-dot(lamps[i].way.xyz, way) / sqrt(r2)); }
         // The distance along whichever of the six ways it is looked at from.
         float3 from = -way - n * sqrt(r2) * -0.012;
         float3 size = abs(from);
@@ -493,6 +511,26 @@ static float3 lamplight(float3 world, float3 n, constant Lighting &light, consta
         sum += lamps[i].color.rgb * facing * seen / (r2 + lamps[i].color.w);
     }
     return sum;
+}
+
+// What the haze between the eye and a place adds, and how much of the place still shows through it.
+static float4 haze(
+    float3 eye, float3 way, float far, float2 pixel, constant FrameUniforms &frame, constant Lighting &light, depth2d<float> shadows)
+{
+    float deep = min(far, light.air.y + light.air.z) - light.air.y;
+    if (light.air.x <= 0 || deep <= 0) { return float4(0, 0, 0, 1); }
+    float through = exp(-light.air.x * deep);
+    // It shines most toward the sun, as it does outside.
+    float g = 0.62, along = dot(way, frame.sun.xyz);
+    float3 glare = light.sun.rgb * ((1 - g * g) / pow(1 + g * g - 2 * g * along, 1.5) * 0.24 + 0.06);
+    float3 even = (light.above.rgb + light.horizon.rgb * 2) * 0.2;
+    if (light.settings.y == 0 || frame.sun.w <= 0) { return float4((even + glare * 0.6) * (1 - through), through); }
+    // One spot along the way at a time. Many pictures added up show where the sun gets in and where it doesn't.
+    float noise = fract(52.9829189 * fract(dot(pixel, float2(0.06711056, 0.00583715))));
+    float t = fract(noise + light.air.w) * deep;
+    float3 spot = eye + way * (light.air.y + t);
+    float lit = reaches(spot, float3(0), frame.sunFromWorld, frame.sun, shadows);
+    return float4((even + glare * lit) * (exp(-light.air.x * t) * light.air.x * deep), through);
 }
 
 // Keeps bright places from turning flat white.
@@ -579,7 +617,8 @@ fragment float4 modelFragment(
         key = saturate(dot(n, l)) * sun;
         keyColor = lighting.sun.rgb;
         light = keyColor * key + skylight(in.world, n, lighting, dome)
-            + lamplight(in.world, n, lighting, lamps, { lampA, lampB, lampC, lampD });
+            + lamplight(in.world, n, lighting, lamps, { lampA, lampB, lampC, lampD })
+            + lighting.above.w * (0.3 + 0.7 * saturate(dot(n, v)));
     }
 
     roughness = clamp(roughness, 0.08, 1.0);
@@ -602,7 +641,10 @@ fragment float4 modelFragment(
     float3 color = base * (1 - metallic * 0.75) * light + glint + around * fresnel + rim * float3(0.55, 0.65, 0.85);
     // What glows shines rather than being shone on, brightest in its middle.
     if (in.glow > 0) { color = mix(color, glowing(base, facing), in.glow); }
-    if (isStaged) { color = toned(color, lighting); }
+    if (isStaged) {
+        float4 air = haze(frame.eye.xyz, -v, distance(frame.eye.xyz, in.world), in.position.xy, frame, lighting, shadows);
+        color = toned(color * air.a + air.rgb, lighting);
+    }
     // So does a lamp.
     if (frame.glass.y > 0) { color = frame.tint.rgb; }
     // What is protected looks as if it were under a blue cloth, whatever color it is.
@@ -723,7 +765,9 @@ fragment float4 floorFragment(
         float3 ground = mix(float3(0.34, 0.33, 0.32), float3(0.5), line * (lighting.settings.y > 0 ? 0 : 0.25));
         // Runs out into the haze where the ground meets the sky.
         float far = saturate(1 - length(in.world.xz) / frame.floor.z);
-        return float4(toned(ground * light, lighting), smoothstep(0, 0.55, far) * step(0.0, sight.y));
+        float4 air = haze(frame.eye.xyz, -sight, distance(frame.eye.xyz, in.world), in.position.xy, frame, lighting, shadows);
+        light += lighting.above.w * 0.7;
+        return float4(toned(ground * light * air.a + air.rgb, lighting), smoothstep(0, 0.55, far) * step(0.0, sight.y));
     }
     if (frame.floor.w > 0) {
         // A real floor: a soft surface, and no mirror line, since a room has no middle.
@@ -798,7 +842,7 @@ vertex ScreenPoint backgroundVertex(uint id [[vertex_id]])
 
 fragment float4 backgroundFragment(
     ScreenPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]],
-    constant Lighting &lighting [[buffer(2)]])
+    constant Lighting &lighting [[buffer(2)]], depth2d<float> shadows [[texture(0)]])
 {
     clipToCircle(in.position.xy, frame.circle);
     if (lighting.sun.w > 0 && lighting.settings.z == 0) {
@@ -807,7 +851,8 @@ fragment float4 backgroundFragment(
         float near = saturate(dot(way, frame.sun.xyz));
         float3 color = skyColor(way, lighting)
             + lighting.sun.rgb * (pow(near, 900.0) * 3 + pow(near, 12.0) * 0.10) * step(0.0, way.y);
-        return float4(toned(color, lighting), 1);
+        float4 air = haze(frame.eye.xyz, way, 1e9, in.position.xy, frame, lighting, shadows);
+        return float4(toned(color * air.a + air.rgb, lighting), 1);
     }
     float glow = saturate(1 - distance(in.place, float2(0.5, 0.56)) * 1.25);
     float3 color = mix(float3(0.010, 0.011, 0.015), float3(0.060, 0.064, 0.082), glow * glow);
@@ -853,11 +898,13 @@ fragment float4 addFragment(
     return float4(one.read(uint2(in.position.xy)).rgb * share, share);
 }
 
-fragment float4 copyFragment(ScreenPoint in [[stage_in]], texture2d<float> sum [[texture(0)]])
+// - settings.x: what to multiply by, y: how much of it shows over what is there.
+fragment float4 copyFragment(
+    ScreenPoint in [[stage_in]], texture2d<float> sum [[texture(0)]], constant float2 &settings [[buffer(0)]])
 {
     // Half a step of noise, so that a smooth sky has no bands.
     float noise = fract(52.9829189 * fract(dot(in.position.xy, float2(0.06711056, 0.00583715)))) - 0.5;
-    float3 color = tone(max(sum.read(uint2(in.position.xy)).rgb, 0));
+    float3 color = tone(max(sum.read(uint2(in.position.xy)).rgb * settings.x, 0));
     // The same step at every brightness, as it is stored.
-    return float4(pow(max(pow(color, 1 / 2.2) + noise / 255, 0), 2.2), 1);
+    return float4(pow(max(pow(color, 1 / 2.2) + noise / 255, 0), 2.2), settings.y);
 }

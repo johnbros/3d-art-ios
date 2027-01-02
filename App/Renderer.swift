@@ -13,8 +13,6 @@ final class Renderer {
     private let queue: any MTLCommandQueue
     private let live: Pipelines
     private let fine: Pipelines
-    /// Only says how near something see-through is, without showing it.
-    private let coverPipeline: any MTLRenderPipelineState
     private let sunPipeline: any MTLRenderPipelineState
     private let lampPipeline: any MTLRenderPipelineState
     /// The same for what has glass in it, a little slower.
@@ -22,6 +20,8 @@ final class Renderer {
     private let lampGlassPipeline: any MTLRenderPipelineState
     private let addPipeline: any MTLRenderPipelineState
     private let copyPipeline: any MTLRenderPipelineState
+    /// The same over what is already there.
+    private let showPipeline: any MTLRenderPipelineState
     private let domeShadows: any MTLTexture
     private let lampShadows: [any MTLTexture]
     /// What the lamps' shadows were last drawn for.
@@ -77,11 +77,12 @@ final class Renderer {
         var settings = Vec4.zero
         var domeFromWorld = Mat4.identity
         var dome = Vec4.zero
+        var air = Vec4.zero
     }
 
     /// Something that lights up what is around it.
     private struct Lamp {
-        var place = Vec4.zero, color = Vec4.zero, halo = Vec4.zero
+        var place = Vec4.zero, color = Vec4.zero, halo = Vec4.zero, way = Vec4.zero
     }
 
     /// All the light a picture is drawn with.
@@ -97,6 +98,8 @@ final class Renderer {
     /// screen shows, which needs a set of its own.
     private struct Pipelines {
         var model, glass, background, outline, floor, ring, sheet, halo: any MTLRenderPipelineState
+        /// Only says how near something see-through is, without showing it.
+        var cover: any MTLRenderPipelineState
     }
 
     /// One object in one place, ready to draw.
@@ -288,11 +291,12 @@ final class Renderer {
                 let floor = pipeline("floorVertex", "floorFragment", blends: true, color: format, samples: samples),
                 let ring = pipeline("ringVertex", "ringFragment", blends: true, color: format, samples: samples),
                 let sheet = pipeline("sheetVertex", "sheetFragment", blends: true, color: format, samples: samples),
-                let halo = pipeline("haloVertex", "haloFragment", blends: true, color: format, samples: samples, adds: true)
+                let halo = pipeline("haloVertex", "haloFragment", blends: true, color: format, samples: samples, adds: true),
+                let cover = pipeline("modelVertex", "modelFragment", blends: false, color: format, samples: samples, shows: false)
             else { return nil }
             return Pipelines(
                 model: model, glass: glass, background: background, outline: outline, floor: floor, ring: ring, sheet: sheet,
-                halo: halo)
+                halo: halo, cover: cover)
         }
         func depth(_ compare: MTLCompareFunction, writes: Bool) -> (any MTLDepthStencilState)? {
             let d = MTLDepthStencilDescriptor()
@@ -312,13 +316,13 @@ final class Renderer {
         }
         let lampShadows = (0..<SculptSession.lampLimit).compactMap { _ in map(.typeCube, 512) }
         guard let live = set(view.colorPixelFormat, Self.samples), let fine = set(.rgba16Float, 1),
-            let cover = pipeline("modelVertex", "modelFragment", blends: false, color: view.colorPixelFormat, shows: false),
             let sun = pipeline("sunVertex", nil, blends: false, color: .invalid, samples: 1),
             let lamp = pipeline("lampVertex", nil, blends: false, color: .invalid, samples: 1),
             let sunGlass = pipeline("sunVertex", "shadowFragment", blends: false, color: .invalid, samples: 1),
             let lampGlass = pipeline("lampVertex", "shadowFragment", blends: false, color: .invalid, samples: 1),
             let add = pipeline("backgroundVertex", "addFragment", blends: true, color: .rgba16Float, samples: 1, adds: true, depth: .invalid),
             let copy = pipeline("backgroundVertex", "copyFragment", blends: false, samples: 1, depth: .invalid),
+            let show = pipeline("backgroundVertex", "copyFragment", blends: true),
             let shadows = map(.type2D, 2048), let domeShadows = map(.type2D, 2048),
             lampShadows.count == SculptSession.lampLimit,
             let lower = depth(.less, writes: true),
@@ -330,13 +334,13 @@ final class Renderer {
         else { return nil }
         self.live = live
         self.fine = fine
-        coverPipeline = cover
         sunPipeline = sun
         lampPipeline = lamp
         sunGlassPipeline = sunGlass
         lampGlassPipeline = lampGlass
         addPipeline = add
         copyPipeline = copy
+        showPipeline = show
         self.domeShadows = domeShadows
         self.lampShadows = lampShadows
         self.shadows = shadows
@@ -347,8 +351,11 @@ final class Renderer {
         self.ignore = ignore
     }
 
-    func draw(_ session: SculptSession, bubble: Bubble?, side: SideWindow?, in view: MTKView) {
-        guard session.viewport.size.x > 0 else { return }
+    /// - Parameter isResting: nothing is moving, so there is time to make the picture better.
+    /// - Returns: whether there is still something to gain from another go.
+    @discardableResult
+    func draw(_ session: SculptSession, bubble: Bubble?, side: SideWindow?, isResting: Bool = false, in view: MTKView) -> Bool {
+        guard session.viewport.size.x > 0 else { return false }
         inFlight.wait()
         let slot = frame % Self.framesInFlight
         let items = gather(session, slot, isPlain: false)
@@ -356,26 +363,31 @@ final class Renderer {
         let camera = session.camera, viewport = session.viewport
         let size = Vec2(Float(view.drawableSize.width), Float(view.drawableSize.height))
         var uniforms = Self.uniforms(camera, viewport, size)
-        let lighting = session.mode == .scene
-            ? lighting(session.look, session, camera, viewport, showing: (viewport.size / 2, viewport.size))
-            : Staged(halos: halos(session, in: nil))
+        let isStaged = Self.isStaged(session), whole = (viewport.size / 2, viewport.size)
+        var lighting = isStaged
+            ? lighting(session.look, session, camera, viewport, showing: whole) : Staged(halos: halos(session, in: nil))
+        // In the dark there would be nothing to take hold of.
+        if isStaged, session.mode != .scene { lighting.light.above.w = max(0, 0.34 - session.look.day) * 0.7 }
+        let pixels = size.x / viewport.size.x
+        uniforms.look.y = 2.5 * pixels
+        uniforms.circle.w = session.hidesProtected ? 1 : 0
+        if isStaged || session.mode == .shapes || session.mode == .animate { uniforms.floor = floor(session) }
+        guard let commands = queue.makeCommandBuffer() else {
+            inFlight.signal()
+            return false
+        }
+        let canRefine = isResting && isStaged && bubble == nil && side == nil && !session.hidesProtected
+        if canRefine { refine(session, items, uniforms, work: lighting.light.above.w, size, commands) } else { refined = nil }
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-            let commands = queue.makeCommandBuffer(),
-            drawShadows(&uniforms, session, items, commands), drawLampShadows(lighting, session, items, commands),
+            drawShadows(&uniforms, session, items, commands), !isStaged || drawOverhead(&lighting.light, session, uniforms, items, commands), drawLampShadows(lighting, session, items, commands),
             let encoder = commands.makeRenderCommandEncoder(descriptor: pass)
         else {
             inFlight.signal()
-            return
+            return false
         }
         // Only now, so a frame that couldn't be drawn doesn't use up a turn.
         frame += 1
 
-        let pixels = size.x / viewport.size.x
-        uniforms.look.y = 2.5 * pixels
-        uniforms.circle.w = session.hidesProtected ? 1 : 0
-        if session.mode == .shapes || session.mode == .animate || session.mode == .scene || session.document.scene.floor != nil {
-            uniforms.floor = floor(session)
-        }
         drawPicture(uniforms, lighting, session: session, items: items, lineScale: 1, encoder)
 
         if let bubble, let cursor = session.cursor {
@@ -394,6 +406,18 @@ final class Renderer {
                 lineScale: 1 / Float(bubble.magnification), encoder)
         }
         if let side { drawFromTheSide(side, uniforms, lighting, session, items, pixels, encoder) }
+        if let refined {
+            // Comes up softly once it is smooth enough to be an improvement.
+            let t = min(max((Float(refined.count) - 14) / 26, 0), 1)
+            var settings = Vec2(1 / Float(max(refined.count, 1)), t * t * (3 - 2 * t))
+            encoder.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(size.x), height: Double(size.y), znear: 0, zfar: 1))
+            encoder.setRenderPipelineState(showPipeline)
+            encoder.setDepthStencilState(ignore)
+            encoder.setCullMode(.none)
+            encoder.setFragmentTexture(refined.sum, index: 0)
+            encoder.setFragmentBytes(&settings, length: MemoryLayout<Vec2>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        }
         encoder.endEncoding()
         commands.present(drawable)
         let done = inFlight, time = gpuSeconds
@@ -402,6 +426,128 @@ final class Renderer {
             done.signal()
         }
         commands.commit()
+        return canRefine && (refined?.count ?? 0) < Self.passes
+    }
+
+    /// A place is always shown in its own light. A form being sculpted reads best in light that never
+    /// changes.
+    private static func isStaged(_ session: SculptSession) -> Bool { session.mode == .scene || session.document.scene.floor != nil }
+
+    // MARK: Getting better at rest
+
+    /// A picture being added up on screen from many quick ones, the way a finished one is.
+    private struct Refined {
+        var sum: any MTLTexture
+        var one: any MTLTexture
+        var depth: any MTLTexture
+        var count = 0
+        var bounces: [Bounce]
+    }
+    private var refined: Refined?
+    private static let passes = 96
+
+    /// Adds a few more quick pictures to the one on screen.
+    private func refine(
+        _ session: SculptSession, _ items: [Item], _ frame: FrameUniforms, work: Float, _ size: Vec2, _ commands: any MTLCommandBuffer
+    ) {
+        let width = Int(size.x), height = Int(size.y)
+        if refined == nil || refined!.sum.width != width || refined!.sum.height != height {
+            guard let sum = target(width, height, .rgba16Float), let one = target(width, height, .rgba16Float),
+                let depth = target(width, height, .depth32Float, isRead: false)
+            else { return }
+            refined = Refined(sum: sum, one: one, depth: depth, bounces: session.bounces(Self.bounceCount(session)))
+        }
+        let whole = (center: session.viewport.size / 2, size: session.viewport.size)
+        for _ in 0..<3 where refined!.count < Self.passes {
+            let i = refined!.count
+            guard drawPass(
+                i, of: session, items, frame, bounces: refined!.bounces, showing: whole, isPlain: false, work: work, into: refined!.one,
+                refined!.depth, commands),
+                cover(refined!.sum, from: refined!.one, addPipeline, share: 1, isFirst: i == 0, commands)
+            else { return }
+            refined!.count += 1
+        }
+    }
+
+    private func target(_ width: Int, _ height: Int, _ format: MTLPixelFormat, isRead: Bool = true, isShared: Bool = false) -> (any MTLTexture)? {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        d.usage = isRead ? [.renderTarget, .shaderRead] : .renderTarget
+        d.storageMode = isShared ? .shared : .private
+        return device.makeTexture(descriptor: d)
+    }
+
+    /// Lights take turns with shadows, a few at a time, and this is how many turns there are before it
+    /// starts over. What the lamps leave goes to light that bounces.
+    private static let turns = 8
+    private static func bounceCount(_ session: SculptSession) -> Int {
+        let few = SculptSession.lampLimit
+        return (turns - (session.shines.count + few - 1) / few) * few
+    }
+
+    /// One quick picture out of many: with the sun, the lamps, a part of the sky and the view moved by a
+    /// hair, and a few of the spots that light bounces off.
+    private func drawPass(
+        _ i: Int, of session: SculptSession, _ items: [Item], _ frame: FrameUniforms, bounces: [Bounce], showing shown: (center: Vec2, size: Vec2),
+        isPlain: Bool, work: Float, into one: any MTLTexture, _ depth: any MTLTexture, _ commands: any MTLCommandBuffer
+    ) -> Bool {
+        let camera = session.camera, viewport = session.viewport, look = session.look, toSun = look.toSun
+        let sunAcross = (abs(toSun.y) > 0.999 ? Vec3(1, 0, 0) : Vec3(0, 1, 0).cross(toSun)).normalized(), sunUpward = toSun.cross(sunAcross)
+        // Evenly spread numbers that never line up with one another.
+        let a = SculptSession.spread(i, 2), b = SculptSession.spread(i, 3), c = SculptSession.spread(i, 5), d = SculptSession.spread(i, 7)
+        let nudge = Vec2((a - 0.5) * 2 / Float(one.width), (b - 0.5) * 2 / Float(one.height))
+        let turn = a * 2 * .pi, off = b.squareRoot() * 0.03
+        let way = (toSun + sunAcross * (cos(turn) * off) + sunUpward * (sin(turn) * off)).normalized()
+        let high = c, round = d * 2 * .pi, flat = (1 - high * high).squareRoot()
+        let dome = Vec3(cos(round) * flat, high, sin(round) * flat)
+
+        var uniforms = frame
+        uniforms.clipFromWorld = camera.projection(viewport, showing: shown, nudge: nudge) * camera.viewMatrix
+        var staged = lighting(look, session, camera, viewport, showing: shown, turn: i / 4, bounces: bounces)
+        staged.light.settings.y = 1
+        staged.light.above.w = work
+        staged.light.air.w = Float(i) * 0.618034
+        guard drawShadows(&uniforms, session, items, commands, toSun: way) else { return false }
+        if let (matrix, sample) = farLight(dome, over: session) {
+            staged.light.domeFromWorld = matrix
+            staged.light.dome = Vec4(dome, sample)
+            var view = uniforms
+            view.sunFromWorld = matrix
+            overheadFor = nil
+            guard drawFarShadows(into: domeShadows, view, items, commands) else { return false }
+        }
+        if i % 4 == 0 { guard drawLampShadows(staged, session, items, commands, always: true) else { return false } }
+
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = one
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture = depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 0
+        pass.depthAttachment.storeAction = .dontCare
+        guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        drawPicture(uniforms, staged, session: isPlain ? nil : session, items: items, lineScale: 1, encoder, with: fine)
+        encoder.endEncoding()
+        return true
+    }
+
+    /// What the look straight up was last drawn for.
+    private var overheadFor: Int?
+    private weak var overheadIn: ArtDocument?
+
+    /// How much of the sky each place can see, near enough, for while things move.
+    private func drawOverhead(
+        _ light: inout Lighting, _ session: SculptSession, _ frame: FrameUniforms, _ items: [Item], _ commands: any MTLCommandBuffer
+    ) -> Bool {
+        guard let (matrix, sample) = farLight(Vec3(0, 1, 0), over: session) else { return true }
+        light.domeFromWorld = matrix
+        light.dome = Vec4(0, 1, 0, -sample)
+        let now = session.document.revision + session.document.poseCount
+        if overheadIn === session.document, overheadFor == now { return true }
+        (overheadIn, overheadFor) = (session.document, now)
+        var view = frame
+        view.sunFromWorld = matrix
+        return drawFarShadows(into: domeShadows, view, items, commands)
     }
 
     /// The whole picture once more, as someone standing to the right would see it.
@@ -468,13 +614,16 @@ final class Renderer {
         defer { inFlight.signal() }
         let items = gather(session, slot, isPlain: true)
         var uniforms = Self.uniforms(camera, viewport, viewport.size)
+        var staged = isPlace
+            ? lighting(session.look, session, camera, viewport, showing: (viewport.size / 2, viewport.size)) : Staged(halos: halos(session, in: nil))
         guard let commands = queue.makeCommandBuffer(),
-            drawShadows(&uniforms, session, items, commands),
+            drawShadows(&uniforms, session, items, commands), !isPlace || drawOverhead(&staged.light, session, uniforms, items, commands),
+            drawLampShadows(staged, session, items, commands),
             let encoder = commands.makeRenderCommandEncoder(descriptor: pass)
         else { return nil }
         uniforms.circle.w = -1
         if isPlace { uniforms.floor = floor(session) }
-        drawPicture(uniforms, Staged(halos: halos(session, in: nil)), session: nil, items: items, lineScale: 1, encoder)
+        drawPicture(uniforms, staged, session: nil, items: items, lineScale: 1, encoder)
         encoder.endEncoding()
         commands.commit()
         commands.waitUntilCompleted()
@@ -589,8 +738,7 @@ final class Renderer {
         return lastFloor
     }
 
-    /// Draws everything as the sun sees it. Only a place has a sun: a form being sculpted reads
-    /// best in light that never changes. Returns false if it couldn't be drawn.
+    /// Draws everything as the sun sees it. Returns false if it couldn't be drawn.
     private func drawShadows(
         _ frame: inout FrameUniforms, _ session: SculptSession, _ items: [Item], _ commands: any MTLCommandBuffer,
         toSun: Vec3? = nil
@@ -661,7 +809,7 @@ final class Renderer {
     ///     count for the others meanwhile. Nil for a picture that can't wait.
     private func lighting(
         _ look: Look, _ session: SculptSession, _ camera: OrbitCamera, _ viewport: Viewport,
-        showing frame: (center: Vec2, size: Vec2), turn: Int? = nil
+        showing frame: (center: Vec2, size: Vec2), turn: Int? = nil, bounces: [Bounce] = []
     ) -> Staged {
         let colors = look.colors
         var light = Lighting()
@@ -680,21 +828,34 @@ final class Renderer {
         light.upward = Vec4(sight(-0.5, -0.5) - corner, 0)
         light.settings.z = look.sky == .studio ? 1 : 0
 
-        let box = session.sceneBounds, near = max(box.isEmpty ? 0 : box.radius * 0.01, 1e-3)
+        let box = session.sceneBounds, radius = box.isEmpty ? 1 : max(box.radius, 0.01), near = max(radius * 0.01, 1e-3)
+        // It begins where the scene does, so that what is being made is always clear.
+        light.air = Vec4(look.haze * 0.45 / radius, max(0, (camera.position - box.center).length - radius * 1.1), radius * 5, 0)
+        if box.isEmpty { light.air = .zero }
+        if !bounces.isEmpty { light.below = light.below * 0.35 }
         var shines = session.shines, share: Float = 1, nudge = Vec3.zero
-        if let turn, !shines.isEmpty {
-            let few = SculptSession.lampLimit, groups = (shines.count + few - 1) / few, first = turn % groups * few
-            shines = Array(shines[first..<min(first + few, shines.count)])
-            share = Float(groups)
-            let k = turn / groups
-            nudge = Vec3(Self.spread(k, 2) - 0.5, Self.spread(k, 3) - 0.5, Self.spread(k, 5) - 0.5) * 2
+        var thrown: [Lamp] = []
+        if let turn {
+            let few = SculptSession.lampLimit, groups = (shines.count + few - 1) / few
+            let all = bounces.isEmpty ? max(groups, 1) : Self.turns, now = turn % all, k = turn / all
+            share = Float(all)
+            nudge = Vec3(SculptSession.spread(k, 2) - 0.5, SculptSession.spread(k, 3) - 0.5, SculptSession.spread(k, 5) - 0.5) * 2
+            func some<T>(_ list: [T], _ first: Int) -> [T] { first < list.count ? Array(list[first..<min(first + few, list.count)]) : [] }
+            if now >= groups {
+                thrown = some(bounces, (now - groups) * few).map { bounce in
+                    Lamp(place: Vec4(bounce.place, near), color: Vec4(bounce.color * share, radius * radius * 0.012), way: Vec4(bounce.way, 1))
+                }
+                shines = []
+            } else {
+                shines = some(shines, now * few)
+            }
         }
         let lamps = shines.map { shine in
             // Right next to a lamp is bright, but not endlessly so.
             Lamp(
                 place: Vec4(shine.place + nudge * shine.size, near),
                 color: Vec4(shine.color * share, max(shine.color.x, shine.color.y, shine.color.z) * 0.06))
-        }
+        } + thrown
         light.settings.x = Float(lamps.count)
         light.settings.w = Float(min(lamps.count, SculptSession.lampLimit))
         return Staged(light: light, lamps: lamps, halos: halos(session, in: colors))
@@ -764,63 +925,25 @@ final class Renderer {
         let ratio = shape.ratio
         let width = ratio >= 1 ? longSide : Int(Float(longSide) * ratio), height = ratio >= 1 ? Int(Float(longSide) / ratio) : longSide
         let camera = session.camera, viewport = session.viewport, shown = viewport.frame(shape)
-        func texture(_ format: MTLPixelFormat, _ usage: MTLTextureUsage, isShared: Bool = false) -> (any MTLTexture)? {
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
-            d.usage = usage
-            d.storageMode = isShared ? .shared : .private
-            return device.makeTexture(descriptor: d)
-        }
         // Adding many small numbers to a growing one loses their last digits, which would show
         // as bands in a smooth sky. So every few are added up on their own first.
         let few = 8, passes = rounds * few
-        guard let one = texture(.rgba16Float, [.renderTarget, .shaderRead]), let some = texture(.rgba16Float, [.renderTarget, .shaderRead]),
-            let sum = texture(.rgba16Float, [.renderTarget, .shaderRead]),
-            let depth = texture(.depth32Float, .renderTarget), let result = texture(.bgra8Unorm_srgb, [.renderTarget, .shaderRead], isShared: true)
+        guard let one = target(width, height, .rgba16Float), let some = target(width, height, .rgba16Float),
+            let sum = target(width, height, .rgba16Float), let depth = target(width, height, .depth32Float, isRead: false),
+            let result = target(width, height, .bgra8Unorm_srgb, isShared: true)
         else { return nil }
 
         let items = gatherBetweenFrames(session)
-        let ground = floor(session)
-        let look = session.look, toSun = look.toSun
-        let sunAcross = (abs(toSun.y) > 0.999 ? Vec3(1, 0, 0) : Vec3(0, 1, 0).cross(toSun)).normalized(), sunUpward = toSun.cross(sunAcross)
+        let bounces = session.bounces(Self.bounceCount(session))
+        var frame = Self.uniforms(camera, viewport, Vec2(Float(width), Float(height)))
+        frame.circle.w = -1
+        frame.floor = floor(session)
 
         var sent: [any MTLCommandBuffer] = []
         for i in 0..<passes {
-            // Evenly spread numbers that never line up with one another.
-            let a = Self.spread(i, 2), b = Self.spread(i, 3), c = Self.spread(i, 5), d = Self.spread(i, 7)
-            let nudge = Vec2((a - 0.5) * 2 / Float(width), (b - 0.5) * 2 / Float(height))
-            let turn = a * 2 * .pi, off = b.squareRoot() * 0.03
-            let way = (toSun + sunAcross * (cos(turn) * off) + sunUpward * (sin(turn) * off)).normalized()
-            let high = c, round = d * 2 * .pi, flat = (1 - high * high).squareRoot()
-            let dome = Vec3(cos(round) * flat, high, sin(round) * flat)
-
-            guard let commands = queue.makeCommandBuffer() else { return nil }
-            var uniforms = Self.uniforms(camera, viewport, Vec2(Float(width), Float(height)))
-            uniforms.clipFromWorld = camera.projection(viewport, showing: shown, nudge: nudge) * camera.viewMatrix
-            uniforms.circle.w = -1
-            uniforms.floor = ground
-            var staged = lighting(look, session, camera, viewport, showing: shown, turn: i / 4)
-            staged.light.settings.y = 1
-            guard drawShadows(&uniforms, session, items, commands, toSun: way) else { return nil }
-            if let (matrix, sample) = farLight(dome, over: session) {
-                staged.light.domeFromWorld = matrix
-                staged.light.dome = Vec4(dome, sample)
-                var view = uniforms
-                view.sunFromWorld = matrix
-                guard drawFarShadows(into: domeShadows, view, items, commands) else { return nil }
-            }
-            if i % 4 == 0 { guard drawLampShadows(staged, session, items, commands, always: true) else { return nil } }
-
-            let pass = MTLRenderPassDescriptor()
-            pass.colorAttachments[0].texture = one
-            pass.colorAttachments[0].loadAction = .dontCare
-            pass.colorAttachments[0].storeAction = .store
-            pass.depthAttachment.texture = depth
-            pass.depthAttachment.loadAction = .clear
-            pass.depthAttachment.clearDepth = 0
-            pass.depthAttachment.storeAction = .dontCare
-            guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-            drawPicture(uniforms, staged, session: nil, items: items, lineScale: 1, encoder, with: fine)
-            encoder.endEncoding()
+            guard let commands = queue.makeCommandBuffer(),
+                drawPass(i, of: session, items, frame, bounces: bounces, showing: shown, isPlain: true, work: 0, into: one, depth, commands)
+            else { return nil }
             guard cover(some, from: one, addPipeline, share: 1 / Float(few), isFirst: i % few == 0, commands) else { return nil }
             if i % few == few - 1 {
                 guard cover(sum, from: some, addPipeline, share: 1 / Float(rounds), isFirst: i < few, commands) else { return nil }
@@ -860,24 +983,14 @@ final class Renderer {
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return false }
-        var share = share
+        // The second number is only looked at by what shows one picture over another.
+        var settings = Vec2(share, 1)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(source, index: 0)
-        encoder.setFragmentBytes(&share, length: 4, index: 0)
+        encoder.setFragmentBytes(&settings, length: MemoryLayout<Vec2>.stride, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
         return true
-    }
-
-    /// The digits of a number in some base, turned around behind the point.
-    private static func spread(_ i: Int, _ base: Int) -> Float {
-        var n = i + 1, share: Float = 1, sum: Float = 0
-        while n > 0 {
-            share /= Float(base)
-            sum += Float(n % base) * share
-            n /= base
-        }
-        return sum
     }
 
     private static func uniforms(_ camera: OrbitCamera, _ viewport: Viewport, _ pixels: Vec2) -> FrameUniforms {
@@ -947,7 +1060,7 @@ final class Renderer {
             let clear = outlined.filter(\.mesh.hasGlass)
             if !clear.isEmpty {
                 frame.glass.x = 1
-                encoder.setRenderPipelineState(coverPipeline)
+                encoder.setRenderPipelineState(pipelines.cover)
                 drawItems(clear, farSide: false)
                 frame.glass.x = 0
             }
