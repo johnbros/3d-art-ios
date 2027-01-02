@@ -56,5 +56,24 @@ final class StagingUITests: XCTestCase {
         sleep(3)
         keepPicture("e5 finished")
         XCTAssertTrue(isSeen)
+        savePicture(app)
+    }
+
+    /// Photos wants to know why, and an app that doesn't say is shut down on the spot.
+    @MainActor private func savePicture(_ app: XCUIApplication) {
+        app.buttons["send picture"].tap()
+        let save = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Save Image'")).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 60), "No way to save it")
+        for _ in 0..<3 where !save.isHittable { app.swipeUp(); sleep(1) }
+        keepPicture("e6 ways to send")
+        save.tap()
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = system.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch
+        if allow.waitForExistence(timeout: 15) {
+            keepPicture("e7 asked first")
+            allow.tap()
+        }
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 20), "The app is gone")
+        XCTAssertEqual(app.state, .runningForeground)
     }
 }

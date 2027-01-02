@@ -4,9 +4,11 @@ A native app for making 3D art with your fingers: drawing, sculpting, painting, 
 scenes, and animating, with work that moves to and from Blender. It is designed for the
 iPhone 18 Pro, and everything in it works offline.
 
-Today you can build things from shapes, sculpt them, join them, lay out scenes on a floor,
-sort everything into projects, and send a 3D model, a picture or a video. [docs/DESIGN.md](docs/DESIGN.md)
-describes the whole app and the order it gets built in.
+You can build things from shapes, draw in the air, sculpt with detail where you need it, paint,
+lay out scenes and light them, make things move, sort everything into projects, and send a 3D
+model, a picture or a video. Work saves itself as you go. [docs/DESIGN.md](docs/DESIGN.md) describes the whole
+app and the reasons behind it. So far it has run only in the simulator, and
+[docs/TRY-ON-A-PHONE.md](docs/TRY-ON-A-PHONE.md) lists what a real phone still has to show.
 
 ## Run it on your phone
 
@@ -58,8 +60,11 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Choose the time of day | Scene, Sky |
 | Move the sun | Scene, then drag the Sun dial |
 | Hang up a lamp | Scene, Lamp, then drag it |
-| Keep an angle you like | Scene, Angles, Keep this view |
+| Keep an angle you like | Scene, Keep view |
 | Make a finished picture | Scene, Picture |
+| Make something move | Animate, then Ready-made, or pick a time and move the shape |
+| Make it bend | Animate, Bones, then drag along the body and each limb |
+| Pose it | Animate, Bend, then drag the dot at the end of a bone |
 | Start a new piece or scene, or a project | My art |
 | Put a piece in a project or folder | My art, touch and hold it, Move to. A new one from Blender or a friend asks when you open it |
 | Send a model, a picture, or a video of it turning | Send |

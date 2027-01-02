@@ -143,6 +143,10 @@ struct FinishedPicture: View {
                 .accessibilityAddTraits(.isImage)
             VStack {
                 Spacer()
+                Text("To keep it, tap Send. Save Image puts it in Photos.")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .padding(.bottom, 10)
                 HStack {
                     Button("Done") { dismiss() }
                         .foregroundStyle(.white)

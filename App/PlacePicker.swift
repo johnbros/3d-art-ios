@@ -9,8 +9,9 @@ struct PlacePicker: View {
     let library: Library
     let title: String
     var note: String?
-    /// What the button says.
+    /// What the button says, and the one that leaves things as they are.
     let action: String
+    let cancel: String
     /// A folder can't go inside itself, so it is left out.
     let movingFolder: UUID?
     /// Called once, with nil when nothing was chosen.
@@ -21,13 +22,15 @@ struct PlacePicker: View {
     @State private var name = ""
 
     init(
-        library: Library, title: String, note: String? = nil, action: String, start: UUID?, movingFolder: UUID? = nil,
+        library: Library, title: String, note: String? = nil, action: String, cancel: String = "Cancel", start: UUID?,
+        movingFolder: UUID? = nil,
         choose: @escaping (Place?) -> Void
     ) {
         self.library = library
         self.title = title
         self.note = note
         self.action = action
+        self.cancel = cancel
         self.movingFolder = movingFolder
         self.choose = choose
         _chosen = State(initialValue: start)
@@ -59,7 +62,7 @@ struct PlacePicker: View {
                     row("My art", "square.grid.2x2", nil, depth: 0)
                     ForEach(rows) { r in row(r.name, r.depth == 0 ? "folder.fill" : "folder", r.id, depth: r.depth, inside: r.inside) }
                 } header: {
-                    if let note { Text(note).font(.subheadline).textCase(nil).foregroundStyle(.secondary) }
+                    if let note { Text(note).font(.subheadline).textCase(nil).foregroundStyle(.primary) }
                 }
                 Section {
                     new("New project", nil)
@@ -69,7 +72,7 @@ struct PlacePicker: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { choose(nil) } }
+                ToolbarItem(placement: .cancellationAction) { Button(cancel) { choose(nil) } }
             }
             .safeAreaInset(edge: .bottom) {
                 Button { choose(Place(folder: chosen)) } label: {
@@ -90,7 +93,8 @@ struct PlacePicker: View {
             // Whoever makes one here wants it used.
             Button("Make") { chosen = library.change { $0.addFolder(name, in: naming.parent) } }
         }
-        .presentationDetents([.medium, .large])
+        // Tall enough for a few projects and the two rows that make new ones.
+        .presentationDetents([.fraction(0.7), .large])
         .interactiveDismissDisabled()
         .tint(.orange)
         .preferredColorScheme(.dark)

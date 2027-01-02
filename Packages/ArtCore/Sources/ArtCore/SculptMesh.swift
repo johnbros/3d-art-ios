@@ -583,7 +583,7 @@ public final class SculptMesh: @unchecked Sendable {
 
     /// Whether the triangle is out of sight while protected parts are hidden. The same rule
     /// as the shader's: the middle of the covered range.
-    private func isHidden(_ t: Int) -> Bool {
+    func isHidden(_ t: Int) -> Bool {
         (0..<3).reduce(0) { $0 + Int(surfaces[Int(triangleIndices[t * 3 + $1])].mask) } > 127 * 3
     }
 
