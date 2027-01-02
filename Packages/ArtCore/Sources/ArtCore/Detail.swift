@@ -6,7 +6,7 @@ import Foundation
 
 extension Fuse {
     /// - Parameter cell: the size of the faces in `mesh`.
-    static func restoringDetail(_ mesh: Mesh, of sources: [Source], cell: Float, triangleLimit: Int) -> SculptMesh {
+    public static func restoringDetail(_ mesh: Mesh, of sources: [Source], cell: Float, triangleLimit: Int) -> SculptMesh {
         let new = SculptMesh(mesh)
         let old = OldSurface(sources, cell: cell)
         guard old.isFiner else { return new }

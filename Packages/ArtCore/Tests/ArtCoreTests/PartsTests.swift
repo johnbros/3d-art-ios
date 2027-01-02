@@ -208,9 +208,13 @@ import Testing
             Fuse.Source(mesh: StartingShape.ball.makeMesh(detail: 30), matrix: Transform(position: Vec3(0, 4.5, 0)).matrix),
         ]
         let cell = try #require(Fuse.cellSize(for: sources, triangleLimit: 60_000))
-        let even = try #require(Fuse.fuse(sources, cell: cell)), start = ContinuousClock.now
-        _ = Fuse.restoringDetail(even, of: sources, cell: cell, triangleLimit: 100_000)
-        #expect(ContinuousClock.now - start < .seconds(8))
+        let even = try #require(Fuse.fuse(sources, cell: cell))
+        let new = Fuse.restoringDetail(even, of: sources, cell: cell, triangleLimit: 100_000)
+        // The ball gets its finer faces back. The box had none to give, so it stays as it was. How
+        // long this takes is for ArtBench to say, since tests all run at once.
+        func sides(_ mesh: Mesh, above: Bool) -> Int { mesh.positions.count { ($0.y > 3.6) == above } }
+        #expect(sides(new.makeMesh(), above: true) >= sides(even, above: true))
+        #expect(abs(sides(new.makeMesh(), above: false) - sides(even, above: false)) < sides(even, above: false) / 20)
     }
 
     @Test(arguments: [false, true]) func whatWasCarvedUpCloseSurvivesANewSurface(joins: Bool) throws {
