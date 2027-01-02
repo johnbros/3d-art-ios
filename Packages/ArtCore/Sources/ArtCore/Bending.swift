@@ -178,6 +178,8 @@ extension SculptSession {
         document.preview(mesh, of: id)
         var scene = document.scene
         scene[id]?.arch = new
+        // From where it began. `stand` may put it on what it stands on again.
+        if let start = bend.before[id]?.transform { scene[id]?.transform = start }
         // Bones go along, and a drawing that was bowed is clay.
         if let bones = scene[id]?.skeleton?.bones.indices {
             func moved(_ p: Vec3) -> Vec3 { new.bow(old.map { $0.flatten(p, from!) } ?? p, to) }
@@ -301,7 +303,10 @@ extension SculptSession {
             guard tried.count < 8, !tried.contains(where: { abs($0 - angle) < 0.02 || abs($0 - angle) > .pi / 2 - 0.02 }) else { continue }
             tried.append(angle)
             let all = found(angle)
-            if all.count > best.all.count { best = (angle, all) }
+            // Turned only a little, all of them may pass for walls from both directions. They look
+            // thinnest from the right one.
+            func thick(_ walls: [Wall]) -> Float { walls.reduce(0) { $0 + min($1.box.size.x, $1.box.size.z) } }
+            if all.count > best.all.count || all.count == best.all.count && thick(all) < 0.98 * thick(best.all) { best = (angle, all) }
         }
         return best
     }
@@ -335,10 +340,13 @@ extension SculptSession {
             return true
         }
         let isThere = document.scene.objects.first { object in
-            guard object.isVisible, object.light == nil, turned == 0, document.meshes[object.id] != nil,
+            guard object.isVisible, object.light == nil, turned == 0 || object.parent == nil, document.meshes[object.id] != nil,
                 !all.contains(where: { $0.id == object.id })
             else { return false }
-            let now = extent(object.id, object.transform)
+            var t = object.transform
+            t.position = turn.inverse.rotate(t.position)
+            t.rotation = (turn.inverse * t.rotation).normalized
+            let now = extent(object.id, turned == 0 ? object.transform : t)
             return [now.min.y - top, now.min.x - box.min.x, now.max.x - box.max.x, now.min.z - box.min.z, now.max.z - box.max.z].allSatisfy { abs($0) < 0.05 }
         }
         if let isThere { return take(isThere.id) }

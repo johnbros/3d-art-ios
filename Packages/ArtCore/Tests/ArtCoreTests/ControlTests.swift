@@ -505,5 +505,15 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         s.touchEnded(.init(id: 1, point: Vec2(280, 260), time: 0.7))
         #expect(abs(s.camera.yaw - c.yaw) > 0.5)
         #expect((spot() - was).length < 20, "\(was) \(spot())")
+        // Nor does it drift when that is off to one side and the view goes all the way round.
+        for isFlat in [false, true] {
+            if isFlat { s.look(yaw: 0, pitch: 0); for i in 0..<60 { s.tick(time: 1000 + Double(i) * 0.016) } }
+            s.camera.target += s.camera.right * 2
+            let start = spot(), distance = (s.camera.position - s.bounds { _ in true }.center).length / s.camera.lens
+            for i in 0..<200 { s.turn(by: Vec2(12, 0)); s.tick(time: 2000 + Double(i) * 0.016) }
+            for i in 0..<60 { s.tick(time: 3000 + Double(i) * 0.016) }
+            #expect(abs((s.camera.position - s.bounds { _ in true }.center).length - distance) < 0.4 * distance, "\(distance) \(s.camera)")
+            #expect((spot() - start).length < 60, "\(isFlat) \(start) \(spot())")
+        }
     }
 }

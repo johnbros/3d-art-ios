@@ -113,7 +113,7 @@ extension BrushKind {
 }
 
 /// An arch, for the tool that makes them.
-struct ArchGlyph: Shape {
+nonisolated struct ArchGlyph: Shape {
     func path(in box: CGRect) -> Path {
         var p = Path()
         for inset in [0, box.width * 0.24] {

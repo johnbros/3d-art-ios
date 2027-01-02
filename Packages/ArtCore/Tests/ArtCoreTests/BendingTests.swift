@@ -252,6 +252,53 @@ import Testing
         #expect(box(s).size.z > 4 && abs(box(s).min.z - box(s, back).min.z) < 1e-3, "\(box(s))")
     }
 
+    @Test func aQuickPullBelowFlatTakesTheWallDownToo() {
+        let s = room(), back = id(s, "Back wall"), was = box(s, back)
+        _ = filled(s)
+        s.bend(to: .low)
+        settle(s)
+        let knob = s.handles.first!.knob!
+        s.touchBegan(.init(id: 1, point: knob, time: 0))
+        s.touchMoved(.init(id: 1, point: knob + Vec2(0, 20), time: 0.01))
+        s.touchMoved(.init(id: 1, point: knob + Vec2(0, 140), time: 0.02))
+        s.touchEnded(.init(id: 1, point: knob + Vec2(0, 140), time: 0.03))
+        s.tick(time: 100)
+        #expect(s.activeObject!.arch!.height < -0.3 && near(box(s, back), was), "\(box(s, back))")
+    }
+
+    @Test func aFilledWallFollowsThoughItsTopWasPulled() {
+        let s = room(detail: 60), back = filled(s), wall = s.document.meshes[back]!
+        let high = wall.positions.indices.max { wall.positions[$0].y < wall.positions[$1].y }!
+        wall.positions[high].y += 0.1
+        wall.refreshBounds(movedIn: wall.chunks.indices)
+        s.bend(to: .low)
+        #expect(top(s, back, at: 2) < box(s).max.y, "\(top(s, back, at: 2)) \(box(s))")
+    }
+
+    @Test func aRoomTurnedByAnyAngleGetsOneCeilingThatFits() {
+        for angle in [Float(0.03), 0.1, 0.4, 1.2] {
+            let s = room()
+            var scene = s.document.scene
+            let turn = Quat(angle: angle, axis: Vec3(0, 1, 0))
+            for id in scene.objects.map(\.id) {
+                scene[id]!.transform.position = turn.rotate(scene[id]!.transform.position)
+                scene[id]!.transform.rotation = (turn * scene[id]!.transform.rotation).normalized
+            }
+            s.document.perform(.scene(scene))
+            #expect(s.addCeiling(mesh(.slab, 48)))
+            let size = s.mesh!.bounds.size * s.activeObject!.transform.scale, count = s.document.scene.objects.count, first = s.activeID
+            #expect(abs(size.x - 7) < 0.02 && abs(size.z - 7) < 0.02, "\(angle) \(size)")
+            s.bend(to: .low)
+            let back = id(s, "Back wall"), side = id(s, "Side wall"), walls = [back, side].map { s.document.meshes[$0]!.positions }
+            s.fillGaps()
+            #expect(s.addCeiling(mesh(.slab, 48)) && s.activeID == first && s.document.scene.objects.count == count)
+            s.bend(to: .flat)
+            for (id, points) in zip([back, side], walls) {
+                #expect(zip(s.document.meshes[id]!.positions, points).allSatisfy { ($0 - $1).length < 1e-3 })
+            }
+        }
+    }
+
     @Test func aStraightLineBends() {
         let s = SculptSession(document: ArtDocument(scene: Scene(floor: 0)), camera: OrbitCamera(distance: 9, yaw: 0, pitch: 0.2))
         s.viewport = phone

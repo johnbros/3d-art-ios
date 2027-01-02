@@ -177,7 +177,8 @@ struct Curve {
         case .flat, .pipe: return t
         case .round:
             let r = radius + t
-            return abs(x) >= r * sin(end(t)) ? 0 : max(0, center + (r * r - x * x).squareRoot())
+            // A little past the end, so that what stands right there isn't now on it and now off it.
+            return abs(x) > r * sin(end(t)) + 1e-3 * half ? 0 : max(0, center + max(0, r * r - x * x).squareRoot())
         case .tall:
             let w = open + t
             return abs(x) >= w ? 0 : (height + t) * (1 - x * x / (w * w)).squareRoot()

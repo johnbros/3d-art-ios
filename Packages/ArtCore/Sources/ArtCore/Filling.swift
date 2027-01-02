@@ -104,12 +104,11 @@ extension Scene {
     /// - Parameter bounds: the box around the wall's points.
     func filling(of wall: ObjectID, _ bounds: Bounds, under ceiling: ObjectID) -> Filled {
         guard let arch = self[ceiling]?.arch, arch.isBoard, self[ceiling]!.isVisible, !bounds.isEmpty else { return .elsewhere }
-        let world = worldMatrix(of: ceiling), down = arch.height < 0
+        let world = worldMatrix(of: ceiling)
         var up = [Vec3(1, 0, 0), Vec3(0, 1, 0), Vec3(0, 0, 1)][arch.rise]
         up = world.transformVector(up).normalized()
         guard abs(up.y) > 0.999 else { return .elsewhere }
-        // Up is where the arch goes, and, when it is flat, just up.
-        let isUp = arch.height == 0 ? up.y > 0 : !down
+        let isUp = up.y > 0
         let telling = 3 - arch.span - arch.rise
         /// Takes the arch's own points to the directions that count.
         func row(_ i: Int, _ sign: Float, _ from: Float) -> Vec4 {
@@ -129,7 +128,9 @@ extension Scene {
         let stretch = Mat4(Vec4(s.x, 0, 0, 0), Vec4(0, s.y, 0, 0), Vec4(0, 0, s.z, 0), Vec4(0, 0, 0, 1))
         let there = square * stretch * world.affineInverse * worldMatrix(of: wall)
         let box = bounds.transformed(by: there), half = arch.size[arch.span] / 2, deep = arch.size[telling] / 2
-        guard abs(box.max.y) < 0.05, box.min.y < 0,
+        // One that was raised before says itself how high it was, whatever was sculpted on it since.
+        let top = self[wall]?.filling.map { there.transformPoint($0.toArch.affineInverse.transformPoint(.zero)).y } ?? box.max.y
+        guard abs(top) < 0.05, box.min.y < 0,
             box.min.x < half * 0.98, box.max.x > -half * 0.98, box.min.z < deep, box.max.z > -deep
         else { return .elsewhere }
         // One that hangs down into the room leaves no gap, and neither does one that comes down on
