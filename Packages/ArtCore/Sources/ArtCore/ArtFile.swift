@@ -3,8 +3,11 @@ import Foundation
 /// How a piece of art is kept on disk: a folder with `index.json` and one file per mesh.
 ///
 /// Saving writes only meshes that changed, under new names, then replaces the index in one
-/// step, then clears out files the index no longer mentions. Stopping at any moment leaves
+/// step, then clears out files that are no longer mentioned. Stopping at any moment leaves
 /// either the old version or the new one, never a mix.
+///
+/// The version before the last one is kept as well. Should a battery run out at the worst moment
+/// and leave a file half written, that one opens instead.
 public actor ArtStore {
     public static let formatName = "art3d"
     public static let formatVersion = 1
@@ -31,6 +34,8 @@ public actor ArtStore {
         public var camera: OrbitCamera
         public var meshes: [ObjectID: SculptMesh]
         public var ledger: Exchange.Ledger
+        /// Whether the last version was damaged and this is the one before it.
+        public var isEarlier = false
 
         public func makeDocument() -> ArtDocument {
             let document = ArtDocument(scene: scene, meshes: meshes)
@@ -53,13 +58,17 @@ public actor ArtStore {
     private let folder: URL
     private var meshFolder: URL { folder.appendingPathComponent("meshes", isDirectory: true) }
     private var indexFile: URL { folder.appendingPathComponent("index.json") }
+    /// The index as it was before the last save.
+    private var earlierIndexFile: URL { folder.appendingPathComponent("earlier.json") }
     /// What is already on disk, so an unchanged mesh is not written again.
     private var onDisk: [ObjectID: (instance: UUID, revision: UInt64, file: String)] = [:]
+    /// Whether the index on disk opened, or was written here, and so is worth going back to.
+    private var isSound = false
 
     public init(folder: URL) { self.folder = folder }
 
     public static func snapshot(of document: ArtDocument, camera: OrbitCamera) -> Snapshot {
-        var scene = document.scene
+        var scene = document.scene.atRest
         // There is never a shape without its points. If there were, the file wouldn't open, so
         // better to lose the empty name than the piece.
         scene.objects.removeAll { $0.content == .mesh && document.meshes[$0.id] == nil }
@@ -83,8 +92,7 @@ public actor ArtStore {
                 continue
             }
             let name = "\(id.uuidString)-\(UUID().uuidString.prefix(8)).mesh"
-            try MeshFile.encode(mesh.content.makeMesh())
-                .write(to: meshFolder.appendingPathComponent(name), options: .atomic)
+            try Self.write(MeshFile.encode(mesh.content.makeMesh()), to: meshFolder.appendingPathComponent(name))
             current[id] = (mesh.instance, mesh.revision, name)
             written += 1
         }
@@ -95,20 +103,56 @@ public actor ArtStore {
             exchanged: snapshot.ledger.shapes.isEmpty ? nil : snapshot.ledger)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(index).write(to: indexFile, options: .atomic)
+        if isSound, let last = try? Data(contentsOf: indexFile) { try Self.write(last, to: earlierIndexFile) }
+        let wanted = Set((Array(current.values) + Array(onDisk.values)).map(\.file))
+        try Self.write(encoder.encode(index), to: indexFile)
         onDisk = current
-
-        let wanted = Set(current.values.map(\.file))
+        isSound = true
         for file in try files.contentsOfDirectory(atPath: meshFolder.path)
-        where file.hasSuffix(".mesh") && !wanted.contains(file) {
+        where file.hasSuffix(".draft") || file.hasSuffix(".mesh") && !wanted.contains(file) {
             try? files.removeItem(at: meshFolder.appendingPathComponent(file))
         }
         return written
     }
 
+    /// Puts a file in place in one step, and only once all of it has reached the disk.
+    private static func write(_ data: Data, to place: URL) throws {
+        let draft = place.appendingPathExtension("draft")
+        try data.write(to: draft)
+        let file = open(draft.path, O_RDWR)
+        guard file >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        #if canImport(Darwin)
+        let isSafe = fcntl(file, F_FULLFSYNC) == 0 || fsync(file) == 0
+        #else
+        let isSafe = fsync(file) == 0
+        #endif
+        close(file)
+        guard isSafe, rename(draft.path, place.path) == 0 else {
+            try? FileManager.default.removeItem(at: draft)
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
     /// Nil when nothing has been saved here yet.
     public func load() throws -> Loaded? {
-        guard FileManager.default.fileExists(atPath: indexFile.path) else { return nil }
+        let files = FileManager.default
+        guard files.fileExists(atPath: indexFile.path) || files.fileExists(atPath: earlierIndexFile.path) else { return nil }
+        do {
+            let loaded = try load(indexFile)
+            isSound = true
+            return loaded
+        } catch Failure.tooNew(let version) {
+            throw Failure.tooNew(version)
+        } catch {
+            // The next save leaves the one that opened in place, and not the damaged one.
+            isSound = false
+            guard var loaded = try? load(earlierIndexFile) else { throw error }
+            loaded.isEarlier = true
+            return loaded
+        }
+    }
+
+    private func load(_ indexFile: URL) throws -> Loaded {
         let data = try Data(contentsOf: indexFile)
         struct Header: Decodable { var format: String; var version: Int }
         guard let header = try? JSONDecoder().decode(Header.self, from: data),
@@ -133,6 +177,7 @@ public actor ArtStore {
         }
         for object in index.scene.objects {
             if case .drawing(let drawing) = object.content { meshes[object.id] = SculptMesh(drawing.makeMesh()) }
+            if object.light != nil { meshes[object.id] = .bulb() }
         }
         return Loaded(
             scene: index.scene, camera: index.camera, meshes: meshes, ledger: index.exchanged ?? Exchange.Ledger())

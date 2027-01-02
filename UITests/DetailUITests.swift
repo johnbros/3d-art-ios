@@ -60,6 +60,7 @@ final class DetailUITests: XCTestCase {
         keepPicture("f6 hidden")
         app.buttons["show blue"].tap()
         app.buttons["clear blue"].tap()
+        XCTAssertTrue(app.buttons["hide blue"].waitForNonExistence(timeout: 5), "Nothing is blue, and there is still a button to hide it")
 
         app.buttons["detail"].tap()
         sleep(1)
