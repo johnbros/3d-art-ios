@@ -387,6 +387,7 @@ struct StudioScreen: View {
         case .air: "In the air"
         case .line: "In line with what you drew"
         case .ground: "Standing on the floor"
+        case .floor: "Lying on the floor"
         case .surface: nil
         case nil: nil
         }

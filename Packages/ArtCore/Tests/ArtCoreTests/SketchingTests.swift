@@ -107,9 +107,34 @@ import Testing
         let points = lines(s)[0].points, foot = points[0].position
         #expect(abs(foot.y) < 0.05 && points.last!.position.y > 2)
         for p in points { #expect(abs(p.position.z - foot.z) < 1e-3, "\(p.position)") }
-        // Going back down below the foot, it runs along the floor and not under it.
-        draw(s, line(Vec2(100, 560), Vec2(100, 640)))
-        for p in lines(s)[1].points { #expect(p.position.y > -0.05) }
+        // Begun at the top, it stands on its lower end all the same, and never goes underground.
+        draw(s, line(Vec2(100, 300), Vec2(90, 640)))
+        let other = lines(s)[1].points
+        #expect(abs(other.last!.position.y) < 0.05 && other.first!.position.y > 2)
+        for p in other { #expect(p.position.y > -0.05 && abs(p.position.z - other[0].position.z) < 1e-3) }
+        #expect((screen(s, other[0].position) - Vec2(100, 300)).length < 2)
+    }
+
+    @Test func somethingFlatDrawnOnTheFloorLiesThere() {
+        let s = place()
+        draw(s, line(Vec2(120, 560), Vec2(280, 530)))
+        #expect(lines(s)[0].points.allSatisfy { abs($0.position.y) < 0.1 })
+        // A puddle, as it looks from here.
+        draw(s, (0...60).map { Vec2(200 + 90 * cos(Float($0) / 60 * 2 * .pi), 680 + 30 * sin(Float($0) / 60 * 2 * .pi)) })
+        #expect(lines(s)[1].points.allSatisfy { abs($0.position.y) < 0.1 })
+        // A hoop stands up.
+        draw(s, (0...60).map { Vec2(320 + 50 * cos(Float($0) / 60 * 2 * .pi), 640 + 50 * sin(Float($0) / 60 * 2 * .pi)) })
+        let hoop = lines(s)[2].points.map(\.position.y)
+        #expect(hoop.max()! > 0.8 && abs(hoop.min()!) < 0.1, "\(hoop.max()!) \(hoop.min()!)")
+    }
+
+    @Test func aPuffStandsOnItsLowestPoint() throws {
+        let s = place()
+        s.pen = .puff
+        draw(s, (0...40).map { Vec2(200 + 40 * cos(Float($0) / 40 * 2 * .pi), 480 + 70 * sin(Float($0) / 40 * 2 * .pi)) })
+        let plan = try #require(s.takePuff()), built = try #require(plan.build())
+        s.finishPuff(plan, with: built)
+        #expect(abs(s.sceneBounds.min.y) < 0.15, "\(s.sceneBounds.min.y)")
     }
 
     @Test func aDrawingInTheAirGoesOnAtTheSameDepthAndANewOneStandsElsewhere() {

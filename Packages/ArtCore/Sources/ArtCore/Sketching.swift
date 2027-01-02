@@ -25,8 +25,10 @@ public enum LineFooting: Equatable, Sendable {
     case air
     /// Goes on from a line that is there already.
     case line
-    /// Stands up from the ground.
+    /// Stands on the ground.
     case ground
+    /// Lies flat on the ground.
+    case floor
     /// Lies on what it touches.
     case surface
 }
@@ -61,6 +63,8 @@ struct LiveLine {
     var view: OrbitCamera
     /// Shapes the pane goes through. A line goes over the part that sticks out in front.
     var cut: Set<ObjectID> = []
+    /// For a line on the ground, the lowest place it has been, which is where it stands.
+    var foot: Vec2
     /// Where in `places` it last came off a surface.
     var airStart: Int?
     /// The other thumb has pushed it nearer or farther, by this much since a place was added.
@@ -142,7 +146,37 @@ extension SculptSession {
     private func place(_ point: Vec2, _ line: LiveLine) -> Vec3? {
         if let sheet { return onSheet(point, sheet) }
         if line.followsSurface, let touch = onSurface(point, line) { return landed(touch.position, at: point, line) }
-        return inTheAir(point, line)
+        return line.footing == .floor ? onGround(point, line) : inTheAir(point, line)
+    }
+
+    /// Half sunk into the ground the line began on.
+    private func onGround(_ point: Vec2, _ line: LiveLine) -> Vec3? {
+        let ray = camera.ray(through: point, viewport)
+        guard ray.direction.y < -1e-4 else { return nil }
+        let distance = (line.anchor.y + line.radius * 0.35 - ray.origin.y) / ray.direction.y
+        // Near the horizon it runs off to nowhere useful.
+        return distance > 0 && distance < camera.distance * 3 ? ray.at(distance) : nil
+    }
+
+    /// What is drawn on the ground stands on its lowest point, wherever it was begun, unless it is
+    /// flatter than a circle lying there would look. Then it lies. Seen from here both look the
+    /// same, so this can still change while it is drawn.
+    private func settleOnGround() {
+        guard let l = line, l.footing == .ground || l.footing == .floor, let first = l.trail.first else { return }
+        var lo = first, hi = first
+        for p in l.trail { lo = Vec2(min(lo.x, p.x), min(lo.y, p.y)); hi = Vec2(max(hi.x, p.x), max(hi.y, p.y)) }
+        let foot = l.trail.max { $0.y < $1.y }!
+        let isFlat = l.pen == .line && (hi - lo).length > 24 && hi.y - lo.y < 1.1 * sin(camera.pitch) * (hi.x - lo.x)
+            && onGround(Vec2(foot.x, lo.y), l) != nil
+        guard isFlat != (l.footing == .floor) || !isFlat && foot.y > l.foot.y else { return }
+        line!.footing = isFlat ? .floor : .ground
+        line!.foot = foot
+        if !isFlat, let stand = onGround(foot, l) { setPane(through: stand) }
+        for i in l.trail.indices {
+            if let p = place(l.trail[i], line!) { line!.places[i].position = p }
+        }
+        line!.settled = []
+        line!.settledCount = 0
     }
 
     /// Off the edge, or never on anything: on the pane, and over what sticks out of it. Otherwise a
@@ -299,7 +333,7 @@ extension SculptSession {
             pen: pen, start: finger, finger: finger,
             path: StrokePath(start: finger, spacing: max(1.5, penRadius * 0.4)),
             followsSurface: footing == .surface && pen == .line, anchor: anchor, footing: footing,
-            pane: Pane(through: anchor, facing: camera), view: camera, radius: radius, before: document.scene)
+            pane: Pane(through: anchor, facing: camera), view: camera, foot: finger, radius: radius, before: document.scene)
         setPane(through: anchor)
         if pen == .erase { line!.swipes = [(finger, finger)] } else { extend(to: [finger]) }
     }
@@ -343,8 +377,12 @@ extension SculptSession {
                     setPane(through: line!.places.last!.position)
                 }
                 line!.touches = []
-                if line!.view != camera { setPane(through: line!.places.last?.position ?? line!.anchor) }
-                p = inTheAir(point, line!)
+                if line!.view != camera {
+                    // What is there already stays where it is.
+                    setPane(through: line!.places.last?.position ?? line!.anchor)
+                    if line!.footing == .ground || line!.footing == .floor { line!.footing = .line }
+                }
+                p = place(point, line!)
             } else {
                 p = place(point, line!)
             }
@@ -353,6 +391,7 @@ extension SculptSession {
             line!.trail.append(point)
             line!.places.append(.init(position: p, radius: line!.radius))
         }
+        settleOnGround()
         line!.needsMesh = true
     }
 

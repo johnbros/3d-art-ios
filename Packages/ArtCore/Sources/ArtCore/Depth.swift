@@ -219,6 +219,7 @@ extension SculptSession {
         guard let l = line, l.pen != .erase else { return }
         line!.pane.push(distance)
         line!.isSteered = true
+        line!.footing = .air
         line!.followsSurface = false
         line!.touches = []
         line!.pushed += distance
