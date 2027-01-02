@@ -47,7 +47,8 @@ final class PieceUITests: XCTestCase {
                 finger.trace(places, closed: words[0] == "loop")
             case "brush":
                 let parts = rest.split(separator: " "), kind = String(parts[0])
-                app.buttons["brush-\(kind)"].tap()
+                // Two of the brushes are for paint.
+                app.buttons[["paint": "paint-brush", "soften": "paint-soften"][kind] ?? "brush-\(kind)"].tap()
                 let dial = app.buttons["brush"]
                 if size[kind] == nil {
                     // "Size 34, strength 50 percent, adds"
@@ -63,6 +64,12 @@ final class PieceUITests: XCTestCase {
                 FileManager.default.createFile(atPath: "/tmp/art3d-keep", contents: Data(rest.utf8))
                 sleep(4)
             case "close": closeShareSheet(app)
+            case "finish":
+                app.buttons["color"].tap()
+                XCTAssertTrue(app.buttons["finish-\(rest)"].waitForExistence(timeout: 5))
+                app.buttons["finish-\(rest)"].tap()
+                finger.place(0.5, 0.23).tap()
+                sleep(1)
             case "touch": finger.place(numbers[0], numbers[1]).tap()
             case "wait": sleep(UInt32(numbers[0]))
             case "item": menuItem(rest, app).tap()

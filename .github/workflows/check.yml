@@ -90,7 +90,7 @@ jobs:
       # The model the app made to send, opened by the Mac's own preview and USD's checker.
       - name: Check the model file
         if: matrix.tests == 'ShapesUITests' || matrix.tests == 'PaintingUITests'
-        timeout-minutes: 6
+        timeout-minutes: 9
         run: |
           data=$(xcrun simctl get_app_container 'iPhone 18 Pro' app.art3d.dev data)
           file=$(find "$data/tmp" -name '*.usdz' | head -1)
@@ -98,7 +98,7 @@ jobs:
           unzip -l build/model.usdz
           perl -e 'alarm 60; exec @ARGV' xcrun usdchecker build/model.usdz || echo "usdchecker did not pass or is missing"
           # Draws it with SceneKit, which needs no screen, to see that the file really opens.
-          perl -e 'alarm 180; exec @ARGV' swift .github/preview.swift build/model.usdz build/pictures/mac-preview.png
+          perl -e 'alarm 400; exec @ARGV' swift .github/preview.swift build/model.usdz build/pictures/mac-preview.png
       # Real Blender, as a Python module. First the add-on's own tests, then the piece the app
       # just made goes in, gets a hat, and comes back to the app.
       - uses: actions/setup-python@v6

@@ -38,7 +38,7 @@ final class PaintingUITests: XCTestCase {
         keepPicture("p3 filled")
         app.buttons["paint-brush"].tap()
         choose("Black", finish: "shiny")
-        finger.trace([(0.5, 0.26), (0.5, 0.4), (0.5, 0.55), (0.5, 0.66)])
+        finger.trace([(0.5, 0.31), (0.5, 0.4), (0.5, 0.55), (0.5, 0.66)])
         for (x, y) in [(0.66, 0.38), (0.8, 0.46), (0.66, 0.54)] {
             finger.trace([(x - 0.02, y), (x, y - 0.012), (x + 0.02, y), (x, y + 0.012)], closed: true, seconds: 0.6)
         }
