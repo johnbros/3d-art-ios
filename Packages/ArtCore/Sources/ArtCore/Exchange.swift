@@ -451,6 +451,7 @@ extension ArtDocument {
             changes.append(.mesh(id, plan.built[id]!))
             // Whatever it was before, what comes back is points and faces.
             scene[id]!.content = .mesh
+            (scene[id]!.arch, scene[id]!.meets) = (nil, nil)
         }
         for id in plan.newPlaces {
             scene[id]?.transform = items[id]!.transform

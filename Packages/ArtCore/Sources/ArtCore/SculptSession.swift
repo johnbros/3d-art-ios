@@ -78,6 +78,10 @@ public final class SculptSession {
     /// Shapes chosen so far to be joined with the active one. Nil when not joining.
     public internal(set) var joining: Set<ObjectID>?
     var move: LiveMove?
+    /// The shape being bowed.
+    var bending: LiveBend?
+    /// Which way a shape is to be bowed, once someone has said so.
+    var chosenWay: (object: ObjectID, way: ArchWay)?
     /// How far shapes reached when last measured, since a drag asks the same again and again.
     var reaches: [(mesh: SculptMesh, revision: UInt64, local: Vec3, reach: Float)] = []
     /// Where the finger landed.
@@ -593,6 +597,7 @@ public final class SculptSession {
     @discardableResult
     public func tick(time: Double, strokeBudget: Double = 0.006) -> Bool {
         handle(touches.tick(time: time))
+        showBend()
         workOnStroke(budget: strokeBudget)
         workOnLine(time: time)
         play(time)

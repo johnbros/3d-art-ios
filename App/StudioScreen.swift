@@ -281,6 +281,8 @@ struct StudioScreen: View {
             card("\(studio.activeName) stays put, so it won't move by accident", button: "Let it move") {
                 studio.keepStill(false)
             }
+        } else if let wall = studio.gap {
+            card("The arch leaves a gap over \(wall). Fill it with more wall?", button: "Fill it", studio.fillGaps)
         } else if let piece = studio.newerOriginal {
             card("You changed \(piece.title). Use the new version here?", button: "Update", studio.updateFromOriginal)
         } else if studio.isScene, !studio.hasArt, studio.isOpen, !studio.isWorking {
@@ -352,6 +354,7 @@ struct StudioScreen: View {
         case .stuck: studio.isScene ? "Resting here" : "Attached"
         case .nearer(let d): d == 0 ? "Drag for nearer or farther" : d > 0 ? "Nearer to you" : "Farther away"
         case .higher(let d): d == 0 ? "Drag for higher or lower" : d > 0 ? "Higher" : "Lower"
+        case .arch(let ready): ready?.title ?? "Arched"
         case .lined(let lineup):
             switch lineup.kind {
             case .onTop: "On top of \(lineup.name)"
@@ -387,6 +390,9 @@ struct StudioScreen: View {
                         case .shapes:
                             shapeTools
                                 .overlay(alignment: .topLeading) { if studio.isScene { views.offset(y: -46) } }
+                                .overlay(alignment: .topLeading) {
+                                    if studio.tool == .bend, studio.canBend { arches.offset(y: studio.isScene ? -92 : -46) }
+                                }
                                 .allowsHitTesting(!isAdding)
                         case .draw: pens
                         case .paint: paintTools
@@ -508,19 +514,45 @@ struct StudioScreen: View {
         .accessibilityIdentifier(title.lowercased())
     }
 
+    /// Arches ready to use, and which way they run.
+    private var arches: some View {
+        HStack(spacing: 0) {
+            ForEach(ReadyArch.allCases, id: \.self) { arch in
+                let isChosen = studio.readyArch == arch
+                Button { studio.bend(to: arch) } label: { Self.word(arch.title, isChosen: isChosen) }
+                    .accessibilityAddTraits(isChosen ? .isSelected : [])
+                    .accessibilityIdentifier("arch-\(arch.rawValue)")
+            }
+            if studio.canTurnArch {
+                Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 20).padding(.horizontal, 3)
+                Button(action: studio.turnArch) { Self.word("Other way", isChosen: false) }
+                    .accessibilityHint("Makes the arch run from front to back instead of from side to side, or back again.")
+                    .accessibilityIdentifier("arch-turn")
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 5)
+        .glassEffect(.panel.interactive(), in: .capsule)
+        .sensoryFeedback(.selection, trigger: studio.readyArch)
+    }
+
+    private static func word(_ title: String, isChosen: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(isChosen ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.8)))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 11)
+            .frame(height: 38)
+            .contentShape(.rect)
+    }
+
     /// Straight views, for putting things exactly where they belong.
     private var views: some View {
         HStack(spacing: 0) {
             ForEach(Studio.Angle.allCases, id: \.self) { angle in
                 let isChosen = studio.facing == angle.facing
-                Button { studio.look(from: angle) } label: {
-                    Text(angle.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(isChosen ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(0.8)))
-                        .padding(.horizontal, 11)
-                        .frame(height: 38)
-                        .contentShape(.rect)
-                }
+                Button { studio.look(from: angle) } label: { Self.word(angle.title, isChosen: isChosen) }
                 .accessibilityLabel("Look from: \(angle.title)")
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
                 .accessibilityIdentifier("look-\(angle.title.lowercased())")
@@ -560,13 +592,17 @@ struct StudioScreen: View {
         HStack(spacing: 0) {
             ForEach(MoveTool.allCases, id: \.self) { tool in
                 // Nothing to move, or nothing that may be moved.
-                let isOn = studio.isPicked && !studio.isKeptStill
+                let isOn = studio.isPicked && !studio.isKeptStill && (tool != .bend || studio.canBend)
                 let isChosen = isOn && studio.tool == tool
                 Button {
                     withAnimation(.snappy(duration: 0.25)) { studio.tool = tool }
                 } label: {
                     ToolLabel(title: tool.title, isChosen: isChosen, isOn: isOn, choice: choice) {
-                        Image(systemName: tool.symbol).font(.system(size: 18, weight: .medium))
+                        if tool == .bend {
+                            ArchGlyph().stroke(style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round)).frame(width: 24, height: 13)
+                        } else {
+                            Image(systemName: tool.symbol).font(.system(size: 18, weight: .medium))
+                        }
                     }
                 }
                 .disabled(!isOn)
@@ -919,6 +955,7 @@ extension MoveTool {
         case .move: "arrow.up.and.down.and.arrow.left.and.right"
         case .turn: "arrow.triangle.2.circlepath"
         case .size: "arrow.up.left.and.arrow.down.right"
+        case .bend: "rainbow"
         }
     }
 }
@@ -956,8 +993,11 @@ private struct AddPanel: View {
                 wide("Room", "house") {
                     if studio.isScene { studio.addRoom() } else { wantsScene = true }
                 }
-                wide("From My art", "square.grid.2x2") { wantsArt = true }
+                wide("Ceiling", "rectangle.topthird.inset.filled") {
+                    if studio.isScene { studio.addCeiling() } else { wantsScene = true }
+                }
             }
+            wide("From My art", "square.grid.2x2") { wantsArt = true }
         }
         // One thing can come up only once the other is gone.
         .onDisappear {
