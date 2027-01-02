@@ -126,7 +126,7 @@ public actor ArtStore {
     }
 
     /// Puts a file in place in one step, and only once all of it has reached the disk.
-    private static func write(_ data: Data, to place: URL) throws {
+    static func write(_ data: Data, to place: URL) throws {
         let draft = place.appendingPathExtension("draft")
         do { try data.write(to: draft) } catch {
             try? FileManager.default.removeItem(at: draft)
@@ -151,7 +151,12 @@ public actor ArtStore {
         let files = FileManager.default
         guard files.fileExists(atPath: indexFile.path) || files.fileExists(atPath: earlierIndexFile.path) else { return nil }
         do {
-            let loaded = try load(indexFile)
+            let loaded: Loaded
+            do { loaded = try load(indexFile) } catch let error as CocoaError where files.fileExists(atPath: indexFile.path) {
+                // The phone couldn't read it just now, which says nothing about what is in it.
+                guard error.code != .fileReadCorruptFile, let again = try? load(indexFile) else { throw error }
+                loaded = again
+            }
             isSound = true
             return loaded
         } catch Failure.tooNew(let version) {
@@ -195,6 +200,24 @@ public actor ArtStore {
         return Loaded(
             scene: index.scene, camera: index.camera, time: index.time ?? 0, meshes: meshes, ledger: index.exchanged ?? Exchange.Ledger())
     }
+}
+
+/// When to save: in the next short pause, and never long after the first change that isn't
+/// saved yet, for someone who works without pausing.
+public struct SaveClock: Sendable {
+    public static let pause = 1.5, limit = 10.0
+    private var since: Double?
+
+    public init() {}
+
+    /// How long to wait after a change, unless another one comes first.
+    public mutating func changed(at now: Double) -> Double {
+        let first = since ?? now
+        since = first
+        return max(0, min(Self.pause, Self.limit - (now - first)))
+    }
+
+    public mutating func saved() { since = nil }
 }
 
 /// One mesh as bytes: a short header, then named blocks. A new kind of data, such as bone

@@ -25,7 +25,7 @@ struct StudioScreen: View {
                     bottomInset: screen.safeAreaInsets.bottom + Self.dockHeight
                 )
                 .ignoresSafeArea()
-                .allowsHitTesting(studio.isOpen && !studio.isWorking)
+                .allowsHitTesting(studio.isOpen && !studio.isWorking && !studio.isChanging)
 
                 // Names stay readable over light clay that fills the screen.
                 LinearGradient(colors: [.black.opacity(0), .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
@@ -42,6 +42,8 @@ struct StudioScreen: View {
                     Spacer()
                     dock
                 }
+                // Nothing done to a piece that is being put away would be kept.
+                .allowsHitTesting(!studio.isChanging)
                 // Out of the way while the finger is down, but still there for the other thumb.
                 .opacity(studio.isStroking || studio.isMoving ? 0.35 : 1)
                 .animation(.easeInOut(duration: 0.2), value: studio.isStroking || studio.isMoving)
@@ -70,7 +72,7 @@ struct StudioScreen: View {
         .sheet(item: $studio.merging) { MergeSheet(studio: studio, merging: $0).interactiveDismissDisabled() }
         .alert(
             "Something went wrong",
-            isPresented: Binding(get: { studio.message != nil && !studio.showsBlender }, set: { if !$0 { studio.message = nil } })
+            isPresented: Binding(get: { studio.message != nil && !studio.showsBlender && !studio.showsGallery }, set: { if !$0 { studio.message = nil } })
         ) {
             Button("OK") {}
         } message: {
@@ -267,6 +269,8 @@ struct StudioScreen: View {
                 .transition(.blurReplace)
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("notice")
+        } else if studio.isUnsaved {
+            card("Not saved yet. The phone may be full, so make some room.", button: "Try now", studio.save)
         } else if studio.isKeptStill {
             card("\(studio.activeName) stays put, so it won't move by accident", button: "Let it move") {
                 studio.keepStill(false)

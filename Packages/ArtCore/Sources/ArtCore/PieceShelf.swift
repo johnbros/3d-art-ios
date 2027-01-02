@@ -82,11 +82,11 @@ public final class PieceShelf {
     private func card(of id: UUID) -> URL { place(of: id).appendingPathComponent("info.json") }
 
     private func write(_ card: Card, of id: UUID) {
-        try? JSONEncoder().encode(card).write(to: self.card(of: id), options: .atomic)
+        if let data = try? JSONEncoder().encode(card) { try? ArtStore.write(data, to: self.card(of: id)) }
     }
 
     private func saveList() {
-        try? JSONEncoder().encode(List(folders: everyFolder)).write(to: listFile, options: .atomic)
+        if let data = try? JSONEncoder().encode(List(folders: everyFolder)) { try? ArtStore.write(data, to: listFile) }
     }
 
     /// Reads the shelf again from disk.

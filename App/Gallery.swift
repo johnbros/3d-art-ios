@@ -27,6 +27,13 @@ struct Gallery: View {
         .overlay { if studio.isChanging { ProgressView().controlSize(.large) } }
         .preferredColorScheme(.dark)
         .tint(.orange)
+        .alert(
+            "Something went wrong", isPresented: Binding(get: { studio.message != nil }, set: { if !$0 { studio.message = nil } })
+        ) {
+            Button("OK") {}
+        } message: {
+            Text(studio.message ?? "")
+        }
         // Open on the project being worked in, which is nearly always the one wanted.
         .onAppear {
             guard choose == nil, path.isEmpty else { return }
@@ -167,8 +174,12 @@ private struct ShelfPage: View {
         .alert("Delete \(deleting?.name ?? "")?", isPresented: isShowing($deleting), presenting: deleting) { item in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
+                let includesOpen = switch item {
+                case .piece(let p): p.id == studio.pieceID
+                case .folder(let f): library.shelf.allPieces(in: f.id).contains { $0.id == studio.pieceID }
+                }
                 Task {
-                    await studio.delete { shelf in
+                    await studio.delete(includesOpen: includesOpen) { shelf in
                         switch item {
                         case .piece(let p): shelf.delete(piece: p.id)
                         case .folder(let f): shelf.delete(folder: f.id)
@@ -251,9 +262,11 @@ private struct ShelfPage: View {
     }
 
     private func open(_ body: @escaping () async -> Void) {
+        let before = studio.pieceID
         Task {
             await body()
-            close()
+            // It stays when the piece that is open couldn't be put away.
+            if studio.pieceID != before { close() }
         }
     }
 

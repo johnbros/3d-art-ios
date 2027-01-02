@@ -232,10 +232,11 @@ final class Studio {
     @ObservationIgnored private var savedTime = 0.0
     @ObservationIgnored private var seenRevision = 0
     @ObservationIgnored private var saveTimer: Task<Void, Never>?
-    /// When the oldest change that isn't on disk yet was made.
-    @ObservationIgnored private var unsavedSince: ContinuousClock.Instant?
+    @ObservationIgnored private var saveClock = SaveClock()
+    @ObservationIgnored private var retryTimer: Task<Void, Never>?
     @ObservationIgnored private var savesAfterStroke = false
-    @ObservationIgnored private var hasFailedToSave = false
+    /// The last save didn't work, which shows until one does.
+    private(set) var isUnsaved = false
     @ObservationIgnored private var saving: Task<Bool, Never>?
     @ObservationIgnored private var working: Task<Void, Never>?
 
@@ -337,8 +338,17 @@ final class Studio {
         await working?.value
         session.touchesCancelled()
         session.finishTouch()
+        // An outline that was just finished still has to fill up.
+        refresh()
+        await working?.value
         updatePicture()
-        guard await saveNow() else { return false }
+        repeat {
+            guard await saveNow() else {
+                message = "This piece couldn't be saved, so it stays open. The phone may be full. Make some room, then try again."
+                return false
+            }
+            // Something may have changed while that was being written.
+        } while session.document.revision != savedRevision
         isOpen = false
         return true
     }
@@ -367,9 +377,17 @@ final class Studio {
 
     /// Deletes pieces, which can be brought back for a month. If the one on screen goes, the
     /// newest of the rest takes its place.
-    func delete(_ body: (PieceShelf) -> Void) async {
+    ///
+    /// - Parameter includesOpen: whether the one on screen is among them.
+    func delete(includesOpen: Bool, _ body: (PieceShelf) -> Void) async {
+        guard !isChanging else { return }
         // Save first, so what can be brought back is the latest.
-        guard !isChanging, await saveNow() else { return }
+        if includesOpen {
+            guard await saveNow() else {
+                message = "The latest changes couldn't be saved, so nothing was deleted. The phone may be full. Make some room, then try again."
+                return
+            }
+        }
         library.change(body)
         guard library.shelf.piece(pieceID)?.deleted != nil else { return }
         await change {
@@ -379,7 +397,12 @@ final class Studio {
 
     func duplicate(_ id: UUID) async {
         // The copy is made from what is on disk.
-        if id == pieceID { guard await saveNow() else { return } }
+        if id == pieceID {
+            guard await saveNow() else {
+                message = "The latest changes couldn't be saved, so there is no copy. The phone may be full. Make some room, then try again."
+                return
+            }
+        }
         library.change { _ = $0.copy(piece: id) }
     }
 
@@ -469,11 +492,9 @@ final class Studio {
     /// Saves in the next short pause, and after ten seconds without one between two strokes.
     private func scheduleSave() {
         saveTimer?.cancel()
-        let since = unsavedSince ?? .now
-        unsavedSince = since
-        let left = Duration.seconds(10) - (ContinuousClock.now - since)
+        let wait = saveClock.changed(at: ProcessInfo.processInfo.systemUptime)
         saveTimer = Task {
-            try? await Task.sleep(for: max(.zero, min(.seconds(1.5), left)))
+            try? await Task.sleep(for: .seconds(wait))
             if !Task.isCancelled { save() }
         }
     }
@@ -484,31 +505,36 @@ final class Studio {
         refresh()
     }
 
-    private func save() {
+    /// A test can't fill up a phone, so it says when to act as if it were.
+    private static let actsFull = ProcessInfo.processInfo.arguments.contains("-actsFull")
+
+    func save() {
         guard isOpen else { return }
+        retryTimer?.cancel()
         // Right after this stroke, then.
         if session.isStroking { return savesAfterStroke = true }
-        guard session.document.revision != savedRevision || session.chosenTime != savedTime else { return unsavedSince = nil }
+        guard session.document.revision != savedRevision || session.chosenTime != savedTime else { return saveClock.saved() }
         savedRevision = session.document.revision
         savedTime = session.chosenTime
-        unsavedSince = nil
+        saveClock.saved()
         let snapshot = ArtStore.snapshot(of: session.document, camera: session.camera, time: savedTime)
         let store = store
         let before = saving
         saving = Task {
             _ = await before?.value
             do {
+                if Self.actsFull, FileManager.default.fileExists(atPath: "/tmp/art3d-full") { throw CocoaError(.fileWriteOutOfSpace) }
                 try await store.save(snapshot)
                 library.change { $0.reload() }
-                hasFailedToSave = false
+                isUnsaved = false
                 return true
             } catch {
                 savedRevision = -1
-                // Goes on trying by itself, and says so only once.
-                if !hasFailedToSave { message = "Saving didn't work: \(error.localizedDescription)" }
-                hasFailedToSave = true
-                saveTimer?.cancel()
-                saveTimer = Task {
+                // Goes on trying by itself. After being told once, a line on the screen is enough.
+                if !isUnsaved { message = "Saving didn't work: \(error.localizedDescription)" }
+                isUnsaved = true
+                retryTimer?.cancel()
+                retryTimer = Task {
                     try? await Task.sleep(for: .seconds(20))
                     if !Task.isCancelled { save() }
                 }
@@ -530,6 +556,11 @@ final class Studio {
         let time = TimeAway()
         Task {
             _ = await saveNow()
+            // What was still being worked out, such as two shapes being joined, comes after.
+            while isWorking {
+                await working?.value
+                _ = await saveNow()
+            }
             time.end()
         }
     }

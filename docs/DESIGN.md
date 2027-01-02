@@ -227,7 +227,8 @@ A folder: `index.json` with a version number, and one file per mesh made of name
 blocks. A save writes new mesh files, waits until they have really reached the disk, swaps the
 index in one step, then removes files no longer mentioned, so being interrupted leaves the old version or
 the new one. The version before is kept too, and opens by itself if a battery that ran out left
-the last one damaged. Damaged files are reported and set aside, never overwritten.
+the last one damaged. A piece that can't be opened either way is reported and
+set aside, not deleted. When a save fails, as on a full phone, the screen says so until one works.
 
 Nobody has to save. It happens in the first short pause after a change, after ten seconds at
 most when there is no pause, and when the app is put away. A file from a later version of the app is refused

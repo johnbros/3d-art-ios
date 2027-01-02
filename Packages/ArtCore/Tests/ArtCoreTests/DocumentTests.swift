@@ -291,4 +291,20 @@ import Testing
     @Test func checksumMatchesTheStandard() {
         #expect(Checksum.crc32(Data("123456789".utf8)) == 0xCBF4_3926)
     }
+
+    @Test func someoneWhoNeverPausesIsSavedEveryTenSeconds() {
+        var clock = SaveClock(), due = Double.infinity, saves: [Double] = []
+        for i in 0..<3000 {
+            let now = Double(i) / 60
+            if now >= due { saves.append(now); clock.saved() }
+            due = now + clock.changed(at: now)
+        }
+        #expect(saves.count == 4)
+        #expect(zip([0] + saves, saves).allSatisfy { $1 - $0 < 10.1 })
+        // And in the first short pause of someone who does.
+        clock.saved()
+        #expect(clock.changed(at: 100) == SaveClock.pause)
+        #expect(clock.changed(at: 101) == SaveClock.pause)
+        #expect(abs(clock.changed(at: 109.5) - 0.5) < 1e-9)
+    }
 }
