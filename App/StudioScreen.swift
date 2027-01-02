@@ -73,7 +73,8 @@ struct StudioScreen: View {
         .sheet(item: $studio.outgoing) { ShareSheet(url: $0.url).presentationDetents([.medium, .large]).ignoresSafeArea() }
         .onChange(of: studio.showsGallery || studio.isChoosingPiece) { _, isUp in if isUp { isCovered = true } }
         .quickLookPreview($studio.preview)
-        .fullScreenCover(item: $studio.finished) { FinishedPicture(finished: $0) }
+        .fullScreenCover(item: $studio.finished, onDismiss: studio.startPaintingIfAsked) { FinishedPicture(studio: studio, finished: $0) }
+        .fullScreenCover(item: $studio.painting, onDismiss: studio.updatePaintings) { PaintOverScreen(studio: $0) }
         .sheet(isPresented: $studio.showsBlender) { BlenderSheet(studio: studio) }
         // Only an answer takes it away.
         .sheet(item: Binding(get: { studio.arrival }, set: { _ in })) { arrival in
@@ -697,11 +698,44 @@ struct StudioScreen: View {
             }
             .menuOrder(.fixed)
             .accessibilityIdentifier("views")
-            action("Picture", "camera", isOn: studio.hasArt, studio.makePicture)
+            if studio.paintings.isEmpty {
+                action("Picture", "camera", isOn: studio.hasArt, studio.makePicture)
+            } else {
+                pictures
+            }
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 6)
         .glassEffect(.panel.interactive(), in: .capsule)
+    }
+
+    /// A new picture, or one that was painted on before.
+    private var pictures: some View {
+        Menu {
+            Button("New picture", systemImage: "camera", action: studio.makePicture).disabled(!studio.hasArt)
+            Section("Go on painting") {
+                ForEach(studio.paintings) { painting in
+                    Button { studio.openPainting(painting.id) } label: {
+                        Text(painting.changed.formatted(.relative(presentation: .named)).capitalized)
+                        if let small = UIImage(contentsOfFile: painting.thumbnail.path) { Image(uiImage: small) }
+                    }
+                }
+            }
+            Menu("Delete a painting", systemImage: "trash") {
+                ForEach(studio.paintings) { painting in
+                    Button(role: .destructive) { studio.deletePainting(painting.id) } label: {
+                        Text(painting.changed.formatted(.relative(presentation: .named)).capitalized)
+                        if let small = UIImage(contentsOfFile: painting.thumbnail.path) { Image(uiImage: small) }
+                    }
+                }
+            }
+        } label: {
+            ToolLabel(title: "Picture", isChosen: false, isOn: true, choice: choice) {
+                Image(systemName: "camera").font(.system(size: 18, weight: .medium))
+            }
+        }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("picture")
     }
 
     private var paintTools: some View {
@@ -829,7 +863,7 @@ struct StudioScreen: View {
 }
 
 /// One of a row of tools: a picture over its name.
-private struct ToolLabel<Art: View>: View {
+struct ToolLabel<Art: View>: View {
     let title: String
     let isChosen: Bool
     let isOn: Bool
@@ -994,7 +1028,7 @@ private struct AddPanel: View {
     }
 }
 
-private struct Captioned<Dial: View>: View {
+struct Captioned<Dial: View>: View {
     let title: String
     let isPointedOut: Bool
     let dial: Dial
@@ -1032,7 +1066,7 @@ private struct Pulse: View {
     }
 }
 
-private struct RoundLabel: View {
+struct RoundLabel: View {
     let symbol: String
     var title: String?
     /// Dimmed when off. Passed in, because reading `isEnabled` here once left a disabled

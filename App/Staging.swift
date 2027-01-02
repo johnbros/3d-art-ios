@@ -120,6 +120,7 @@ struct LightBar: View {
 
 /// A finished picture, over everything else, to look at and send.
 struct FinishedPicture: View {
+    let studio: Studio
     let finished: Studio.Finished
     @Environment(\.dismiss) private var dismiss
     @State private var outgoing: Outgoing?
@@ -143,7 +144,9 @@ struct FinishedPicture: View {
                 .accessibilityAddTraits(.isImage)
             VStack {
                 Spacer()
-                Text("To keep it, tap Send. Save Image puts it in Photos.")
+                Text("Paint over it to add mood and detail, or send it. Save Image puts it in Photos.")
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 30)
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.75))
                     .padding(.bottom, 10)
@@ -153,6 +156,18 @@ struct FinishedPicture: View {
                         .padding(.horizontal, 22)
                         .frame(height: 48)
                         .glassEffect(.panel.interactive(), in: .capsule)
+                    Spacer()
+                    Button {
+                        studio.wantsToPaint = finished
+                        dismiss()
+                    } label: {
+                        Label("Paint", systemImage: "paintbrush.pointed")
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 18)
+                            .frame(height: 48)
+                            .glassEffect(.panel.interactive(), in: .capsule)
+                    }
+                    .accessibilityIdentifier("paint over")
                     Spacer()
                     Button { outgoing = Outgoing(url: finished.url) } label: {
                         Label("Send", systemImage: "square.and.arrow.up")

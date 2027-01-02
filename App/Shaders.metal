@@ -555,3 +555,18 @@ fragment float4 copyFragment(ScreenPoint in [[stage_in]], texture2d<float> sum [
     // The same step at every brightness, as it is stored.
     return float4(pow(max(pow(color, 1 / 2.2) + noise / 255, 0), 2.2), 1);
 }
+
+// MARK: What a picture shows
+
+// Which thing it is, and how far away.
+fragment float2 mapFragment(ModelPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]])
+{
+    return float2(frame.look.x, distance(frame.eye.xyz, in.world));
+}
+
+fragment float2 mapFloorFragment(FloorPoint in [[stage_in]], constant FrameUniforms &frame [[buffer(1)]])
+{
+    // Far out the floor has faded into the sky.
+    if (length(in.world.xz) > frame.floor.z * 0.8 || frame.eye.y < in.world.y) { discard_fragment(); }
+    return float2(frame.look.x, distance(frame.eye.xyz, in.world));
+}

@@ -47,9 +47,13 @@ final class CanvasView: MTKView, MTKViewDelegate {
             guard let self else { return nil }
             return renderer?.picture(of: self.studio.session, width: width, height: height)
         }
-        studio.finishPicture = { [weak self] shape, progress in
+        studio.finishPicture = { [weak self] view, progress in
             guard let self else { return nil }
-            return await renderer?.finishedPicture(of: self.studio.session, shape: shape, progress: progress)
+            return await renderer?.finishedPicture(of: self.studio.session, from: view, progress: progress)
+        }
+        studio.mapPicture = { [weak self] view, width, height in
+            guard let self else { return nil }
+            return await renderer?.pictureMap(of: self.studio.session, from: view, width: width, height: height)
         }
         studio.takeVideoPicture = { [weak self] side, moment in
             guard let self else { return nil }

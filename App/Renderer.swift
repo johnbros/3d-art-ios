@@ -22,6 +22,9 @@ final class Renderer {
     private let lampGlassPipeline: any MTLRenderPipelineState
     private let addPipeline: any MTLRenderPipelineState
     private let copyPipeline: any MTLRenderPipelineState
+    /// Write down what is where instead of drawing it.
+    private let mapPipeline: any MTLRenderPipelineState
+    private let mapFloorPipeline: any MTLRenderPipelineState
     private let domeShadows: any MTLTexture
     private let lampShadows: [any MTLTexture]
     /// What the lamps' shadows were last drawn for.
@@ -296,6 +299,8 @@ final class Renderer {
             let lampGlass = pipeline("lampVertex", "shadowFragment", blends: false, color: .invalid, samples: 1),
             let add = pipeline("backgroundVertex", "addFragment", blends: true, color: .rgba16Float, samples: 1, adds: true, depth: .invalid),
             let copy = pipeline("backgroundVertex", "copyFragment", blends: false, samples: 1, depth: .invalid),
+            let mapModel = pipeline("modelVertex", "mapFragment", blends: false, color: .rg32Float, samples: 1),
+            let mapFloor = pipeline("floorVertex", "mapFloorFragment", blends: false, color: .rg32Float, samples: 1),
             let shadows = map(.type2D, 2048), let domeShadows = map(.type2D, 2048),
             lampShadows.count == SculptSession.lampLimit,
             let lower = depth(.less, writes: true),
@@ -314,6 +319,8 @@ final class Renderer {
         lampGlassPipeline = lampGlass
         addPipeline = add
         copyPipeline = copy
+        mapPipeline = mapModel
+        mapFloorPipeline = mapFloor
         self.domeShadows = domeShadows
         self.lampShadows = lampShadows
         self.shadows = shadows
@@ -716,12 +723,12 @@ final class Renderer {
     ///
     /// - Parameter progress: told how far along it is, from 0 to 1.
     func finishedPicture(
-        of session: SculptSession, shape: PictureShape, longSide: Int = 2400, rounds: Int = 12,
+        of session: SculptSession, from view: PaintOverView, longSide: Int = 2400, rounds: Int = 12,
         progress: (Double) -> Void
     ) async -> CGImage? {
-        let ratio = shape.ratio
+        let ratio = view.shape.ratio
         let width = ratio >= 1 ? longSide : Int(Float(longSide) * ratio), height = ratio >= 1 ? Int(Float(longSide) / ratio) : longSide
-        let camera = session.camera, viewport = session.viewport, shown = viewport.frame(shape)
+        let camera = view.camera, viewport = view.viewport, shown = viewport.frame(view.shape)
         func texture(_ format: MTLPixelFormat, _ usage: MTLTextureUsage, isShared: Bool = false) -> (any MTLTexture)? {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
             d.usage = usage
@@ -798,6 +805,78 @@ final class Renderer {
         guard let commands = queue.makeCommandBuffer(), cover(result, from: sum, copyPipeline, share: 1, isFirst: true, commands)
         else { return nil }
         return await finish(commands) ? Self.image(from: result) : nil
+    }
+
+    /// Which thing of the scene each dot of a finished picture shows, and how far away it is. Things
+    /// that belong together count as one.
+    func pictureMap(of session: SculptSession, from view: PaintOverView, width: Int, height: Int) async -> PictureMap? {
+        func texture(_ format: MTLPixelFormat, _ mode: MTLStorageMode) -> (any MTLTexture)? {
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+            d.usage = .renderTarget
+            d.storageMode = mode
+            return device.makeTexture(descriptor: d)
+        }
+        guard let seen = texture(.rg32Float, .shared), let depth = texture(.depth32Float, .private),
+            let commands = queue.makeCommandBuffer()
+        else { return nil }
+        let items = gatherBetweenFrames(session), viewport = view.viewport
+        var frame = Self.uniforms(view.camera, viewport, Vec2(Float(width), Float(height)))
+        frame.clipFromWorld = view.camera.projection(viewport, showing: viewport.frame(view.shape)) * view.camera.viewMatrix
+        frame.floor = floor(session)
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = seen
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture = depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 0
+        pass.depthAttachment.storeAction = .dontCare
+        guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        encoder.setRenderPipelineState(mapPipeline)
+        encoder.setDepthStencilState(nearer)
+        encoder.setCullMode(.back)
+        let size = MemoryLayout<FrameUniforms>.stride, scene = session.document.scene
+        var numbers: [ObjectID: Int] = [:]
+        for item in items {
+            guard var id = item.object else { continue }
+            while let parent = scene[id]?.parent { id = parent }
+            // More things than there are numbers share them, which only matters where two of them touch.
+            let number = numbers[id] ?? 1 + numbers.count % 250
+            numbers[id] = number
+            frame.worldFromObject = item.matrix
+            frame.look.x = Float(number)
+            encoder.setVertexBytes(&frame, length: size, index: 1)
+            encoder.setFragmentBytes(&frame, length: size, index: 1)
+            encoder.setFrontFacing(item.matrix.isReflection ? .clockwise : .counterClockwise)
+            item.send(to: encoder)
+            for run in item.runs(frame.clipFromWorld * item.matrix) {
+                encoder.drawIndexedPrimitives(
+                    type: .triangle, indexCount: run.count * 3, indexType: .uint32,
+                    indexBuffer: item.indices, indexBufferOffset: run.lowerBound * 12)
+            }
+        }
+        if frame.floor.z > 0 {
+            frame.look.x = 255
+            encoder.setRenderPipelineState(mapFloorPipeline)
+            encoder.setDepthStencilState(peek)
+            encoder.setCullMode(.none)
+            encoder.setVertexBytes(&frame, length: size, index: 1)
+            encoder.setFragmentBytes(&frame, length: size, index: 1)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        }
+        encoder.endEncoding()
+        guard await finish(commands) else { return nil }
+        let dots = [SIMD2<Float>](unsafeUninitializedCapacity: width * height) { out, count in
+            seen.getBytes(
+                out.baseAddress!, bytesPerRow: width * 8, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+            count = width * height
+        }
+        return await Self.map(dots, width, height)
+    }
+
+    @concurrent nonisolated private static func map(_ dots: [SIMD2<Float>], _ width: Int, _ height: Int) async -> PictureMap {
+        dots.withUnsafeBufferPointer { PictureMap(width: width, height: height, seen: $0) }
     }
 
     /// Sends work off and waits for it to be done, without holding up the screen.

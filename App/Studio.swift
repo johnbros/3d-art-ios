@@ -87,7 +87,16 @@ final class Studio {
         let id = UUID()
         var image: CGImage
         var url: URL
+        /// Where it was taken from, and what it shows, for painting over it.
+        var view: PaintOverView
+        var map: PictureMap?
     }
+
+    /// The picture that is being painted on, over everything else.
+    var painting: PaintOverStudio?
+    /// The paintings that belong to the open piece.
+    private(set) var paintings: [PaintOverStore.Entry] = []
+    @ObservationIgnored var wantsToPaint: Finished?
 
     var showsGallery = false
     /// Choosing something already made, to put in this piece.
@@ -252,7 +261,9 @@ final class Studio {
     @ObservationIgnored private var receiving: Task<Void, Never>?
     /// Set by the canvas: makes a finished picture of the piece.
     @ObservationIgnored var takePicture: (_ width: Int, _ height: Int) -> CGImage? = { _, _ in nil }
-    @ObservationIgnored var finishPicture: (PictureShape, (Double) -> Void) async -> CGImage? = { _, _ in nil }
+    @ObservationIgnored var finishPicture: (PaintOverView, (Double) -> Void) async -> CGImage? = { _, _ in nil }
+    /// Set by the canvas: what a picture from there shows, dot by dot.
+    @ObservationIgnored var mapPicture: (PaintOverView, _ width: Int, _ height: Int) async -> PictureMap? = { _, _, _ in nil }
     @ObservationIgnored var takeVideoPicture: (_ side: Int, _ moment: Float) -> CGImage? = { _, _ in nil }
 
     let library: Library
@@ -516,6 +527,7 @@ final class Studio {
         savedTime = new.chosenTime
         seenRevision = new.document.revision
         isOpen = true
+        updatePaintings()
         refresh()
         wake()
     }
@@ -1369,12 +1381,12 @@ final class Studio {
     /// Makes a finished picture of what is inside the frame, and shows it.
     func makePicture() {
         session.finishTouch()
-        let title = title, shape = pictureShape
+        let title = title, view = PaintOverView(camera: session.camera, shape: pictureShape, viewport: session.viewport)
         work {
             self.pictureProgress = 0
             defer { self.pictureProgress = nil }
             _ = await self.finishedSkins()
-            guard let image = await self.finishPicture(shape, { self.pictureProgress = $0 }) else {
+            guard let image = await self.finishPicture(view, { self.pictureProgress = $0 }) else {
                 if UIApplication.shared.applicationState == .active {
                     self.tell("The picture couldn't be made. Try again with fewer things in the scene.", for: 5)
                 } else {
@@ -1383,15 +1395,60 @@ final class Studio {
                 }
                 return
             }
-            do { self.finished = Finished(image: image, url: try Sending.picture(image, title: title)) } catch {
+            let map = await self.mapPicture(view, image.width, image.height)
+            do { self.finished = Finished(image: image, url: try Sending.picture(image, title: title), view: view, map: map) } catch {
                 self.message = "The picture couldn't be saved: \(error.localizedDescription)"
             }
             self.learn(.picture)
         }
     }
 
+    // MARK: Painting over pictures
+
+    private var pieceFolder: URL { library.shelf.place(of: pieceID) }
+
+    func updatePaintings() { paintings = PaintOverStore.list(in: pieceFolder) }
+
+    /// One screen can come up only once the other is gone.
+    func startPaintingIfAsked() {
+        guard let picture = wantsToPaint else { return }
+        wantsToPaint = nil
+        painting = PaintOverStudio(
+            painting: PaintOver(picture: FlatPicture(picture.image), map: picture.map), view: picture.view, title: title,
+            in: pieceFolder, scene: self)
+    }
+
+    func openPainting(_ id: UUID) {
+        let folder = pieceFolder, title = title
+        work {
+            do {
+                let store = PaintOverStore(folder: PaintOverStore.place(of: id, in: folder)), loaded = try await store.load()
+                self.painting = PaintOverStudio(
+                    painting: loaded.painting, view: loaded.view, title: title, in: folder, scene: self, id: id, store: store)
+            } catch {
+                self.message = "That painting couldn't be opened. It is still there, so you can try again."
+            }
+        }
+    }
+
+    func deletePainting(_ id: UUID) {
+        PaintOverStore.delete(id, in: pieceFolder)
+        updatePaintings()
+    }
+
+    /// The same picture, with the scene as it is now.
+    func takeAgain(_ view: PaintOverView, progress: @escaping (Double) -> Void) async -> (picture: FlatPicture, map: PictureMap?)? {
+        session.finishTouch()
+        _ = await finishedSkins()
+        guard let image = await finishPicture(view, progress) else { return nil }
+        return (FlatPicture(image), await mapPicture(view, image.width, image.height))
+    }
+
+    /// When the open piece was last changed.
+    var changed: Date? { library.shelf.piece(pieceID)?.changed }
+
     /// The time the system gives to finish something once the app is put away.
-    private final class TimeAway {
+    final class TimeAway {
         private var id = UIBackgroundTaskIdentifier.invalid
 
         init() {
