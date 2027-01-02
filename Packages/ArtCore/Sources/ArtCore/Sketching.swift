@@ -70,8 +70,12 @@ struct LiveLine {
     var cut: Set<ObjectID> = []
     /// For a line on the ground, the lowest place it has been, which is where it stands.
     var foot: Vec2
+    /// Where it stands has to be looked at again, which is done once for each picture.
+    var needsSettling = false
     /// Where in `places` it last came off a surface.
     var airStart: Int?
+    /// The first of `places` since the view turned. Those before it no longer are where `trail` says.
+    var turnedAt = 0
     /// The other thumb has pushed it nearer or farther, by this much since a place was added.
     var isSteered = false
     var pushed: Float = 0
@@ -122,6 +126,19 @@ struct Figure {
     }
 }
 
+/// What the next part of a figure has to know about a stroke, which for an outline comes to be only
+/// once it is filled.
+struct FigureStroke {
+    var camera: OrbitCamera
+    var pane: Pane
+    var trail: [Vec2]
+    /// The places that may touch what is there.
+    var ends: [Vec2]
+    /// It stands on the ground or goes on from something, and doesn't lie on a shape.
+    var stands: Bool
+    var ground: ObjectID?
+}
+
 /// Everything drawn so far comes nearer, looking the same from where the viewer is.
 struct Approach {
     var figure: Figure
@@ -138,9 +155,8 @@ public struct PuffPlan: Sendable {
     var mirrors: Bool
     /// The shape crosses the middle, so both halves are made alike.
     var isInTheMiddle: Bool
-    /// What it belongs to, and what has to come nearer with it.
-    var figure: Figure?
-    var approach: Approach?
+    /// For joining it to what was drawn before. Nil when it has nothing to do with that.
+    var stroke: FigureStroke?
 
     /// The slow part. Nil when the outline holds nothing to fill.
     public func build() -> (mesh: SculptMesh, transform: Transform)? {
@@ -202,15 +218,19 @@ extension SculptSession {
     /// What is drawn on the ground stands on its lowest point, wherever it was begun, unless it is
     /// flatter than a circle lying there would look. Then it lies. Seen from here both look the
     /// same, so this can still change while it is drawn.
-    private func settleOnGround() {
-        guard let l = line, let first = l.trail.first else { return }
+    ///
+    /// - Parameter isLast: look at everything in its way once more. Until then what is on the pane is
+    ///   only moved along with it, which is quick.
+    private func settleOnGround(isLast: Bool = false) {
+        guard let l = line, l.needsSettling || isLast, l.view == camera, let first = l.trail.first else { return }
+        line!.needsSettling = false
         if l.footing == .line {
             // Goes on from something, and so far down that what it goes on from must be standing nearer.
-            guard let level = l.level, let low = l.trail.last, low.y > l.foot.y, let p = l.pane.meet(camera.ray(through: low, viewport)),
+            guard let level = l.level, let low = l.trail.max(by: { $0.y < $1.y }), low.y > l.foot.y || isLast, let p = l.pane.meet(camera.ray(through: low, viewport)),
                 p.y < level, let place = onGround(low, l)
             else { return }
             line!.foot = low
-            return stand(on: place)
+            return stand(on: place, isLast: isLast)
         }
         guard l.footing == .ground || l.footing == .floor else { return }
         var lo = first, hi = first
@@ -218,18 +238,27 @@ extension SculptSession {
         let foot = l.trail.max { $0.y < $1.y }!
         let isFlat = l.pen == .line && (hi - lo).length > 24 && hi.y - lo.y < 1.1 * sin(camera.pitch) * (hi.x - lo.x)
             && onGround(Vec2(foot.x, lo.y), l) != nil
-        guard isFlat != (l.footing == .floor) || !isFlat && foot.y > l.foot.y else { return }
+        let isChanging = isFlat != (l.footing == .floor)
+        guard isChanging || !isFlat && (foot.y > l.foot.y || isLast) else { return }
         line!.footing = isFlat ? .floor : .ground
         line!.foot = foot
-        stand(on: isFlat ? nil : onGround(foot, l))
+        stand(on: isFlat ? nil : onGround(foot, l), isLast: isLast || isChanging)
     }
 
     /// Puts the line under way on a pane through a place on the ground. From here it looks the same.
-    private func stand(on place: Vec3?) {
+    private func stand(on place: Vec3?, isLast: Bool) {
+        let old = line?.pane
         if let place { setPane(through: place) }
-        guard let l = line else { return }
-        for i in l.trail.indices {
-            if let p = self.place(l.trail[i], l) { line!.places[i].position = p }
+        guard let l = line, let old else { return }
+        if isLast {
+            for i in l.trail.indices {
+                if let p = self.place(l.trail[i], l) { line!.places[i].position = p }
+            }
+        } else {
+            let eye = camera.position, share = Figure.share(camera, l.pane, of: old), slack = l.radius * 0.1
+            for i in l.places.indices where abs((l.places[i].position - old.through).dot(old.normal)) < slack {
+                line!.places[i].position = eye + (l.places[i].position - eye) * share
+            }
         }
         line!.settled = []
         line!.settledCount = 0
@@ -429,7 +458,7 @@ extension SculptSession {
             let p: Vec3?
             if sheet == nil, line!.followsSurface, let touch = onSurface(point, line!) {
                 if line!.touches.isEmpty, let last = line!.places.last {
-                    if let start = line!.airStart { reach(to: touch.position, from: start) }
+                    if let start = line!.airStart { reach(to: touch.position, from: max(start, line!.turnedAt)) }
                     line!.drop = (max(0, (last.position - touch.position).dot(camera.back)), 0)
                 }
                 p = landed(touch.position, at: point, line!)
@@ -447,8 +476,17 @@ extension SculptSession {
                     // What is there already stays where it is.
                     setPane(through: line!.places.last?.position ?? line!.anchor)
                     if line!.footing != .surface { line!.footing = .air }
+                    line!.turnedAt = line!.places.count
                 }
-                p = place(point, line!)
+                var at = place(point, line!)
+                if at == nil, line!.footing == .floor {
+                    // Past where the floor ends, so it can't be lying there.
+                    line!.footing = .ground
+                    line!.foot = line!.trail.max { $0.y < $1.y } ?? line!.start
+                    stand(on: onGround(line!.foot, line!), isLast: true)
+                    at = place(point, line!)
+                }
+                p = at
             } else {
                 p = place(point, line!)
             }
@@ -457,14 +495,14 @@ extension SculptSession {
             line!.trail.append(point)
             line!.places.append(.init(position: p, radius: line!.radius))
         }
-        settleOnGround()
+        if !points.isEmpty { line!.needsSettling = true }
         line!.needsMesh = true
     }
 
     /// Slopes the part of a line that is in the air, so that it gets to something nearer bit by bit
     /// and not all at once. From here nothing moves.
     private func reach(to goal: Vec3, from start: Int, evenBack: Bool = false) {
-        guard let l = line, let last = l.places.last else { return }
+        guard let l = line, let last = l.places.last, start < l.places.count else { return }
         let rise = (goal - last.position).dot(camera.back)
         guard evenBack || rise > 0 else { return }
         var along: [Float] = [0]
@@ -491,6 +529,8 @@ extension SculptSession {
         line!.drop = nil
         line!.settled = []
         line!.settledCount = 0
+        line!.airStart = nil
+        line!.turnedAt = 0
         if l.isSteered {
             // From as far away as it began to as far away as it is now.
             for i in 0...count {
@@ -504,6 +544,10 @@ extension SculptSession {
             line!.needsMesh = true
             return
         }
+        // The places it went through on the way no longer count.
+        setPane(through: l.anchor)
+        line!.foot = l.start
+        if l.footing == .floor { line!.footing = .ground }
         extend(to: (0...count).map { l.start + way * (Float($0) / Float(count)) })
     }
 
@@ -531,24 +575,38 @@ extension SculptSession {
             let steps = l.path.finish()
             line = l
             extend(to: steps)
-            l = line!
         }
-        let (figure, approach) = joinFigure(&l)
+        settleOnGround(isLast: true)
+        l = line!
+        let isLoop = l.pen == .puff || (l.finger - l.start).length < 24
+        let stroke = sheet == nil && linesStick && !mirrorsLines && !l.isSteered && l.view == camera && l.turnedAt == 0
+            ? FigureStroke(
+                camera: camera, pane: l.pane, trail: l.trail,
+                ends: isLoop ? l.trail : [l.trail.first, l.trail.last].compactMap(\.self),
+                stands: l.footing == .ground || l.footing == .line, ground: l.ground) : nil
+        let (approach, leave) = l.pen == .line ? join(stroke) : (nil, 1)
+        let isJoined = stroke.map { $0.stands && isPartOfFigure($0) } ?? false
+        if leave != 1 {
+            for i in l.places.indices {
+                l.places[i].position = camera.position + (l.places[i].position - camera.position) * leave
+                l.places[i].radius *= leave
+            }
+        }
         line = l
         // An end that touches another line meets it, and doesn't only seem to from here.
         if l.pen == .line, sheet == nil, linesStick, !l.isSteered, l.touches.isEmpty, l.places.count > 1,
             // Two of one figure are on the same pane already.
-            l.footing != .ground && l.footing != .line || figure?.members.isEmpty ?? true,
+            !isJoined,
             let goal = drawnPlace(near: l.finger, within: 14)
         {
-            if l.footing == .air, !l.followsSurface {
+            if l.footing == .air, !l.followsSurface, l.turnedAt == 0 {
                 let rise = (goal - l.places.last!.position).dot(camera.back)
                 for i in l.places.indices {
                     line!.places[i].position = camera.unproject(
                         l.trail[i], facingPlaneThrough: l.places[i].position + camera.back * rise, viewport)
                 }
             } else {
-                reach(to: goal, from: l.airStart ?? 0, evenBack: true)
+                reach(to: goal, from: max(l.airStart ?? 0, l.turnedAt), evenBack: true)
             }
             l = line!
         }
@@ -557,54 +615,69 @@ extension SculptSession {
         guard let first = l.places.first else { return }
         // Coming back to the beginning closes the line.
         let length = zip(l.trail, l.trail.dropFirst()).reduce(Float(0)) { $0 + ($1.1 - $1.0).length }
-        let isLoop = !l.isStraight && length > 80 && (l.finger - l.start).length < max(16, penRadius * 2.5)
+        let isClosed = !l.isStraight && length > 80 && (l.finger - l.start).length < max(16, penRadius * 2.5)
         if linesStick { drawDepth = l.places.last!.position }
         practiced.insert(.draw)
-        if l.pen == .puff { return fill(l, figure, approach) }
+        if l.pen == .puff { return fill(l, stroke) }
 
         wantsNext = false
         var points = l.isStraight && !l.followsSurface ? [first, l.places.last!] : Drawing.tidy(l.places)
-        if isLoop, points.count > 3 { points.removeLast() }
-        let member = addLine(.init(points: points, color: penColor, isClosed: isLoop, isMirrored: mirrorsLines), approach)
-        keep(figure, with: member, l)
+        if isClosed, points.count > 3 { points.removeLast() }
+        addLine(.init(points: points, color: penColor, isClosed: isClosed, isMirrored: mirrorsLines), approach, stroke)
     }
 
-    /// Decides whether a stroke belongs with what was drawn just before, and which of them has to
-    /// come nearer so that both are on one pane.
-    private func joinFigure(_ l: inout LiveLine) -> (Figure?, Approach?) {
-        guard sheet == nil, linesStick, !mirrorsLines, !l.isSteered, l.view == camera, l.pen != .erase else { return (nil, nil) }
-        let old = figure.flatMap { $0.revision == document.revision && $0.camera == camera ? $0 : nil }
-        guard l.footing == .ground || l.footing == .line else {
-            // Something on it goes where it goes. Anything else has nothing to do with it.
-            return (old, nil)
-        }
-        let isLoop = l.pen == .puff || (l.finger - l.start).length < 24
-        let ends = isLoop ? l.trail : [l.trail.first, l.trail.last].compactMap(\.self)
-        guard let old, old.isTouched(by: ends, within: 20 + penRadius) else {
-            return (Figure(camera: camera, pane: l.pane, members: [], trail: [], revision: 0), nil)
-        }
-        var all = old
-        let share = Figure.share(camera, l.pane, of: old.pane)
-        if share < 0.999 {
-            all.pane = l.pane
-            return (all, Approach(figure: old, share: share))
-        }
-        let eye = camera.position
-        for i in l.places.indices {
-            l.places[i].position = eye + (l.places[i].position - eye) / share
-            l.places[i].radius /= share
-        }
-        l.pane = old.pane
-        return (all, nil)
+    /// The figure being drawn, when a stroke may still be added to it.
+    private func currentFigure(for stroke: FigureStroke) -> Figure? {
+        guard let figure, figure.revision == document.revision, figure.camera == stroke.camera else { return nil }
+        return figure
     }
 
-    private func keep(_ figure: Figure?, with member: Figure.Member, _ l: LiveLine) {
-        guard var figure else { return self.figure = nil }
-        let stands = l.footing == .ground || l.footing == .line
-        if stands || l.ground.map({ figure.members.contains(.puff($0)) }) == true { figure.members.append(member) }
-        if stands { figure.trail += l.trail }
-        figure.revision = document.revision
-        self.figure = figure
+    private func isPartOfFigure(_ stroke: FigureStroke) -> Bool {
+        currentFigure(for: stroke)?.isTouched(by: stroke.ends, within: 20 + penRadius) ?? false
+    }
+
+    /// Decides what has to move so that a stroke and the figure it touches are on one pane: the
+    /// figure, or the stroke itself, by its share of the distance. The nearer pane counts, since that
+    /// is where the lowest part stands.
+    private func join(_ stroke: FigureStroke?) -> (approach: Approach?, leave: Float) {
+        guard let stroke, stroke.stands, isPartOfFigure(stroke), let figure else { return (nil, 1) }
+        let share = Figure.share(stroke.camera, stroke.pane, of: figure.pane)
+        return share < 0.999 ? (Approach(figure: figure, share: share), 1) : (nil, 1 / share)
+    }
+
+    /// Notes what was added, before the document changes. The result is for after.
+    private func growing(with stroke: FigureStroke?) -> (Figure.Member) -> Void {
+        let isPart = stroke.map(isPartOfFigure) ?? false, old = stroke.flatMap(currentFigure)
+        return { [self] member in
+            guard let stroke else {
+                (figure, figurePast) = (nil, [])
+                return
+            }
+            var new = old
+            if stroke.stands {
+                if !isPart { new = Figure(camera: stroke.camera, pane: stroke.pane, members: [], trail: [], revision: 0) }
+                if Figure.share(stroke.camera, stroke.pane, of: new!.pane) < 1 { new!.pane = stroke.pane }
+                new!.trail += stroke.trail
+                new!.members.append(member)
+            } else if let ground = stroke.ground, new?.members.contains(.puff(ground)) == true {
+                // Something on it goes where it goes. Anything else has nothing to do with it.
+                new!.members.append(member)
+            }
+            new?.revision = document.revision
+            if old == nil { figurePast = [] }
+            figurePast.append(old)
+            figure = new
+        }
+    }
+
+    /// After undo, the figure is what it was before its last part, so that part can be drawn again.
+    func takeBackFigure(after revision: Int) {
+        guard figure?.revision == revision, let last = figurePast.popLast() else {
+            (figure, figurePast) = (nil, [])
+            return
+        }
+        figure = last
+        figure?.revision = document.revision
     }
 
     /// Brings a figure nearer. Returns the sketches whose lines changed.
@@ -649,8 +722,8 @@ extension SculptSession {
         endLine()
     }
 
-    @discardableResult
-    func addLine(_ new: Drawing.Line, _ approach: Approach? = nil) -> Figure.Member {
+    func addLine(_ new: Drawing.Line, _ approach: Approach? = nil, _ stroke: FigureStroke? = nil) {
+        let grow = growing(with: stroke)
         var scene = document.scene
         let moved = bring(approach, in: &scene)
         // Goes into the sketch in hand, or the last one, unless it has grown too big.
@@ -662,7 +735,7 @@ extension SculptSession {
         }
         var object = sketch(scene[activeID]) ?? scene.objects.reversed().lazy.compactMap(sketch).first
             ?? SceneObject(name: scene.freeName("Sketch"), mirrors: false, content: .drawing(Drawing()))
-        guard case .drawing(var drawing) = object.content else { return .puff(object.id) }
+        guard case .drawing(var drawing) = object.content else { return }
         // The sketch may have been moved since it was begun.
         let inside = scene.worldMatrix(of: object.id).affineInverse
         let scale = scene[object.id] == nil ? 1 : inside.transformVector(Vec3(1, 1, 1).normalized()).length
@@ -684,7 +757,7 @@ extension SculptSession {
         activeID = object.id
         isOnTwin = false
         lastMark = LastMark(what: .line(new), center: new.center, revision: document.revision, approach: approach)
-        return .line(object.id, drawing.lines.count - 1)
+        grow(.line(object.id, drawing.lines.count - 1))
     }
 
     private func meshes(of sketches: Set<ObjectID>, in scene: Scene) -> [ArtDocument.Change] {
@@ -696,9 +769,7 @@ extension SculptSession {
 
     // MARK: Filling an outline
 
-    private func fill(_ l: LiveLine, _ figure: Figure?, _ approach: Approach?) {
-        var figure = figure
-        figure?.trail += l.trail
+    private func fill(_ l: LiveLine, _ stroke: FigureStroke?) {
         let across = sheet?.across ?? l.pane.across, upward = sheet?.upward ?? l.pane.upward
         let world = l.places.map(\.position)
         let middle = world.reduce(Vec3.zero, +) / Float(world.count)
@@ -707,7 +778,7 @@ extension SculptSession {
         puffs.append(PuffPlan(
             outline: outline, origin: middle, across: across, upward: upward, color: penColor, mirrors: mirrorsLines,
             isInTheMiddle: mirrorsLines && lo < 0 && hi > 0 && abs(lo + hi) < (hi - lo) * 0.5,
-            figure: figure, approach: approach))
+            stroke: stroke))
     }
 
     /// Hands over an outline to be filled, once.
@@ -719,13 +790,16 @@ extension SculptSession {
             name: document.scene.freeName("Puff"), transform: built.transform, mirrors: plan.mirrors, content: .mesh)
         if !plan.isInTheMiddle, abs(object.transform.position.x) <= Scene.middle { object.transform.position.x = Scene.middle * 2 }
         var scene = document.scene
-        // Unless something else has happened while it was filling up.
-        let moved = plan.approach?.figure.revision == document.revision ? bring(plan.approach, in: &scene) : []
+        // Looked at only now, since more may have been drawn while it was filling up.
+        let (approach, leave) = join(plan.stroke), grow = growing(with: plan.stroke)
+        let moved = bring(approach, in: &scene)
+        if leave != 1, let eye = plan.stroke?.camera.position {
+            object.transform.position = eye + (object.transform.position - eye) * leave
+            object.transform.scale *= leave
+        }
         scene.objects.append(object)
         document.perform(.group(meshes(of: moved, in: scene) + [.mesh(object.id, built.mesh), .scene(scene)]))
-        figure = plan.figure
-        figure?.members.append(.puff(object.id))
-        figure?.revision = document.revision
+        grow(.puff(object.id))
         activeID = object.id
         isOnTwin = false
         wantsNext = false
@@ -773,6 +847,7 @@ extension SculptSession {
         guard let l = line else { return }
         if l.pen == .erase { return erase() }
         if l.needsStraightening { straighten() }
+        settleOnGround()
         if l.pen == .line, !l.isStraight, (l.finger - l.start).length > 40 {
             if let rest = l.rest {
                 if time - rest.since > Self.restTime {

@@ -177,6 +177,83 @@ import Testing
         for l in lines(s) { for p in l.points { #expect(abs(p.position.z - z) < 1e-2) } }
     }
 
+    @Test func aBodyDrawnAgainAfterUndoStillTakesTheHeadAlong() {
+        let s = place()
+        draw(s, circle(Vec2(200, 400), 25))
+        draw(s, line(Vec2(201, 428), Vec2(200, 560)))
+        s.undo()
+        draw(s, line(Vec2(201, 428), Vec2(200, 600)))
+        let z = lines(s)[1].points[0].position.z
+        #expect(lines(s).count == 2)
+        for l in lines(s) { for p in l.points { #expect(abs(p.position.z - z) < 1e-2) } }
+    }
+
+    @Test func aCloudInBetweenStaysInTheSky() throws {
+        let s = place()
+        draw(s, circle(Vec2(200, 400), 25))
+        s.pen = .puff
+        draw(s, circle(Vec2(320, 90), 30))
+        let plan = try #require(s.takePuff()), built = try #require(plan.build())
+        s.finishPuff(plan, with: built)
+        let cloud = s.activeID, before = s.bounds { $0 == cloud }
+        s.pen = .line
+        draw(s, line(Vec2(201, 428), Vec2(200, 600)))
+        #expect(s.bounds { $0 == cloud } == before)
+        let z = lines(s)[1].points[0].position.z
+        #expect(abs(lines(s)[0].points[0].position.z - z) < 1e-2)
+    }
+
+    @Test func aLineThatGoesUpPastTheHorizonIsKeptWhole() {
+        let s = place()
+        s.camera.pitch = 0.2
+        draw(s, line(Vec2(60, 420), Vec2(300, 414)) + line(Vec2(300, 414), Vec2(310, 60)))
+        #expect(abs(screen(s, lines(s)[0].points.last!.position).y - 60) < 6)
+        #expect(lines(s)[0].points.allSatisfy { $0.position.y > -0.1 })
+    }
+
+    @Test func aStraightLineStandsWhereItsOwnLowerEndIs() {
+        let s = place()
+        s.touchBegan(.init(id: 1, point: Vec2(200, 560), time: 1))
+        var time = 1.0
+        func go(_ a: Vec2, _ b: Vec2) {
+            for p in line(a, b) {
+                time += 0.016
+                s.touchMoved(.init(id: 1, point: p, time: time))
+                s.tick(time: time)
+            }
+        }
+        go(Vec2(200, 560), Vec2(205, 680))
+        time += 0.01; s.tick(time: time)
+        time += 0.7; s.tick(time: time)
+        #expect(s.line!.isStraight)
+        go(Vec2(205, 680), Vec2(210, 300))
+        s.touchEnded(.init(id: 1, point: Vec2(210, 300), time: time))
+        let points = lines(s)[0].points
+        #expect(points.count == 2 && abs(points[0].position.y) < 0.05 && points[1].position.y > 2)
+    }
+
+    @Test func turningTheViewLeavesWhatIsDrawnWhereItIs() {
+        let s = place()
+        draw(s, line(Vec2(330, 560), Vec2(330, 400)))
+        s.touchBegan(.init(id: 1, point: Vec2(120, 600), time: 1))
+        var time = 1.0
+        for i in 1...20 {
+            time += 0.016
+            s.touchMoved(.init(id: 1, point: Vec2(120, 600 - Float(i) * 6), time: time))
+            s.tick(time: time)
+        }
+        let begun = s.line!.places[0].position
+        for _ in 0..<10 { s.turn(by: Vec2(5, 0)); time += 0.016; s.tick(time: time) }
+        for i in 1...30 {
+            time += 0.016
+            s.touchMoved(.init(id: 1, point: Vec2(120 + Float(i) * 7, 480), time: time))
+            s.tick(time: time)
+        }
+        s.touchEnded(.init(id: 1, point: Vec2(330, 480), time: time))
+        #expect((lines(s)[1].points[0].position - begun).length < 0.02)
+        for p in lines(s)[1].points { #expect(p.position.length < 30) }
+    }
+
     @Test func aPuffStandsOnItsLowestPoint() throws {
         let s = place()
         s.pen = .puff
@@ -347,6 +424,33 @@ import Testing
         #expect(s.activeObject!.transform.position == before)
     }
 
+    @Test func pushingALineUnderWayGoesOnFromWhereItIs() {
+        let s = session()
+        s.touchBegan(.init(id: 1, point: phone.center + Vec2(-60, 0), time: 1))
+        for i in 1...10 { s.touchMoved(.init(id: 1, point: phone.center + Vec2(-60 + Float(i) * 9, 0), time: 1 + Double(i) * 0.016)) }
+        let before = s.line!.places.last!.position
+        s.steer(by: -1)
+        s.touchMoved(.init(id: 1, point: phone.center + Vec2(34, 0), time: 1.3))
+        #expect(abs(s.line!.places.last!.position.z - before.z) < 0.05)
+    }
+
+    @Test func aPuffInTheMiddleStaysOnePiece() throws {
+        let s = session(nil)
+        s.mirror = true
+        s.pen = .puff
+        s.camera.yaw = 0.4
+        draw(s, circle(screen(s, .zero), 60))
+        let plan = try #require(s.takePuff()), built = try #require(plan.build())
+        s.finishPuff(plan, with: built)
+        #expect(!s.document.scene.isPair(s.activeID))
+        s.showSheet(true)
+        let sheet = s.sheet!.center
+        s.steer(by: 30)
+        s.steer(by: 30)
+        s.endSteering()
+        #expect(!s.document.scene.isPair(s.activeID) && s.sheet!.center == sheet && s.activeObject!.transform.position.z < -0.1)
+    }
+
     @Test func paperCanBePushedAway() {
         let s = session()
         s.showSheet(true)
@@ -356,6 +460,10 @@ import Testing
         s.steer(by: -100)
         s.endSteering()
         #expect(s.sheet!.center.z > z + 0.3 && s.linesStick)
+        // Farther is farther from behind as well.
+        s.camera.yaw = .pi
+        s.steer(by: 100)
+        #expect(s.sheet!.center.z > z + 0.6)
     }
 
     @Test func aLineOverTheEdgeDoesNotDiveToTheFloorFarBehind() {

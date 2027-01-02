@@ -111,6 +111,8 @@ public final class SculptSession {
     var lastMark: LastMark?
     /// What was drawn in a row, for as long as more may be added to it. See Sketching.swift.
     var figure: Figure?
+    /// What it was before each part of it, for undo.
+    var figurePast: [Figure?] = []
     var markSteering: MarkSteering?
     /// The depth bar was told to leave the last line alone.
     var wantsNext = false
@@ -455,7 +457,7 @@ public final class SculptSession {
     var hasLastPull: Bool { lastPull?.revision == document.revision && document.scene[lastPull!.object]?.isVisible == true }
 
     /// Where the last pull ended, while it can still be changed.
-    public var lastPulled: Vec3? { live == nil && canSteer ? lastPull?.tip : nil }
+    public var lastPulled: Vec3? { live == nil && mode == .sculpt && canSteer ? lastPull?.tip : nil }
 
     private func takeHold(_ new: inout LiveStroke, of hold: Hold, radius: Float) {
         new.hold = hold
@@ -800,7 +802,9 @@ public final class SculptSession {
     public func undo() {
         finishTouch()
         joining = nil
+        let revision = document.revision
         document.undo()
+        takeBackFigure(after: revision)
         keepActiveObject()
         poseNow()
     }

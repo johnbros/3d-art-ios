@@ -214,7 +214,7 @@ extension SculptSession {
             wantsNext = newValue
         }
     }
-    public var hasLastMark: Bool { lastMark?.revision == document.revision || markSteering?.isTakenBack == true }
+    public var hasLastMark: Bool { lastMark?.revision == document.revision || markSteering?.what != nil }
 
     /// What the line under the finger goes by, once it is more than a dot.
     public var lineFooting: LineFooting? {
@@ -225,7 +225,8 @@ extension SculptSession {
     private func steerMark(by points: Float) {
         func size(at p: Vec3) -> Float { points * camera.worldPerPoint(at: p, viewport) }
         if let sheet, line != nil || steersNext {
-            self.sheet!.center -= sheet.normal * size(at: sheet.center)
+            let isFromBehind = (camera.position - sheet.center).dot(sheet.normal) < 0
+            self.sheet!.center -= sheet.normal * (isFromBehind ? -size(at: sheet.center) : size(at: sheet.center))
             return
         }
         if let l = line { return steerLine(by: size(at: l.places.last?.position ?? l.anchor)) }
@@ -238,7 +239,10 @@ extension SculptSession {
             lineMesh = SculptMesh(Drawing(lines: [moved]).makeMesh())
         case .puff(let id):
             guard var object = document.scene[id] else { return }
-            object.transform.position -= Pane(through: .zero, facing: camera).normal * size(at: object.transform.position)
+            var way = Pane(through: .zero, facing: camera).normal * size(at: object.transform.position)
+            // One that is alike on both sides stays in the middle, or it would turn into two.
+            if object.mirrors, !document.scene.isPair(id) { way.x = 0 }
+            object.transform.position -= way
             var scene = document.scene
             scene[id] = object
             document.preview(scene)
@@ -254,6 +258,8 @@ extension SculptSession {
     /// Pushes the line under the finger on from where it has come to.
     private func steerLine(by distance: Float) {
         guard let l = line, l.pen != .erase else { return }
+        // From where it has come to, which may be out in front of the pane.
+        if !l.isSteered, l.pen == .line, let last = l.places.last { line!.pane = Pane(through: last.position, facing: camera) }
         line!.pane.push(distance)
         line!.isSteered = true
         line!.footing = .air
