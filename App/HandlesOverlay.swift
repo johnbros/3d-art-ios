@@ -70,7 +70,7 @@ struct HandlesOverlay: View {
             layer.translateBy(x: CGFloat(knob.x), y: CGFloat(knob.y))
             layer.rotate(by: angle)
             var mark = Path()
-            if handle.kind == .arrow {
+            if !handle.isTwoSided {
                 mark.move(to: CGPoint(x: -7, y: 0)); mark.addLine(to: CGPoint(x: 7, y: 0))
                 mark.move(to: CGPoint(x: 1, y: -6)); mark.addLine(to: CGPoint(x: 7, y: 0)); mark.addLine(to: CGPoint(x: 1, y: 6))
             } else {

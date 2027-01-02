@@ -156,6 +156,9 @@ final class Renderer {
             var drawn: UInt64 = 0
         }
 
+        /// Only for a mesh that is shown for a moment and never changes.
+        var isShort: Bool { slots.count == 1 }
+
         /// - Parameter copies: one is enough for a mesh that is replaced, never changed.
         init?(_ mesh: SculptMesh, device: any MTLDevice, copies: Int = Renderer.framesInFlight) {
             guard mesh.triangleCount > 0 else { return nil }
@@ -181,6 +184,7 @@ final class Renderer {
         /// Copies over only the chunks that changed since this copy was last used. Nil only
         /// when the phone is out of memory.
         func update(_ slot: Int) -> (points: any MTLBuffer, indices: any MTLBuffer)? {
+            let slot = slot % slots.count
             var s = slots[slot]
             guard s.drawn != source.revision else { return (s.points, s.indices) }
             // Brushes add points. Some room to spare keeps that from happening every frame.
@@ -499,14 +503,18 @@ final class Renderer {
     /// Brings every mesh on the graphics chip up to date and lists what to draw.
     private func gather(_ session: SculptSession, _ slot: Int, isPlain: Bool) -> [Item] {
         let scene = session.document.scene, meshes = session.document.meshes
-        gpuMeshes = gpuMeshes.filter { meshes[$0.key] === $0.value.source }
+        let isBending = session.isBending
+        gpuMeshes = gpuMeshes.filter { meshes[$0.key] === $0.value.source && (isBending || !$0.value.isShort) }
         skins = skins.filter { scene[$0.key]?.skeleton != nil }
         var items: [Item] = []
         for object in scene.objects where object.isVisible {
             // Lamps show where they can be picked up, and never in a picture.
             if object.light != nil, isPlain || session.mode != .scene { continue }
             guard let mesh = meshes[object.id] else { continue }
-            if gpuMeshes[object.id] == nil { gpuMeshes[object.id] = GPUMesh(mesh, device: device) }
+            if gpuMeshes[object.id] == nil {
+                // While a shape is being bowed, every picture has a new one.
+                gpuMeshes[object.id] = GPUMesh(mesh, device: device, copies: isBending ? 1 : Self.framesInFlight)
+            }
             guard let onChip = gpuMeshes[object.id] else { continue }
             guard let now = onChip.update(slot) else { continue }
             let isActive = object.id == session.activeID, bent = bones(of: object, session)

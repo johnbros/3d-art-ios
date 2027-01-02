@@ -64,6 +64,12 @@ final class Studio {
     /// What the shape in hand has clicked into line with.
     private(set) var guides: [[Vec2]] = []
     private(set) var groundLine: Float?
+    private(set) var canBend = false
+    private(set) var canTurnArch = false
+    /// Which of the ready arches the picked shape has now, if it has one of them.
+    private(set) var readyArch: ReadyArch?
+    /// A wall that leaves a gap under the picked arch.
+    private(set) var gap: String?
     private(set) var measure: SculptSession.Measure?
     private(set) var snapCount = 0
     /// Where the view is from, in words.
@@ -142,8 +148,14 @@ final class Studio {
             wake()
         }
     }
+    @ObservationIgnored private var hasExplainedBend = false
     var tool = MoveTool.move {
         didSet {
+            // Not when the session picked it up itself, and is about to say more.
+            if tool == .bend, session.tool != tool, !hasExplainedBend {
+                hasExplainedBend = true
+                tell("Pull the arrow and the middle bends out. The ends stay where they are.", for: 4)
+            }
             session.tool = tool
             if tool != .move { learn(.turnAndSize) }
             refresh()
@@ -688,6 +700,15 @@ final class Studio {
         update(\.snapCount, session.snapCount)
         update(\.facing, Self.words(for: session.camera))
         update(\.guides, session.guides)
+        let isBending = mode == .shapes && session.tool == .bend
+        update(\.canBend, session.canBend)
+        if isBending {
+            update(\.canTurnArch, session.canTurnArch)
+            update(\.readyArch, session.readyArch)
+        }
+        if !session.isMoving {
+            update(\.gap, mode == .shapes && session.isPicked ? session.gaps.first.flatMap { session.document.scene[$0]?.name } : nil)
+        }
         update(\.groundLine, session.groundLine)
         update(\.handles, session.isMoving && session.heldHandle == nil ? [] : session.handles)
         if mode != session.mode { mode = session.mode }
@@ -862,8 +883,28 @@ final class Studio {
             let back = await Self.make(.wall, detail: 36), side = await Self.make(.wall, detail: 36)
             self.session.addRoom(floor: floor, back: back, side: side)
             self.learn(.addShape)
-            self.tell("The room stays put. Tap Add again for furniture.", for: 4)
+            self.tell("The room stays put. Tap Add again for a ceiling or furniture.", for: 4)
         }
+    }
+
+    /// A ceiling that fits the walls there are.
+    func addCeiling() {
+        work {
+            guard self.session.addCeiling(await Self.make(.slab, detail: 72)) else {
+                return self.tell("A ceiling goes on top of walls. Add a room or a wall first.", for: 4)
+            }
+            self.learn(.addShape)
+            self.hasExplainedBend = true
+            self.tell("It fits your walls. To arch it, pull the green arrow up or tap Half circle.", for: 7)
+        }
+    }
+
+    func bend(to arch: ReadyArch) { command { $0.bend(to: arch) } }
+    func turnArch() { command { $0.turnArch() } }
+
+    func fillGaps() {
+        guard command({ $0.fillGaps() }) else { return }
+        tell("Filled. It goes on following the arch.", for: 3)
     }
 
     /// The color and finish of the picked shape.
@@ -956,7 +997,7 @@ final class Studio {
             case .front: "Front"
             case .side: "Side"
             case .top: "Top"
-            case .usual: "Angle"
+            case .usual: "3D"
             }
         }
 

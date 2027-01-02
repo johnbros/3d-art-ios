@@ -235,6 +235,8 @@ extension Scene {
     mutating func movePoints(of id: ObjectID, by s: Vec3) {
         guard var object = self[id] else { return }
         object.transform.scale = object.transform.scale / s
+        object.arch = object.arch?.scaled(by: s)
+        object.filling = object.filling?.moved(by: Mat4(Vec4(1 / s.x, 0, 0, 0), Vec4(0, 1 / s.y, 0, 0), Vec4(0, 0, 1 / s.z, 0), Vec4(0, 0, 0, 1)))
         if let bones = object.skeleton?.bones.indices {
             for i in bones {
                 object.skeleton!.bones[i].head = object.skeleton!.bones[i].head * s
@@ -253,6 +255,8 @@ extension Scene {
         }
         guard var object = self[id] else { return }
         object.transform = flip(object.transform)
+        object.arch = object.arch?.mirroredX
+        object.filling = object.filling?.moved(by: .mirrorX)
         if let bones = object.skeleton?.bones.indices {
             for i in bones {
                 object.skeleton!.bones[i].head = object.skeleton!.bones[i].head.mirroredX

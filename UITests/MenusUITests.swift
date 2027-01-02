@@ -72,12 +72,28 @@ final class MenusUITests: XCTestCase {
         keepPicture("m4 a room")
         // Every straight view, each told by the dial too.
         let dial = app.descendants(matching: .any)["turn"].firstMatch
-        for (view, said) in [("front", "From the front"), ("side", "From the side"), ("top", "From above"), ("angle", "At an angle")] {
+        for (view, said) in [("front", "From the front"), ("side", "From the side"), ("top", "From above"), ("3d", "At an angle")] {
             app.buttons["look-\(view)"].tap()
             sleep(1)
             XCTAssertEqual(dial.value as? String, said)
             keepPicture("m4 \(view)")
         }
+        // A ceiling, every arch for it, and the wall under its end.
+        pick("Ceiling", from: "add", app)
+        sleep(2)
+        keepPicture("m4 ceiling")
+        for arch in ["low", "round", "turn"] {
+            app.buttons["arch-\(arch)"].tap()
+            sleep(1)
+            keepPicture("m4 arch \(arch)")
+        }
+        app.buttons["arch-turn"].tap()
+        XCTAssertTrue(app.buttons["fill it"].waitForExistence(timeout: 15))
+        app.buttons["fill it"].tap()
+        sleep(1)
+        XCTAssertFalse(app.buttons["fill it"].exists)
+        keepPicture("m4 filled")
+        app.buttons["arch-flat"].tap()
         pick("Block", from: "add", app)
         app.buttons["mode-paint"].tap()
         app.buttons["color"].tap()

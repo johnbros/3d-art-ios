@@ -82,6 +82,10 @@ public final class SculptSession {
     /// Shapes chosen so far to be joined with the active one. Nil when not joining.
     public internal(set) var joining: Set<ObjectID>?
     var move: LiveMove?
+    /// The shape being bowed.
+    var bending: LiveBend?
+    /// Which way a shape is to be bowed, once someone has said so.
+    var chosenWay: (object: ObjectID, way: ArchWay)?
     /// How far shapes reached when last measured, since a drag asks the same again and again.
     var reaches: [(mesh: SculptMesh, revision: UInt64, local: Vec3, reach: Float)] = []
     /// Where the finger landed.
@@ -252,6 +256,7 @@ public final class SculptSession {
     public func turn(by drag: Vec2) {
         flight = nil
         practiced.insert(.turn)
+        turnAroundArt()
         camera.orbit(by: drag)
     }
 
@@ -302,6 +307,7 @@ public final class SculptSession {
             case .doubleTap(let p) where mode == .paint && sceneHit(raised(p)) != nil: touchUp(at: p)
             case .orbit(let d):
                 practiced.insert(.turn)
+                turnAroundArt()
                 camera.orbit(by: d)
             case .panZoom(let drag, let scale, let center):
                 practiced.insert(.moveView)
@@ -704,6 +710,7 @@ public final class SculptSession {
     @discardableResult
     public func tick(time: Double, strokeBudget: Double = 0.006) -> Bool {
         handle(touches.tick(time: time))
+        showBend()
         workOnStroke(budget: strokeBudget)
         workOnLine(time: time)
         play(time)
@@ -748,6 +755,18 @@ public final class SculptSession {
         guard OrbitCamera.distanceRange.contains(goal / camera.lens) else { return }
         camera.distance = goal / camera.lens
         camera.target = eye + forward * goal
+    }
+
+    /// What was made off to one side of an empty place would leave the picture once the view turns,
+    /// if that went on turning around the middle of the place. It turns around something as far away
+    /// as the art instead. The picture doesn't change when that moves.
+    private func turnAroundArt() {
+        let box = sceneBounds
+        guard !box.isEmpty, box.distanceSquared(to: camera.target) > 0.1 * box.radius * box.radius else { return }
+        let goal = (box.center - camera.position).dot(-camera.back)
+        guard OrbitCamera.distanceRange.contains(goal / camera.lens) else { return }
+        camera.target = camera.position - camera.back * goal
+        camera.distance = goal / camera.lens
     }
 
     /// Swings round to a set angle. Straight from one side or from above, near and far look the

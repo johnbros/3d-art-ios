@@ -46,6 +46,8 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Hide a whole shape | Shapes, then More, Hide this shape |
 | Add a shape, or something you made | Shapes, then Add |
 | Start a room, with a floor and two walls | Shapes, then Add, Room |
+| Put a ceiling on the walls there are | Shapes, then Add, Ceiling |
+| Arch a ceiling, or bend any shape | Bend, then pull the arrow, or tap Low arch or Half circle. Other way turns it. A tip offers to fill the gap over an end wall |
 | Move, turn or size a shape | Pick the tool, then drag the shape or a handle. Pulling a side moves only that side |
 | Put a shape exactly on, under or level with another | Shapes, Move, with Stick on. It clicks into line, and a yellow outline shows with what |
 | Move a shape nearer or farther in a straight view | Drag the slanting arrow: down is nearer |

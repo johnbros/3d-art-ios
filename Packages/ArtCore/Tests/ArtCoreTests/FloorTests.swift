@@ -466,4 +466,15 @@ import Testing
         }
         #expect(!s.camera.isFlat && s.camera.position.length > 1.02, "\(s.camera)")
     }
+
+    @Test func seenFromAboveAWallLinesUpWithTheFloor() {
+        let s = furnished()
+        s.add(.wall, mesh: mesh(.wall))
+        s.camera = flat(pitch: .pi / 2)
+        let b = box(s), edge = box(s, s.document.scene.objects[0].id).max.x
+        let at = screen(s, b.center)
+        drag(s, from: at, to: screen(s, Vec3(edge - b.size.x / 2, b.center.y, 1)) + Vec2(4, 0))
+        #expect(abs(box(s).max.x - edge) < 1e-3, "\(box(s)) \(edge)")
+        #expect(abs(box(s).min.y - 0.01) < 1e-3)
+    }
 }
