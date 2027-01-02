@@ -380,9 +380,14 @@ import Testing
         #expect(s.glass != nil && !s.document.canUndo)
         s.endSteering()
         #expect(!s.linesStick)
+        // It goes on showing where that is, without keeping the phone busy, until a line is there.
+        s.tick(time: 1); s.tick(time: 9)
+        #expect(!s.tick(time: 10) && s.showsNext && !s.isNextHidden && s.glass!.isWide && s.sideView != nil)
+        #expect(s.glass!.tip.z > 1.2 && s.steeredPlace == s.glass!.tip)
         // In front of the ball, and not on it.
         draw(s, line(phone.center + Vec2(-60, 0), phone.center + Vec2(60, 0)))
         let z = lines(s)[0].points[0].position.z
+        #expect(!s.showsNext && abs(s.steeredPlace!.z - z) < 1e-3)
         #expect(z > 1.2 && lines(s)[0].points.allSatisfy { abs($0.position.z - z) < 1e-3 })
         // With a line there, it can still be told to leave that alone.
         s.steersNext = true
@@ -391,6 +396,26 @@ import Testing
         #expect(lines(s)[0].points[0].position.z == z)
         draw(s, line(phone.center + Vec2(-60, 90), phone.center + Vec2(60, 90)))
         #expect(lines(s)[1].points[0].position.z < z - 0.2 && !s.steersNext)
+    }
+
+    @Test func itSaysWhenTheNextLineWouldBeOutOfSight() {
+        let s = session()
+        s.steersNext = true
+        // On the ball, lines stick to it.
+        #expect(s.showsNext && !s.isNextHidden && s.linesStick)
+        s.steer(by: -2)
+        s.endSteering()
+        #expect(s.isNextHidden)
+        // Turning the view brings its picture from the side along.
+        s.tick(time: 1)
+        let before = s.sideView!
+        s.camera.yaw = 0.8
+        #expect(s.tick(time: 2) && s.sideView! != before && !s.tick(time: 3))
+        // Back to lines that stick, and there is nothing to show.
+        s.linesStick = true
+        #expect(!s.showsNext && !s.isNextHidden)
+        s.tick(time: 4); s.tick(time: 6)
+        #expect(s.sideView == nil)
     }
 
     @Test func theOtherThumbTakesALineAwayOrCloser() {
@@ -493,6 +518,16 @@ import Testing
         draw(s, wobbly, hold: 0.7)
         #expect(lines(s)[0].points.count == 2)
         #expect(s.snapCount == 1)
+    }
+
+    @Test func aStraightLineAcrossABallFromBesideItStaysInFrontOfTheBall() {
+        let s = session()
+        let left = screen(s, Vec3(-1, 0, 0)) - Vec2(20, 0), right = screen(s, Vec3(1, 0, 0)) + Vec2(20, 0)
+        draw(s, line(left, right), hold: 0.7)
+        #expect(s.snapCount == 1)
+        let points = lines(s)[0].points
+        #expect(points.allSatisfy { $0.position.length > 1 - $0.radius }, "\(points.map(\.position.length))")
+        #expect(points.contains { $0.position.z > 0.9 })
     }
 
     @Test func comingBackToTheStartClosesTheLine() {

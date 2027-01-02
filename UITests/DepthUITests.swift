@@ -78,14 +78,24 @@ final class DepthUITests: XCTestCase {
         sleep(2)
         keepPicture("q3 pushed")
         app.buttons["depth-next"].tap()
+        let notice = app.staticTexts["notice"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
         askForPicture("held-next")
         slide(bar, by: 110, stay: 7)
         sleep(1)
+        XCTAssertTrue(notice.label.contains("behind"), notice.label)
         keepPicture("q4 next")
         XCTAssertEqual(app.buttons["line-stick"].value as? String, "Off")
+        slide(bar, by: -140)
+        slide(bar, by: -140)
+        slide(bar, by: -60)
+        sleep(2)
+        XCTAssertFalse(notice.label.contains("behind"), notice.label)
+        keepPicture("q4 in front")
         finger.trace([(0.1, 0.60), (0.5, 0.58), (0.9, 0.60)])
         sleep(1)
-        keepPicture("q5 behind")
+        keepPicture("q5 drawn in front")
+        XCTAssertFalse(app.descendants(matching: .any)["side-view"].exists)
     }
 
     /// A small camp, drawn with nothing but a finger, the way someone who has never used 3D would:

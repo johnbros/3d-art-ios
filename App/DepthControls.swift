@@ -17,7 +17,9 @@ struct SideWindow: Equatable {
     init(_ view: SideView, finger: Vec2, seenFrom camera: OrbitCamera, before: SideWindow?, in viewport: Viewport) {
         self.view = view
         let r = Self.diameter / 2, width = CGFloat(viewport.size.x)
-        let y = CGFloat(viewport.topInset) + r + 4, left = 16 + r, right = width - 16 - r
+        let y = CGFloat(viewport.topInset) + r + 4, right = width - 16 - r
+        // Room for the eye beside it.
+        let left = 42 + r
         func isClear(_ x: CGFloat) -> Bool { hypot(CGFloat(finger.x) - x, CGFloat(finger.y) - y) > r + 34 }
         if let before, isClear(before.center.x) {
             center = CGPoint(x: before.center.x, y: y)
@@ -65,14 +67,14 @@ struct SideWindowFrame: View {
                     .frame(width: 28, height: 28)
                     .background(.black.opacity(0.75), in: .circle)
                     .overlay { Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1.5) }
-                    .position(x: window.center.x + window.toViewer.dx * r, y: window.center.y + window.toViewer.dy * r)
+                    .position(x: window.center.x + window.toViewer.dx * (r + 14), y: window.center.y + window.toViewer.dy * (r + 14))
                 Text("From the side")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(.black.opacity(0.75), in: .capsule)
-                    .position(x: window.center.x, y: window.center.y + r - 2)
+                    .position(x: window.center.x, y: window.center.y + r + 15)
             }
             .transition(.opacity)
             .accessibilityElement(children: .ignore)
@@ -108,6 +110,13 @@ struct SideWindowFrame: View {
 /// A dot on the spot that the depth bar moves, once the finger has let go of it.
 struct SpotMark: View {
     let studio: Studio
+    /// What was just drawn is marked for a moment only, since the next line may well go right there.
+    @State private var isFresh = true
+
+    private struct Mark: Equatable {
+        var count: Int
+        var isNext: Bool
+    }
 
     var body: some View {
         if let spot = studio.steeredSpot {
@@ -116,8 +125,14 @@ struct SpotMark: View {
                 .overlay { Circle().strokeBorder(.white, lineWidth: 1.5) }
                 .shadow(color: .black.opacity(0.5), radius: 3)
                 .frame(width: 13, height: 13)
+                .opacity(isFresh || studio.mode != .draw || studio.sideWindow != nil ? 1 : 0)
                 .position(spot)
                 .accessibilityHidden(true)
+                .task(id: Mark(count: studio.markCount, isNext: studio.steersNext)) {
+                    isFresh = true
+                    try? await Task.sleep(for: .seconds(2.5))
+                    if !Task.isCancelled { withAnimation(.easeOut) { isFresh = false } }
+                }
         }
     }
 }
@@ -141,20 +156,22 @@ struct DepthBar: View {
     /// Whether it moves the last line, or only where the next one goes.
     private var target: some View {
         HStack(spacing: 0) {
-            choice("Last", isOn: studio.hasLastMark, isChosen: !studio.steersNext) { studio.steersNext = false }
-            choice("Next", isOn: true, isChosen: studio.steersNext) { studio.steersNext = true }
+            choice("Last", studio.isLastPuff ? "puff" : "line", isOn: studio.hasLastMark, isChosen: !studio.steersNext) { studio.steersNext = false }
+            choice("Next", studio.pen == .puff ? "puff" : "line", isOn: true, isChosen: studio.steersNext, studio.aimNext)
         }
         .padding(.horizontal, 4)
         .frame(height: 46)
         .glassEffect(.panel.interactive(), in: .capsule)
     }
 
-    private func choice(_ title: String, isOn: Bool, isChosen: Bool, _ act: @escaping () -> Void) -> some View {
+    private func choice(_ title: String, _ what: String, isOn: Bool, isChosen: Bool, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
+            Text("\(title)\n\(what)")
+                .font(.system(size: 11.5, weight: .semibold))
+                .multilineTextAlignment(.center)
+                .lineSpacing(-1)
                 .foregroundStyle(isChosen ? AnyShapeStyle(.orange) : AnyShapeStyle(.white.opacity(isOn ? 0.8 : 0.3)))
-                .frame(width: 46, height: 38)
+                .frame(width: 46, height: 40)
                 .background { if isChosen { Capsule().fill(.white.opacity(0.13)) } }
                 .contentShape(.rect)
         }
@@ -167,13 +184,13 @@ struct DepthBar: View {
 
     private var wheel: some View {
         HStack(spacing: 10) {
-            Text("Nearer")
+            HStack(spacing: 4) { arrow("chevron.compact.left"); Text("Nearer") }
             ticks
-            Text("Farther")
+            HStack(spacing: 4) { Text("Farther"); arrow("chevron.compact.right") }
         }
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(.white.opacity(0.9))
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 13)
         .frame(height: 46)
         .contentShape(.capsule)
         .glassEffect(.panel.interactive(), in: .capsule)
@@ -204,6 +221,10 @@ struct DepthBar: View {
         }
     }
 
+    private func arrow(_ name: String) -> some View {
+        Image(systemName: name).foregroundStyle(.white.opacity(0.6))
+    }
+
     private var ticks: some View {
         SwiftUI.Canvas { context, size in
             let gap: CGFloat = 12, middle = size.width / 2
@@ -220,6 +241,10 @@ struct DepthBar: View {
                     style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 x += gap
             }
+            // Stays put, so the ticks can be seen to roll by.
+            context.fill(
+                Path(roundedRect: CGRect(x: middle - 2, y: size.height * 0.16, width: 4, height: size.height * 0.68), cornerRadius: 2),
+                with: .color(.white))
         }
     }
 }

@@ -139,6 +139,8 @@ public struct SideView: Equatable, Sendable {
 
 /// What the side view needs to keep between frames.
 struct SideWatch {
+    /// Where it was looked at from when it was set up.
+    var camera: OrbitCamera
     var center: Vec3
     /// How much of the scene it shows, from its middle to its edge.
     var radius: Float
@@ -214,7 +216,31 @@ extension SculptSession {
             wantsNext = newValue
         }
     }
+    public var isLastPuff: Bool { if case .puff = markSteering?.what ?? lastMark?.what { true } else { false } }
     public var hasLastMark: Bool { lastMark?.revision == document.revision || markSteering?.what != nil }
+
+    /// Whether the next line's place was chosen on purpose, and is shown until something is drawn.
+    public var showsNext: Bool {
+        mode == .draw && pen != .erase && sheet == nil && wantsNext && markSteering?.what == nil && (line?.places.count ?? 0) <= 3
+    }
+    /// Whether the next line would start out of sight behind something.
+    public var isNextHidden: Bool {
+        guard showsNext, !linesStick, let next = depthInQuestion?.tip, let hit = paper(under: viewport.center) else { return false }
+        return (next - hit.position).dot(camera.back) < 0
+    }
+
+    /// The middle of what the depth bar would move, or where the last pull got to.
+    public var steeredPlace: Vec3? {
+        if mode == .sculpt { return lastPulled }
+        guard canSteer, sheet == nil, line == nil else { return nil }
+        if showsNext { return depthInQuestion?.tip }
+        guard hasLastMark else { return nil }
+        switch markSteering?.what ?? lastMark?.what {
+        case .line(let line): return line.points.count == 2 ? line.center : line.points.isEmpty ? nil : line.points[line.points.count / 2].position
+        case .puff(let id): return document.scene[id]?.transform.position
+        case nil: return nil
+        }
+    }
 
     /// What the line under the finger goes by, once it is more than a dot.
     public var lineFooting: LineFooting? {
@@ -251,7 +277,8 @@ extension SculptSession {
             let now = depthOfNext
             drawDepth = now - Pane(through: now, facing: camera).normal * size(at: now)
             // What was set on purpose counts more than whatever happens to be under the finger.
-            linesStick = false
+            if linesStick { linesStick = false }
+            wantsNext = true
         }
     }
 
@@ -328,20 +355,22 @@ extension SculptSession {
         if let line, line.pen != .erase, line.places.count > 3, !line.followsSurface, sheet == nil {
             return (nil, line.places.last!.position, line.pane)
         }
-        guard let markSteering else { return nil }
-        let spot: Vec3 = switch markSteering.what {
+        guard markSteering != nil || showsNext else { return nil }
+        let what = markSteering?.what
+        let spot: Vec3 = switch what {
         case .line(let line): line.center
         case .puff(let id): document.scene[id]?.transform.position ?? depthOfNext
         case nil: depthOfNext
         }
         let pane = Pane(through: spot, facing: camera)
         // Nothing is there yet, so the middle of the screen stands for where it will be.
-        let tip = markSteering.what == nil ? pane.meet(camera.ray(through: viewport.center, viewport)) ?? spot : spot
+        let tip = what == nil ? pane.meet(camera.ray(through: viewport.center, viewport)) ?? spot : spot
         return (nil, tip, pane)
     }
 
     /// The pane to show while something slides along it, with the place on it.
-    public var glass: (pane: Pane, tip: Vec3)? { depthInQuestion.map { ($0.pane, $0.tip) } }
+    /// It is wide when nothing but the pane shows where the next line goes.
+    public var glass: (pane: Pane, tip: Vec3, isWide: Bool)? { depthInQuestion.map { ($0.pane, $0.tip, showsNext) } }
 
     /// Call every frame. Returns whether there is still something to wait for.
     func watchFromTheSide(_ time: Double) -> Bool {
@@ -355,7 +384,10 @@ extension SculptSession {
             return sideView != nil
         }
         // Each time something is taken hold of, the window is set up once and then holds still.
-        if sideWatch == nil || sideWatch?.until != nil { sideWatch = setUp(around: now.start ?? now.tip) }
+        let isWaiting = markSteering == nil && showsNext
+        if sideWatch == nil || sideWatch?.until != nil || isWaiting && sideWatch?.camera != camera {
+            sideWatch = setUp(around: now.start ?? now.tip)
+        }
         guard var watch = sideWatch else { return false }
         watch.radius = max(watch.radius, (now.tip - watch.center).length * 1.2)
         sideWatch = watch
@@ -363,8 +395,10 @@ extension SculptSession {
         side.distance = clamp(
             watch.radius / tan(OrbitCamera.fieldOfView / 2), OrbitCamera.distanceRange.lowerBound,
             OrbitCamera.distanceRange.upperBound)
+        let before = sideView
         sideView = SideView(camera: side, start: now.start, tip: now.tip, pane: now.pane, hidden: watch.hidden)
-        return true
+        // While it only waits for a line, nothing moves.
+        return !isWaiting || sideView != before
     }
 
     private func setUp(around spot: Vec3) -> SideWatch {
@@ -383,6 +417,6 @@ extension SculptSession {
             let nearest = box.center.dot(toSide) - abs(box.size.x * toSide.x) / 2 - abs(box.size.z * toSide.z) / 2
             return nearest > spot.dot(toSide) + radius * 0.02
         }
-        return SideWatch(center: isWhole ? box.center : spot, radius: radius, hidden: Set(blocking.map(\.id)))
+        return SideWatch(camera: camera, center: isWhole ? box.center : spot, radius: radius, hidden: Set(blocking.map(\.id)))
     }
 }

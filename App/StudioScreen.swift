@@ -395,7 +395,13 @@ struct StudioScreen: View {
 
     /// What a line under the finger goes by.
     private var footingText: String? {
-        switch studio.lineFooting {
+        if studio.showsNext {
+            if studio.isNextHidden { return "The next line goes behind this. Slide to Nearer to bring it out." }
+            return studio.linesStick
+                ? "In empty space, the next line goes on this sheet"
+                : "The next line goes on this sheet. Tap Stick to draw on things again."
+        }
+        return switch studio.lineFooting {
         case .air: "In the air"
         case .line: "In line with what you drew"
         case .ground: "Standing on the floor"
