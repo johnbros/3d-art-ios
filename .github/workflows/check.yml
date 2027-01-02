@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: ${{ fromJSON(inputs.only || '["SculptingUITests", "ShapesUITests", "BlenderUITests", "DrawingUITests", "DetailUITests", "PaintingUITests", "StagingUITests", "AnimatingUITests", "PieceUITests", "MenusUITests"]') }}
+        tests: ${{ fromJSON(inputs.only || '["SculptingUITests", "ShapesUITests", "BlenderUITests", "DrawingUITests", "DetailUITests", "PaintingUITests", "StagingUITests", "PieceUITests", "MenusUITests"]') }}
     timeout-minutes: ${{ matrix.tests == 'PieceUITests' && 120 || 30 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app
@@ -89,7 +89,7 @@ jobs:
             -only-testing:Art3DUITests/${{ matrix.tests }}
       # The model the app made to send, opened by the Mac's own preview and USD's checker.
       - name: Check the model file
-        if: matrix.tests == 'ShapesUITests' || matrix.tests == 'PaintingUITests' || matrix.tests == 'AnimatingUITests'
+        if: matrix.tests == 'ShapesUITests' || matrix.tests == 'PaintingUITests'
         timeout-minutes: 9
         run: |
           data=$(xcrun simctl get_app_container 'iPhone 18 Pro' app.art3d.dev data)

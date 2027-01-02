@@ -9,17 +9,6 @@ struct PackedVertex {
     packed_uchar4 surface;  // roughness, metallic, mask, clearness
 };
 
-// The bones that move a point, and how much each counts. Must match BoneSkin.Weights.
-struct BoneWeights {
-    uchar4 bones;
-    ushort4 shares;  // adding up to 65535
-};
-
-// Which way those shares grow. Must match BoneSkin.Slopes.
-struct BoneSlopes {
-    half4 x, y, z;
-};
-
 // Must match the structs of the same names in Renderer.swift.
 struct FrameUniforms {
     float4x4 clipFromWorld;
@@ -61,46 +50,6 @@ struct RingUniforms {
     float4 thickness;  // x: share of the radius
 };
 
-// MARK: Bones
-
-// Where the bones take a point, or the point as it is when it has none.
-static float4x4 bend(
-    uint id, device const BoneWeights *weights, constant float4x4 *bones, constant uint &boneCount)
-{
-    if (boneCount == 0) { return float4x4(1); }
-    device const BoneWeights &w = weights[id];
-    float4x4 sum = float4x4(0);
-    for (int i = 0; i < 4; ++i) {
-        float share = float(w.shares[i]) / 65535;
-        if (share > 0) { sum += bones[min(uint(w.bones[i]), boneCount - 1)] * share; }
-    }
-    return sum;
-}
-
-// Which way the surface faces once it is bent. Turning the old direction along isn't enough where
-// one bone gives way to the next: the surface is stretched there too. So two ways along the
-// surface are followed, and it faces straight out of both. Same as BoneSkin.turn.
-static float3 turned(
-    float3 n, float3 p, float4x4 bent, uint id, device const BoneWeights *weights, constant float4x4 *bones,
-    constant uint &boneCount, device const BoneSlopes *slopes)
-{
-    if (boneCount == 0) { return n; }
-    float3 a = normalize(cross(n, abs(n.x) < 0.6 ? float3(1, 0, 0) : float3(0, 1, 0))), b = cross(n, a);
-    float3 alongA = (bent * float4(a, 0)).xyz, alongB = (bent * float4(b, 0)).xyz, moved = (bent * float4(p, 1)).xyz;
-    device const BoneWeights &w = weights[id];
-    device const BoneSlopes &s = slopes[id];
-    for (int i = 0; i < 4; ++i) {
-        if (w.shares[i] == 0) { continue; }
-        float3 slope = float3(s.x[i], s.y[i], s.z[i]);
-        float3 away = (bones[min(uint(w.bones[i]), boneCount - 1)] * float4(p, 1)).xyz - moved;
-        alongA += away * dot(slope, a);
-        alongB += away * dot(slope, b);
-    }
-    float3 out = cross(alongA, alongB);
-    float size = length(out);
-    return size > 1e-9 ? out / size : n;
-}
-
 // MARK: Model
 
 struct ModelPoint {
@@ -114,21 +63,16 @@ struct ModelPoint {
 vertex ModelPoint modelVertex(
     uint id [[vertex_id]],
     device const PackedVertex *points [[buffer(0)]],
-    constant FrameUniforms &frame [[buffer(1)]],
-    device const BoneWeights *weights [[buffer(2)]],
-    constant float4x4 *bones [[buffer(3)]],
-    constant uint &boneCount [[buffer(4)]],
-    device const BoneSlopes *slopes [[buffer(5)]])
+    constant FrameUniforms &frame [[buffer(1)]])
 {
     device const PackedVertex &p = points[id];
-    float4x4 bent = bend(id, weights, bones, boneCount);
-    float4 world = frame.worldFromObject * (bent * float4(float3(p.position), 1));
+    float4 world = frame.worldFromObject * float4(float3(p.position), 1);
     float3 srgb = float3(uchar3(p.color[0], p.color[1], p.color[2])) / 255;
     ModelPoint out;
     out.position = frame.clipFromWorld * world;
     out.world = world.xyz;
     float3 normal = float3(short3(p.normal[0], p.normal[1], p.normal[2])) / 32767;
-    out.normal = (frame.worldNormalFromObject * float4(turned(normal, float3(p.position), bent, id, weights, bones, boneCount, slopes), 0)).xyz;
+    out.normal = (frame.worldNormalFromObject * float4(normal, 0)).xyz;
     out.color = pow(srgb, 2.2);
     out.surface = float4(uchar4(p.surface)) / 255;
     return out;
@@ -151,13 +95,10 @@ fragment void shadowFragment(ShadowPoint in [[stage_in]])
 vertex ShadowPoint sunVertex(
     uint id [[vertex_id]],
     device const PackedVertex *points [[buffer(0)]],
-    constant FrameUniforms &frame [[buffer(1)]],
-    device const BoneWeights *weights [[buffer(2)]],
-    constant float4x4 *bones [[buffer(3)]],
-    constant uint &boneCount [[buffer(4)]])
+    constant FrameUniforms &frame [[buffer(1)]])
 {
     ShadowPoint out;
-    out.position = frame.sunFromWorld * (frame.worldFromObject * (bend(id, weights, bones, boneCount) * float4(float3(points[id].position), 1)));
+    out.position = frame.sunFromWorld * (frame.worldFromObject * float4(float3(points[id].position), 1));
     out.clearness = float(points[id].surface[3]) / 255;
     return out;
 }
@@ -195,13 +136,10 @@ static float sunlight(float3 world, float3 normal, constant FrameUniforms &frame
 vertex ShadowPoint lampVertex(
     uint id [[vertex_id]],
     device const PackedVertex *points [[buffer(0)]],
-    constant float4x4 &clipFromObject [[buffer(1)]],
-    device const BoneWeights *weights [[buffer(2)]],
-    constant float4x4 *bones [[buffer(3)]],
-    constant uint &boneCount [[buffer(4)]])
+    constant float4x4 &clipFromObject [[buffer(1)]])
 {
     ShadowPoint out;
-    out.position = clipFromObject * (bend(id, weights, bones, boneCount) * float4(float3(points[id].position), 1));
+    out.position = clipFromObject * float4(float3(points[id].position), 1);
     out.clearness = float(points[id].surface[3]) / 255;
     return out;
 }
@@ -349,17 +287,11 @@ fragment float4 modelFragment(
 vertex float4 outlineVertex(
     uint id [[vertex_id]],
     device const PackedVertex *points [[buffer(0)]],
-    constant FrameUniforms &frame [[buffer(1)]],
-    device const BoneWeights *weights [[buffer(2)]],
-    constant float4x4 *bones [[buffer(3)]],
-    constant uint &boneCount [[buffer(4)]],
-    device const BoneSlopes *slopes [[buffer(5)]])
+    constant FrameUniforms &frame [[buffer(1)]])
 {
     device const PackedVertex &p = points[id];
-    float4x4 bent = bend(id, weights, bones, boneCount);
-    float4 place = frame.clipFromWorld * (frame.worldFromObject * (bent * float4(float3(p.position), 1)));
+    float4 place = frame.clipFromWorld * (frame.worldFromObject * float4(float3(p.position), 1));
     float3 normal = float3(short3(p.normal[0], p.normal[1], p.normal[2])) / 32767;
-    normal = turned(normal, float3(p.position), bent, id, weights, bones, boneCount, slopes);
     float2 out = (frame.clipFromWorld * float4((frame.worldNormalFromObject * float4(normal, 0)).xyz, 0)).xy;
     out *= frame.look.zw;
     float size = length(out);

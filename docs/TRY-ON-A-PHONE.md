@@ -17,9 +17,4 @@ on a real iPhone can judge. Cross one out once it has been tried.
 - **Finished pictures:** how long does one take, and does the phone get hot?
 - **Blender:** AirDrop a piece to a computer, change it there, and bring it back. Then open one made on
   the computer: does it ask where to go, and is it there afterwards?
-- **Bones:** is a dot easy to catch with a finger when several are close together?
-- **Motion in Messages:** does a model with a move in it play when someone opens it?
-- **A long session:** work for an hour or two with no connection and no charger. How much battery
-  did it use, does the phone stay comfortable, and does anything get slower along the way?
-- **Losing nothing:** while sculpting, close the app from the app switcher and open it again. Is
-  the last stroke there?
+- **Heat and battery:** does the phone stay comfortable after twenty minutes?

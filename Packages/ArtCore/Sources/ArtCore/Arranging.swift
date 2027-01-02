@@ -86,7 +86,7 @@ extension SculptSession {
                 return
             }
             guard var object = activeObject, object.mirrors != newValue else { return }
-            var changes: [ArtDocument.Change] = [], flips = false
+            var changes: [ArtDocument.Change] = []
             // Keep the one that was touched.
             if !newValue, isOnTwin, document.scene.isPair(activeID), let mesh {
                 if case .drawing(var drawing) = object.content {
@@ -98,13 +98,14 @@ extension SculptSession {
                     object.content = .drawing(drawing)
                 }
                 // A mirrored turn can't be made by turning alone, so the points are mirrored too.
-                flips = true
+                let t = object.transform
+                object.transform.position.x = -t.position.x
+                object.transform.rotation = Quat(x: t.rotation.x, y: -t.rotation.y, z: -t.rotation.z, w: t.rotation.w)
                 changes.append(.mesh(activeID, SculptMesh(mesh.makeMesh().transformed(by: .mirrorX))))
             }
             object.mirrors = newValue
             var scene = document.scene
             scene[activeID] = object
-            if flips { scene.swapSides(of: activeID) }
             document.perform(.group(changes + [.scene(scene)]))
             isOnTwin = false
         }
@@ -158,13 +159,11 @@ extension SculptSession {
     }
 
     /// Lamps are round and shine every way, so moving is all there is to do.
-    private var toolInUse: MoveTool {
-        activeObject?.light != nil ? .move : mode == .animate ? animateTool.moveTool ?? .move : tool
-    }
+    private var toolInUse: MoveTool { activeObject?.light != nil ? .move : tool }
 
     /// The handles to draw, and to catch fingers with.
     public var handles: [Handle] {
-        guard mode == .shapes || lamp != nil || mode == .animate && animateTool.moveTool != nil && !isPlaying, isPicked, !isKeptStill, joining == nil, let mesh, viewport.size != .zero,
+        guard mode == .shapes || lamp != nil, isPicked, !isKeptStill, joining == nil, let mesh, viewport.size != .zero,
             camera.project(pivot, viewport) != nil
         else { return [] }
         let matrix = activeMatrix, middle = pivot
@@ -272,7 +271,7 @@ extension SculptSession {
         moveStart = finger
         let held = handle(at: finger)
         if held == nil {
-            guard let hit = shownHit(finger) else { return }
+            guard let hit = sceneHit(finger) else { return }
             activeID = hit.object
             isOnTwin = hit.isTwin
             isPicked = true
@@ -347,7 +346,6 @@ extension SculptSession {
         move = m
         var scene = m.before
         scene[m.object]?.transform = next
-        if mode == .animate { writeDown(m.object, in: &scene, since: m.before) }
         document.preview(scene)
         // Crossing the middle swaps which side is the twin's, but not what is in hand.
         isOnTwin = m.isTwin && scene.isPair(m.object)
@@ -358,9 +356,9 @@ extension SculptSession {
         move = nil
         moveStart = nil
         measure = nil
-        if mode == .animate { keepPose(m.object, since: m.before) } else { document.keepPreview(since: m.before) }
+        document.keepPreview(since: m.before)
         // Let go of something half behind the controls, and the view backs up to show it.
-        if mode != .animate, document.scene.floor == nil, document.scene != m.before, isCovered(m.object) { frameAll(animated: true) }
+        if document.scene.floor == nil, document.scene != m.before, isCovered(m.object) { frameAll(animated: true) }
         if document.scene != m.before { practiced.insert(.moveShape) }
     }
 
@@ -454,10 +452,8 @@ extension SculptSession {
     /// The middle plane holds on to a mirrored shape that comes near it.
     private func centerIfClose(_ t: inout Transform, _ m: inout LiveMove) {
         guard m.before[m.object]?.mirrors == true else { return }
-        // An arrow is for small, careful moves, so it is held only when nearly there. And what
-        // steps aside for a moment doesn't get a twin by that.
-        let isLater = mode == .animate && !m.before.isPair(m.object) && time > Motion.Track.close
-        let slack = m.handle != nil || isLater ? 9 * camera.worldPerPoint(at: m.pivot, viewport)
+        // An arrow is for small, careful moves, so it is held only when nearly there.
+        let slack = m.handle != nil ? 9 * camera.worldPerPoint(at: m.pivot, viewport)
             : middleSlack(m.object, t, at: m.pivot)
         let isClose = abs(t.position.x) < slack
         if isClose { t.position.x = 0 }
@@ -512,7 +508,7 @@ extension SculptSession {
         func offset(_ q: Quat) -> Vec3 {
             q.rotate((document.meshes[m.object]?.bounds.center ?? .zero) * m.start.scale)
         }
-        if sticks, mode != .animate, activeObject?.light == nil, let rest = restingPlace(under: point, half, &m) {
+        if sticks, activeObject?.light == nil, let rest = restingPlace(under: point, half, &m) {
             var position = rest.position, normal = rest.normal
             if m.isTwin { position = position.mirroredX; normal = normal.mirroredX }
             if m.before[m.object]?.mirrors == true {
@@ -849,19 +845,12 @@ extension SculptSession {
     /// Swaps in the newest version of every object copied from a piece. Each stays where it
     /// stands, turned and sized as it was.
     public func update(from piece: UUID, changed: Date, with mesh: () -> SculptMesh) {
-        changingAtRest { updateAtRest(from: piece, changed: changed, with: mesh) }
-    }
-
-    private func updateAtRest(from piece: UUID, changed: Date, with mesh: () -> SculptMesh) {
+        finishTouch()
         var scene = document.scene, changes: [ArtDocument.Change] = []
         for object in scene.objects where object.source == piece {
             let new = mesh()
             var t = object.transform
-            if let stretch = object.stretch {
-                // The new points aren't stretched, so the object is again, bones and all.
-                scene.movePoints(of: object.id, by: .one / stretch)
-                t = scene[object.id]!.transform
-            }
+            if let stretch = object.stretch { t.scale = t.scale * stretch }
             // In a place, its feet stay where they were.
             if scene.floor != nil {
                 let low = t.matrix.transformPoint(new.bounds.center).y
@@ -891,14 +880,12 @@ extension SculptSession {
         object.source = original.source
         object.sourceChanged = original.sourceChanged
         object.stretch = original.stretch
-        object.skeleton = original.skeleton
         let size = mesh.bounds.transformed(by: original.transform.matrix).size
         object.transform.position += document.scene.floor != nil
             ? Vec3(size.x * 1.1, 0, 0) : original.mirrors && !document.scene.isPair(id)
             ? Vec3(0, size.y * 0.6, 0) : Vec3(0, 0, size.z * 0.6)
         var scene = document.scene
         scene.objects.append(object)
-        if let track = scene.motion[id] { scene.motion[object.id] = .init(object: object.id, keys: track.keys, pace: track.pace) }
         document.perform(.group([.mesh(object.id, mesh), .scene(scene)]))
         activeID = object.id
         isPicked = true
@@ -1000,7 +987,7 @@ extension SculptSession {
             revision: document.revision)
     }
 
-    func isAlikeOnBothSides(_ id: ObjectID) -> Bool {
+    private func isAlikeOnBothSides(_ id: ObjectID) -> Bool {
         guard let object = document.scene[id] else { return false }
         if case .drawing(let drawing) = object.content { return drawing.lines.allSatisfy(\.isMirrored) }
         return object.mirrors
@@ -1014,17 +1001,10 @@ extension SculptSession {
         guard plan.revision == document.revision, let first = document.scene[plan.objects[0]] else { return false }
         // The new shape is already where it belongs, so its origin is the middle of the world
         // and it stays its own twin.
-        var object = SceneObject(
+        let object = SceneObject(
             name: first.name,
             mirrors: document.scene.floor == nil && plan.objects.allSatisfy(isAlikeOnBothSides), content: .mesh)
         var scene = document.scene
-        let carried = carriedOver(plan.objects, orFrom: first.id)
-        object.skeleton = carried?.skeleton
-        scene.motion.tracks.removeAll { plan.objects.contains($0.object) }
-        if var track = carried?.track {
-            track.object = object.id
-            scene.motion[object.id] = track
-        }
         let gone = Set(plan.objects)
         let place = scene.objects.firstIndex { gone.contains($0.id) } ?? scene.objects.count
         scene.objects.removeAll { gone.contains($0.id) }
