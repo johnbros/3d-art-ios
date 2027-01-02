@@ -50,6 +50,15 @@ final class Studio {
     /// What is about to be sent, and what is being looked at in the room.
     var outgoing: Outgoing?
     var preview: URL?
+    /// A picture that was just made of a scene.
+    var finished: Finished?
+
+    struct Finished: Identifiable {
+        let id = UUID()
+        var image: CGImage
+        var url: URL
+    }
+
     var showsGallery = false
     /// Choosing something already made, to put in this piece.
     var isChoosingPiece = false
@@ -130,6 +139,48 @@ final class Studio {
     }
     @ObservationIgnored private var explainedPaints: Set<PaintTool> = [.brush]
     private(set) var finish = Finish.clay
+
+    // Making things move.
+    var animateTool = AnimateTool.move {
+        didSet {
+            guard animateTool != oldValue else { return }
+            if session.animateTool != animateTool { session.animateTool = animateTool }
+            if mode == .animate, explainedMoves.insert(animateTool).inserted, let text = animateTool.explanation { tell(text, for: 4) }
+            refresh()
+            wake()
+        }
+    }
+    @ObservationIgnored private var explainedMoves: Set<AnimateTool> = []
+    @ObservationIgnored private var hasExplainedPoses = false
+    @ObservationIgnored private var hasExplainedBending = false
+    private(set) var time = 0.0
+    private(set) var duration = 2.0
+    private(set) var isPlaying = false
+    private(set) var keyTimes: [Double] = []
+    private(set) var hasPoseHere = false
+    private(set) var hasMotion = false
+    private(set) var jumpsAtTheEnd = false
+    private(set) var hasBones = false
+    private(set) var isBonePicked = false
+    private(set) var boneLines: [BoneLine] = []
+    /// How many shapes would have to become one to give them bones, while that is being asked.
+    var gathering: Int?
+    private(set) var gatheringLosesMotion = false
+    @ObservationIgnored private var isSkinning = false
+
+    // Setting up a picture.
+    private(set) var look = Look()
+    private(set) var lamp: Light?
+    private(set) var shots: [Shot] = []
+    private(set) var viewYaw: Float = 0
+    /// How big the scene is, to know what bright means for a lamp in it.
+    var size: Float {
+        let box = session.sceneBounds
+        return box.isEmpty ? 2 : max(box.radius, 0.1)
+    }
+    var pictureShape = PictureShape.tall
+    /// How far along a finished picture is, while one is being made.
+    private(set) var pictureProgress: Double?
     var sticks = true {
         didSet {
             session.sticks = sticks
@@ -159,9 +210,10 @@ final class Studio {
     /// Set by the canvas: starts drawing again after a rest.
     @ObservationIgnored var wake: () -> Void = {}
 
-    /// Set by the canvas: makes a finished picture of the piece.
     @ObservationIgnored private var receiving: Task<Void, Never>?
+    /// Set by the canvas: makes a finished picture of the piece.
     @ObservationIgnored var takePicture: (_ width: Int, _ height: Int) -> CGImage? = { _, _ in nil }
+    @ObservationIgnored var finishPicture: (PictureShape, (Double) -> Void) async -> CGImage? = { _, _ in nil }
     @ObservationIgnored var takeVideoPicture: (_ side: Int, _ moment: Float) -> CGImage? = { _, _ in nil }
 
     let library: Library
@@ -284,6 +336,7 @@ final class Studio {
 
     func showGallery() {
         session.finishTouch()
+        if session.isPlaying { togglePlay() }
         updatePicture()
         showsGallery = true
     }
@@ -358,9 +411,7 @@ final class Studio {
     /// Everything in a saved piece as one mesh, as many times as asked. None when it is empty.
     @concurrent nonisolated private static func gather(_ folder: URL, copies: Int = 1) async throws -> [SculptMesh] {
         guard let loaded = try await ArtStore(folder: folder).load() else { return [] }
-        let parts = USDWriter.parts(of: ArtDocument(scene: loaded.scene, meshes: loaded.meshes))
-        guard !parts.isEmpty else { return [] }
-        let mesh = USDWriter.gathered(parts)
+        guard let mesh = USDWriter.gatheredAsPosed(ArtDocument(scene: loaded.scene, meshes: loaded.meshes)) else { return [] }
         return (0..<copies).map { _ in SculptMesh(mesh) }
     }
 
@@ -446,7 +497,7 @@ final class Studio {
         update(\.isStroking, session.isStroking || session.isDrawing)
         update(\.triangleCount, session.mesh?.triangleCount ?? 0)
         update(\.bubble, makeBubble())
-        update(\.hasArt, !session.document.meshes.isEmpty)
+        update(\.hasArt, session.document.scene.objects.contains { $0.light == nil && session.document.meshes[$0.id] != nil })
         update(\.hasSketch, session.hasSketch)
         // Only asked for while it shows, since it looks at every point.
         if kind == .protect || hidesProtected, !session.isStroking {
@@ -455,6 +506,32 @@ final class Studio {
             if hidesProtected, !hasProtection { hidesProtected = false }
         }
         update(\.hiddenCount, session.hiddenCount)
+        update(\.look, session.look)
+        update(\.lamp, session.lamp)
+        update(\.shots, session.document.scene.shots)
+        if mode == .scene { update(\.viewYaw, session.camera.yaw) }
+        if mode == .animate || isPlaying {
+            update(\.time, session.time)
+            update(\.duration, session.motion.duration)
+            update(\.isPlaying, session.isPlaying)
+            update(\.keyTimes, session.keyTimes)
+            update(\.hasPoseHere, session.hasPoseHere)
+            update(\.hasMotion, session.motion.moves)
+            update(\.jumpsAtTheEnd, session.jumpsAtTheEnd)
+            update(\.hasBones, session.activeObject?.skeleton != nil)
+            update(\.isBonePicked, session.pickedBone != nil)
+            if animateTool != session.animateTool { animateTool = session.animateTool }
+            if !hasExplainedPoses, session.keyTimes.count == 2, session.practiced.contains(.secondPose), !session.isMoving {
+                hasExplainedPoses = true
+                tell("Now it goes from one dot to the other. Tap Play.", for: 5)
+            }
+            if !hasExplainedBending, session.practiced.contains(.bend), session.keyTimes.count == 1, !session.isStroking, !session.isMoving {
+                hasExplainedBending = true
+                tell("Bent, and kept in a dot. Go to another time and bend it again to make it move.", for: 6)
+            }
+        }
+        update(\.boneLines, session.boneLines)
+        if mode == .animate || mode == .scene { bendInBackground() }
         update(\.hasSheet, session.sheet != nil)
         if !isWorking, let plan = session.takePuff() { fill(plan) }
         update(\.isPicked, session.isPicked)
@@ -473,9 +550,11 @@ final class Studio {
             object.source.map { Source(id: $0, changed: object.sourceChanged ?? .distantPast) }
         })
         // The first time one shape turns into two, say why.
-        if !hasExplainedTwins, mode == .shapes, !session.isMoving, session.canUndo, session.document.scene.isPair(session.activeID) {
+        if !hasExplainedTwins, mode == .shapes || mode == .animate, !session.isMoving, session.canUndo, session.document.scene.isPair(session.activeID) {
             hasExplainedTwins = true
-            tell("Mirror made one for the other side too. Tap Mirror for just one.", for: 5)
+            tell(mode == .animate
+                ? "Mirror made one for the other side too. For just one, tap Mirror in Shapes."
+                : "Mirror made one for the other side too. Tap Mirror for just one.", for: 5)
         }
         update(\.measure, session.measure)
         update(\.snapCount, session.snapCount)
@@ -483,7 +562,7 @@ final class Studio {
         update(\.handles, session.isMoving && session.heldHandle == nil ? [] : session.handles)
         if mode != session.mode { mode = session.mode }
         if tool != session.tool { tool = session.tool }
-        for skill in session.practiced { learn(Lesson(skill)) }
+        for skill in session.practiced { if let lesson = Lesson(skill) { learn(lesson) } }
         if session.document.revision != seenRevision {
             seenRevision = session.document.revision
             if isOpen { scheduleSave() }
@@ -550,6 +629,8 @@ final class Studio {
         guard lessons.allSatisfy(learned.contains) else { return }
         switch mode {
         case .sculpt: tell("Those are the basics. Tap Shapes below to add arms, ears or a hat.", for: 7)
+        case .animate: tell("Those are the basics. Send gives friends the moving model, or a video.", for: 6)
+        case .scene: tell("Those are the basics. Tap Angles to keep an angle you like.", for: 5)
         case .paint: tell("Those are the basics. Fill colors a whole shape with one tap.", for: 5)
         case .draw: tell("Those are the basics. Tap Make clay when you want to sculpt what you drew.", for: 6)
         case .shapes: tell("Those are the basics. Tap Sculpt below to shape what you built.", for: 6)
@@ -725,9 +806,12 @@ final class Studio {
 
     private func makeModel(then use: @escaping (URL) -> Void) {
         session.finishTouch()
-        let parts = USDWriter.parts(of: session.document), title = library.title(of: pieceID)
-        guard !parts.isEmpty else { return tell("There is nothing to send yet.") }
+        guard hasArt else { return tell("There is nothing to send yet.") }
+        let title = title
         work {
+            let skins = await self.finishedSkins()
+            let parts = USDWriter.parts(of: self.session.document, skins: skins)
+            guard !parts.isEmpty else { return self.tell("There is nothing to send yet.") }
             do { use(try await Sending.model(parts, title: title)) } catch {
                 self.message = "The model couldn't be made: \(error.localizedDescription)"
             }
@@ -738,7 +822,8 @@ final class Studio {
     func fileForBlender() async -> URL? {
         session.finishTouch()
         let document = session.document
-        let objects = document.scene.objects.filter(\.isVisible).compactMap { object in
+        // As it was made, whatever moment is being shown.
+        let objects = document.scene.atRest.objects.filter { $0.isVisible && $0.light == nil }.compactMap { object in
             document.meshes[object.id].map { (object: object, mesh: $0.snapshot()) }
         }
         do {
@@ -799,6 +884,8 @@ final class Studio {
         guard isOpen, pieceID == arrived.piece else { return }
         // Something else may have started meanwhile.
         while isWorking { await working?.value }
+        // What is posed or playing has to stand where it was made.
+        if mode == .animate || mode == .scene { mode = .shapes }
         session.finishTouch()
         let document = session.document, revision = document.revision
         work {
@@ -881,9 +968,13 @@ final class Studio {
 
     func sendPicture() {
         session.finishTouch()
-        guard let image = takePicture(1500, 1500) else { return tell("There is nothing to send yet.") }
-        do { outgoing = Outgoing(url: try Sending.picture(image, title: library.title(of: pieceID))) } catch {
-            message = "The picture couldn't be made: \(error.localizedDescription)"
+        let title = title
+        work {
+            _ = await self.finishedSkins()
+            guard let image = self.takePicture(1500, 1500) else { return self.tell("There is nothing to send yet.") }
+            do { self.outgoing = Outgoing(url: try Sending.picture(image, title: title)) } catch {
+                self.message = "The picture couldn't be made: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -895,8 +986,14 @@ final class Studio {
         tell("Making a short video")
         work {
             do {
-                self.outgoing = Outgoing(url: try await Sending.video(title: title) {
-                    self.takeVideoPicture(Sending.videoSide, $0)
+                _ = await self.finishedSkins()
+                // What moves is shown a few times over, and always to its end.
+                let motion = self.session.motion, length = motion.duration
+                let seconds = !motion.moves ? 6 : max(1, (6 / length).rounded()) * length
+                self.outgoing = Outgoing(url: try await Sending.video(title: title, seconds: seconds) { moment in
+                    guard motion.moves else { return self.takeVideoPicture(Sending.videoSide, moment) }
+                    let t = (Double(moment) * seconds).truncatingRemainder(dividingBy: length)
+                    return self.session.showing(moment: t) { self.takeVideoPicture(Sending.videoSide, moment) }
                 })
             } catch { self.message = "The video couldn't be made: \(error.localizedDescription)" }
         }
@@ -950,6 +1047,130 @@ final class Studio {
 
     func showHidden() { command { $0.showHidden() } }
 
+    // MARK: Lights, views and finished pictures
+
+    func choose(_ sky: Sky) {
+        command { $0.choose(sky) }
+        learn(.sky)
+    }
+
+    func turnSun(by drag: CGSize) {
+        command { $0.turnSun(by: Vec2(Float(drag.width), Float(drag.height))) }
+        learn(.sun)
+    }
+
+    func setBrightness(_ v: Float) { command { $0.setBrightness(v) } }
+    func setLamp(_ change: (inout Light) -> Void) { command { $0.setLamp(change) } }
+    func finishAdjusting() { command { $0.finishAdjusting() } }
+
+    // MARK: Making things move
+
+    func setTime(_ t: Double) { command { $0.setTime(t) } }
+
+    func togglePlay() { command { $0.togglePlay() } }
+
+    func setDuration(_ seconds: Double) { command { $0.setDuration(seconds) } }
+
+    func addPose() {
+        guard command({ $0.addPose() }) else { return }
+        tell("It stays like this at this moment. Hold it again later to make it wait.", for: 4)
+    }
+
+    func removePose() { command { $0.removePose() } }
+
+    func endAsItBegan() { command { $0.endAsItBegan() } }
+
+    func clearMotion() { command { $0.clearMotion() } }
+
+    func removeBone() { command { $0.removeBone() } }
+
+    func add(_ move: ReadyMove) {
+        guard command({ $0.add(move) }) else { return }
+        if !learned.contains(.readyMove) { tell("\(move.title) put in these dots. Tap Pause to change one.", for: 5) }
+        learn(.readyMove)
+    }
+
+    /// Picks up a tool, unless bones would move only one of several shapes. Then it asks first.
+    func choose(_ tool: AnimateTool) {
+        if tool == .bones, session.needsGathering, let plan = session.planGather() {
+            gathering = plan.count
+            gatheringLosesMotion = session.gatheringLosesMotion
+        } else if tool == .pose, !hasBones {
+            tell("Only something with bones can bend. Tap Bones to put some in.", for: 4)
+        } else {
+            animateTool = tool
+        }
+    }
+
+    /// Makes everything one body as it is, and starts putting bones in it.
+    func gatherForBones() {
+        guard !isWorking, let plan = session.planGather() else { return }
+        work {
+            let mesh = await Self.build(plan)
+            if self.session.finishGather(plan, with: mesh) { self.animateTool = .bones }
+        }
+    }
+
+    /// Works out how bones move a shape as soon as either has changed, without holding up the
+    /// screen.
+    private func bendInBackground() {
+        guard !isSkinning, let plan = session.planSkin() else { return }
+        isSkinning = true
+        let session = session
+        Task {
+            session.finishSkin(plan, with: await Self.build(plan))
+            isSkinning = false
+            refresh()
+            wake()
+        }
+    }
+
+    /// How every shape with bones is moved by them, for sending.
+    private func finishedSkins() async -> [ObjectID: BoneSkin] {
+        let session = session
+        while let plan = session.planSkin() { session.finishSkin(plan, with: await Self.build(plan)) }
+        var skins: [ObjectID: BoneSkin] = [:]
+        for object in session.document.scene.objects { skins[object.id] = session.skin(of: object.id) }
+        return skins
+    }
+
+    func addLamp() {
+        var isAdded = false
+        guard command({ isAdded = $0.addLamp() }) else { return }
+        tell(isAdded ? "Drag the lamp where you want it" : "That's as many lamps as a scene can have", for: 3)
+        if isAdded { learn(.lamp) }
+    }
+
+    func keepShot() {
+        guard command({ $0.keepShot(pictureShape) }) else { return }
+        tell("Kept. Tap Angles to come back to it.", for: 3)
+    }
+
+    func show(_ shot: Shot) {
+        command { if let shape = $0.show(shot: shot.id) { pictureShape = shape } }
+    }
+
+    func delete(_ shot: Shot) { command { $0.deleteShot(shot.id) } }
+
+    /// Makes a finished picture of what is inside the frame, and shows it.
+    func makePicture() {
+        session.finishTouch()
+        let title = title, shape = pictureShape
+        work {
+            self.pictureProgress = 0
+            defer { self.pictureProgress = nil }
+            _ = await self.finishedSkins()
+            guard let image = await self.finishPicture(shape, { self.pictureProgress = $0 }) else {
+                self.tell("The picture couldn't be made. Try again with fewer things in the scene.", for: 5)
+                return
+            }
+            do { self.finished = Finished(image: image, url: try Sending.picture(image, title: title)) } catch {
+                self.message = "The picture couldn't be saved: \(error.localizedDescription)"
+            }
+            self.learn(.picture)
+        }
+    }
+
     private func work(_ body: @escaping () async -> Void) {
         guard !isWorking, isOpen else { return }
         isWorking = true
@@ -972,6 +1193,10 @@ final class Studio {
     @concurrent nonisolated private static func build(_ plan: SculptSession.JoinPlan) async -> SculptMesh? {
         plan.build()
     }
+
+    @concurrent nonisolated private static func build(_ plan: SkinPlan) async -> BoneSkin { plan.build() }
+
+    @concurrent nonisolated private static func build(_ plan: GatherPlan) async -> SculptMesh { plan.build() }
 
     @concurrent nonisolated private static func build(_ plan: SculptSession.EvenPlan) async -> SculptMesh? {
         plan.build()

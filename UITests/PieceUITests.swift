@@ -5,11 +5,19 @@ import XCTest
 final class PieceUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    @MainActor func testArmoredBeast() throws { try make("beast") }
+    /// What was on the screen when a step went wrong.
+    @MainActor override func tearDown() async throws {
+        if let run = testRun, !run.hasSucceeded { keepPicture("stopped here") }
+    }
 
-    @MainActor private func make(_ name: String) throws {
-        let list = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "txt"))
-        let steps = try String(contentsOf: list, encoding: .utf8).split(separator: "\n")
+    /// An armored beast that roars, and then the ruined hall it lives in, lit for a picture.
+    @MainActor func testBeastInARuinedHall() throws { try make("hall") }
+
+    @MainActor private func make(_ names: String...) throws {
+        let steps = try names.flatMap { name in
+            let list = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "txt"))
+            return try String(contentsOf: list, encoding: .utf8).split(separator: "\n").map(String.init)
+        }
         let app = XCUIApplication()
         app.launchArguments = ["-startFresh", "-noLessons"]
         app.launch()
@@ -20,7 +28,8 @@ final class PieceUITests: XCTestCase {
         // Dials remember where they are, and so does this.
         var size: [String: Double] = [:], strength: [String: Double] = [:]
 
-        for step in steps {
+        for (n, step) in steps.prefix(72).enumerated() {
+            if n > 6, n % 3 == 0 || n > 55 { sleep(1); keepPicture("d\(n) before \(step.prefix(12))".replacingOccurrences(of: ".", with: "_")) }
             let words = step.split(separator: " ", maxSplits: 1).map(String.init), rest = words.count > 1 ? words[1] : ""
             let numbers = rest.split(separator: " ").compactMap { Double($0) }.map { CGFloat($0) }
             switch words[0] {
@@ -70,6 +79,11 @@ final class PieceUITests: XCTestCase {
                 app.buttons["finish-\(rest)"].tap()
                 finger.place(0.5, 0.23).tap()
                 sleep(1)
+            case "piece":
+                let tile = app.buttons.matching(identifier: "piece").matching(NSPredicate(format: "label CONTAINS %@", rest)).firstMatch
+                XCTAssertTrue(tile.waitForExistence(timeout: 10))
+                tile.tap()
+            case "see": XCTAssertTrue(seePicture(app, for: 420))
             case "touch": finger.place(numbers[0], numbers[1]).tap()
             case "wait": sleep(UInt32(numbers[0]))
             case "item": menuItem(rest, app).tap()

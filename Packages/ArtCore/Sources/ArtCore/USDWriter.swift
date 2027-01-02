@@ -13,15 +13,49 @@ public enum USDWriter {
         public var isTwin: Bool
         public var matrix: Mat4
         public var mesh: SculptMesh.Snapshot
+        public var moves: Moves?
     }
 
+    /// How a part moves over time.
+    public struct Moves: Sendable {
+        /// Where it is at every frame, the twin where the twin is.
+        var matrices: [Mat4]
+        var bones: (skeleton: Skeleton, skin: BoneSkin, turns: [[UUID: Quat]])?
+    }
+
+    static let framesPerSecond = 30
+
     /// Everything that shows, ready to be written on another thread.
-    public static func parts(of document: ArtDocument) -> [Part] {
-        document.scene.objects.filter(\.isVisible).flatMap { object -> [Part] in
+    ///
+    /// - Parameter skins: for what has bones. Without one it is written as it stands.
+    public static func parts(of document: ArtDocument, skins: [ObjectID: BoneSkin] = [:]) -> [Part] {
+        let scene = document.scene.atRest
+        let frames = scene.motion.isEmpty ? 0 : Int((scene.motion.duration * Double(framesPerSecond)).rounded())
+        let times = (0...frames).map { Double($0) / Double(framesPerSecond) }
+        // What an object hangs on can move it too.
+        func isMoving(_ object: SceneObject) -> Bool {
+            var next: SceneObject? = object
+            // The limit ends the walk if a damaged file has a loop of parents.
+            for _ in 0...scene.objects.count {
+                guard let object = next else { return false }
+                if scene.motion[object.id] != nil { return true }
+                next = object.parent.flatMap { scene[$0] }
+            }
+            return false
+        }
+        return scene.objects.filter { $0.isVisible && $0.light == nil }.flatMap { object -> [Part] in
             guard let mesh = document.meshes[object.id] else { return [] }
             let snapshot = mesh.snapshot()
-            return document.scene.places(of: object.id).enumerated().map { i, matrix in
-                Part(id: object.id, name: object.name, isTwin: i == 1, matrix: matrix, mesh: snapshot)
+            return scene.places(of: object.id).enumerated().map { i, matrix in
+                var part = Part(id: object.id, name: object.name, isTwin: i == 1, matrix: matrix, mesh: snapshot)
+                if frames > 0, isMoving(object) {
+                    let way = times.map { scene.worldMatrix(of: object.id, at: $0) }
+                    part.moves = Moves(matrices: i == 1 ? way.map { .mirrorX * $0 } : way)
+                    if let skeleton = object.skeleton, let skin = skins[object.id] {
+                        part.moves!.bones = (skeleton, skin, times.map { scene.motion[object.id]?.pose(at: $0)?.turns ?? [:] })
+                    }
+                }
+                return part
             }
         }
     }
@@ -29,6 +63,20 @@ public enum USDWriter {
     /// Everything in a piece as one mesh, for placing it in another.
     public static func gathered(_ parts: [Part]) -> Mesh {
         .gathered(parts.map { $0.mesh.makeMesh().transformed(by: $0.matrix) })
+    }
+
+    /// The same as it is posed where its motion begins, bends and all. Slow when it has bones.
+    public static func gatheredAsPosed(_ document: ArtDocument) -> Mesh? {
+        let parts = parts(of: document), posed = document.scene.posed(at: 0)
+        guard !parts.isEmpty else { return nil }
+        return .gathered(parts.map { part in
+            var mesh = part.mesh.makeMesh()
+            if let bones = posed[part.id]?.skeleton, !bones.turns.isEmpty {
+                let weights = BoneSkin(part.mesh, bones.atRest).saved(part.mesh), matrices = bones.matrices
+                for i in mesh.positions.indices { mesh.positions[i] = weights[i].move(mesh.positions[i], by: matrices) }
+            }
+            return mesh.transformed(by: part.matrix)
+        })
     }
 
     /// Size in the real world of one unit here. A new shape is two units tall, so it stands
@@ -55,8 +103,11 @@ public enum USDWriter {
         var box = Bounds.empty
         var baked: [(part: Part, mesh: Mesh, isPlain: Bool)] = []
         for part in parts {
-            let mesh = part.mesh.makeMesh().transformed(by: part.matrix)
-            box.add(mesh.bounds)
+            let raw = part.mesh.makeMesh(), placed = raw.transformed(by: part.matrix)
+            box.add(placed.bounds)
+            // What moves is written in its own space. A twin is turned inside out here, because
+            // not every program does that by itself.
+            let mesh = part.moves == nil ? placed : part.isTwin ? raw.transformed(by: .mirrorX) : raw
             let isPlain = mesh.hasPlainFaces
             // A picture has room for four corners a face.
             baked.append((part, isPlain ? mesh : mesh.withSmallFaces(), isPlain))
@@ -66,12 +117,20 @@ public enum USDWriter {
         var atlas = painted > 0 ? PaintAtlas(faces: painted) : nil
 
         var out = Text()
+        let frames = parts.compactMap { $0.moves?.matrices.count }.max() ?? 0
+        let clock = frames == 0 ? "" : """
+
+                startTimeCode = 0
+                endTimeCode = \(frames - 1)
+                timeCodesPerSecond = \(framesPerSecond)
+                framesPerSecond = \(framesPerSecond)
+            """
         out.add("""
             #usda 1.0
             (
                 defaultPrim = "Art"
                 metersPerUnit = \(metersPerUnit)
-                upAxis = "Y"
+                upAxis = "Y"\(clock)
             )
 
             def Xform "Art" (
@@ -98,9 +157,28 @@ public enum USDWriter {
                 materials[m] = "Surface\(materials.count + 1)"
                 order.append(m)
             }
-            out.add("    def Mesh \"\(names.make(part.name + (part.isTwin ? " mirrored" : "")))\" (\n")
-            out.add("        prepend apiSchemas = [\"MaterialBindingAPI\"]\n        displayName = \(quoted(part.name))\n    )\n    {\n")
-            write(mesh, movedBy: foot * -1, to: &out)
+            let called = names.make(part.name + (part.isTwin ? " mirrored" : ""))
+            if let moves = part.moves {
+                let path = "/Art/\(called)"
+                out.add("    def \(moves.bones == nil ? "Xform" : "SkelRoot") \"\(called)\" (\n        displayName = \(quoted(part.name))\n    )\n    {\n")
+                out.add("        matrix4d xformOp:transform.timeSamples = {\n")
+                let move = Transform(position: foot * -1).matrix
+                for (i, m) in moves.matrices.enumerated() {
+                    out.add("            \(i): ")
+                    out.add(move * m * (part.isTwin ? .mirrorX : .identity))
+                    out.add(",\n")
+                }
+                out.add("        }\n        uniform token[] xformOpOrder = [\"xformOp:transform\"]\n")
+                if let bones = moves.bones { write(bones.skeleton, turns: bones.turns, isTwin: part.isTwin, at: path, to: &out) }
+            }
+            out.add("    def Mesh \"\(part.moves == nil ? called : "Shape")\" (\n")
+            let skins = part.moves?.bones != nil
+            out.add("        prepend apiSchemas = [\"MaterialBindingAPI\"\(skins ? ", \"SkelBindingAPI\"" : "")]\n        displayName = \(quoted(part.name))\n    )\n    {\n")
+            write(mesh, movedBy: part.moves == nil ? foot * -1 : .zero, to: &out)
+            if let bones = part.moves?.bones {
+                write(bones.skin.saved(part.mesh), to: &out)
+                out.add("        rel skel:skeleton = </Art/\(called)/Bones>\n")
+            }
             if !isPlain { atlas!.add(mesh, to: &out) }
             if list.count == 1 {
                 out.add("        rel material:binding = </Art/Materials/\(materials[list[0]]!)>\n")
@@ -119,12 +197,62 @@ public enum USDWriter {
                     out.add("]\n            rel material:binding = </Art/Materials/\(materials[m]!)>\n        }\n")
                 }
             }
-            out.add("    }\n\n")
+            out.add(part.moves == nil ? "    }\n\n" : "    }\n    }\n\n")
         }
         out.add("    def Scope \"Materials\"\n    {\n")
         for m in order { write(m, named: materials[m]!, to: &out) }
         out.add("    }\n}\n")
         return Model(text: Data(out.bytes), paint: atlas?.pixels)
+    }
+
+    /// Bones with their turns at every frame. Each joint stands where its bone starts.
+    private static func write(
+        _ skeleton: Skeleton, turns: [[UUID: Quat]], isTwin: Bool, at path: String, to out: inout Text
+    ) {
+        func side(_ p: Vec3) -> Vec3 { isTwin ? p.mirroredX : p }
+        var names: [UUID: String] = [:]
+        for (i, b) in skeleton.bones.enumerated() {
+            names[b.id] = (b.parent.flatMap { names[$0] }.map { $0 + "/" } ?? "") + "Bone\(i + 1)"
+        }
+        let joints = "uniform token[] joints = [" + skeleton.bones.map { "\"\(names[$0.id]!)\"" }.joined(separator: ", ") + "]\n"
+        let steps = skeleton.bones.map { b in side(b.head - (b.parent.flatMap { skeleton[$0]?.head } ?? .zero)) }
+        func list<T>(_ name: String, _ items: [T], _ add: (inout Text, T) -> Void) {
+            out.add(name)
+            for (i, item) in items.enumerated() {
+                if i > 0 { out.add(", ") }
+                add(&out, item)
+            }
+            out.add("]")
+        }
+        out.add("        def Skeleton \"Bones\" (\n            prepend apiSchemas = [\"SkelBindingAPI\"]\n        )\n        {\n            \(joints)")
+        list("            uniform matrix4d[] bindTransforms = [", skeleton.bones) { $0.add(Transform(position: side($1.head)).matrix) }
+        list("\n            uniform matrix4d[] restTransforms = [", steps) { $0.add(Transform(position: $1).matrix) }
+        out.add("\n            rel skel:animationSource = <\(path)/Bones/Moves>\n\n            def SkelAnimation \"Moves\"\n            {\n                \(joints)")
+        list("                float3[] translations = [", steps) { $0.add($1) }
+        list("\n                half3[] scales = [", steps) { out, _ in out.add("(1,1,1)") }
+        out.add("\n                quatf[] rotations.timeSamples = {\n")
+        for (i, now) in turns.enumerated() {
+            list("                    \(i): [", skeleton.bones) { out, b in
+                let q = now[b.id] ?? .identity
+                out.add("("); out.add(q.w); out.add(", "); out.add(q.x); out.add(", ")
+                out.add(isTwin ? -q.y : q.y); out.add(", "); out.add(isTwin ? -q.z : q.z); out.add(")")
+            }
+            out.add(",\n")
+        }
+        out.add("                }\n            }\n        }\n\n")
+    }
+
+    private static func write(_ weights: [BoneSkin.Weights], to out: inout Text) {
+        out.add("        int[] primvars:skel:jointIndices = [")
+        for (i, w) in weights.enumerated() {
+            for k in 0..<4 { if i + k > 0 { out.add(",") }; out.add(Int(w.bones[k])) }
+        }
+        out.add("] (\n            elementSize = 4\n            interpolation = \"vertex\"\n        )\n        float[] primvars:skel:jointWeights = [")
+        for (i, w) in weights.enumerated() {
+            for k in 0..<4 { if i + k > 0 { out.add(",") }; out.add(w.share(k)) }
+        }
+        out.add("] (\n            elementSize = 4\n            interpolation = \"vertex\"\n        )\n")
+        out.add("        matrix4d primvars:skel:geomBindTransform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )\n")
     }
 
     private static func write(_ m: Material, named name: String, to out: inout Text) {
@@ -249,6 +377,18 @@ public enum USDWriter {
             bytes.append(UInt8(ascii: "("))
             add(p.x); bytes.append(UInt8(ascii: ",")); add(p.y); bytes.append(UInt8(ascii: ",")); add(p.z)
             bytes.append(UInt8(ascii: ")"))
+        }
+
+        /// USD writes the directions as rows.
+        mutating func add(_ m: Mat4) {
+            add("( ")
+            for (i, c) in [m.c0, m.c1, m.c2, m.c3].enumerated() {
+                if i > 0 { add(", ") }
+                bytes.append(UInt8(ascii: "("))
+                for k in 0..<4 { if k > 0 { bytes.append(UInt8(ascii: ",")) }; add(c[k]) }
+                bytes.append(UInt8(ascii: ")"))
+            }
+            add(" )")
         }
 
         mutating func add(_ p: Vec2) {
