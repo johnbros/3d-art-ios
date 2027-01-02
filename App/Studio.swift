@@ -64,7 +64,7 @@ final class Studio {
     var kind: BrushKind = .build {
         didSet {
             session.kind = kind
-            if explained.insert(kind).inserted { tell(kind.explanation) }
+            if explained.insert(kind).inserted { tell(kind.explanation, for: kind == .protect ? 5 : 2.6) }
         }
     }
     /// Brushes that have already said what they do since the app opened.
@@ -105,6 +105,16 @@ final class Studio {
     @ObservationIgnored private var explainedPens: Set<Pen> = [.line]
     var penRadius: Float = 5 { didSet { session.penRadius = penRadius } }
     var penColor = PointColor(236, 233, 226, 255) { didSet { session.penColor = penColor } }
+    /// Whether brushes add points where the clay is too coarse for them.
+    var addsDetail = true { didSet { session.addsDetail = addsDetail } }
+    var hidesProtected = false {
+        didSet {
+            session.hidesProtected = hidesProtected
+            wake()
+        }
+    }
+    private(set) var hasProtection = false
+    private(set) var hiddenCount = 0
     var sticks = true {
         didSet {
             session.sticks = sticks
@@ -156,7 +166,7 @@ final class Studio {
         // Tests start from a clean ball.
         if isFresh {
             Lesson.forget()
-            learned = []
+            learned = ProcessInfo.processInfo.arguments.contains("-noLessons") ? Set(Lesson.allCases) : []
         }
     }
 
@@ -346,6 +356,8 @@ final class Studio {
         new.mode = mode
         new.tool = tool
         new.sticks = sticks
+        new.addsDetail = addsDetail
+        hidesProtected = false
         new.pen = pen
         new.penRadius = penRadius
         new.penColor = penColor
@@ -419,6 +431,13 @@ final class Studio {
         update(\.bubble, makeBubble())
         update(\.hasArt, !session.document.meshes.isEmpty)
         update(\.hasSketch, session.hasSketch)
+        // Only asked for while it shows, since it looks at every point.
+        if kind == .protect || hidesProtected, !session.isStroking {
+            update(\.hasProtection, session.hasProtection)
+            // Nothing left to hide, or something else is in hand: there would be no way back.
+            if hidesProtected, !hasProtection { hidesProtected = false }
+        }
+        update(\.hiddenCount, session.hiddenCount)
         update(\.hasSheet, session.sheet != nil)
         if !isWorking, let plan = session.takePuff() { fill(plan) }
         update(\.isPicked, session.isPicked)
@@ -867,6 +886,36 @@ final class Studio {
         }
     }
 
+    /// Spreads the points evenly again, after a lot of pulling.
+    func evenOut() {
+        guard !isWorking, let plan = session.planEvenOut() else { return }
+        work {
+            let mesh = await Self.build(plan)
+            self.tell(self.session.finishEvenOut(plan, with: mesh)
+                ? "Evened out, with your fine marks kept."
+                : "That one is too thin to even out.", for: 3)
+        }
+    }
+
+    func hideProtected() {
+        hidesProtected.toggle()
+        if hidesProtected { tell("Out of the way, not gone. Show blue brings it back.", for: 4) }
+    }
+
+    func swapProtection() { command { $0.swapProtection() } }
+
+    func clearProtection() {
+        hidesProtected = false
+        command { $0.clearProtection() }
+    }
+
+    func hideActive() {
+        command { $0.hideActive() }
+        tell("Hidden. Bring it back from More.", for: 3)
+    }
+
+    func showHidden() { command { $0.showHidden() } }
+
     private func work(_ body: @escaping () async -> Void) {
         guard !isWorking, isOpen else { return }
         isWorking = true
@@ -887,6 +936,10 @@ final class Studio {
     }
 
     @concurrent nonisolated private static func build(_ plan: SculptSession.JoinPlan) async -> SculptMesh? {
+        plan.build()
+    }
+
+    @concurrent nonisolated private static func build(_ plan: SculptSession.EvenPlan) async -> SculptMesh? {
         plan.build()
     }
 

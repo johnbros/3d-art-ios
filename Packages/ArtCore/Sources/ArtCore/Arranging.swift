@@ -845,6 +845,7 @@ extension SculptSession {
         for object in scene.objects where object.source == piece {
             let new = mesh()
             var t = object.transform
+            if let stretch = object.stretch { t.scale = t.scale * stretch }
             // In a place, its feet stay where they were.
             if scene.floor != nil {
                 let low = t.matrix.transformPoint(new.bounds.center).y
@@ -853,6 +854,8 @@ extension SculptSession {
             }
             scene[object.id]?.transform = t
             scene[object.id]?.sourceChanged = changed
+            scene[object.id]?.stretch = nil
+            scene[object.id]?.content = .mesh
             changes.append(.mesh(object.id, new))
         }
         guard !changes.isEmpty else { return }
@@ -871,6 +874,7 @@ extension SculptSession {
             transform: original.transform, mirrors: original.mirrors, content: original.content)
         object.source = original.source
         object.sourceChanged = original.sourceChanged
+        object.stretch = original.stretch
         let size = mesh.bounds.transformed(by: original.transform.matrix).size
         object.transform.position += document.scene.floor != nil
             ? Vec3(size.x * 1.1, 0, 0) : original.mirrors && !document.scene.isPair(id)
@@ -962,7 +966,7 @@ extension SculptSession {
                 return places.map { Fuse.Source(mesh: mesh, matrix: $0) }
             }
             guard let size = Fuse.cellSize(for: sources, triangleLimit: 600_000) else { return nil }
-            return Fuse.fuse(sources, cell: size).map(SculptMesh.init)
+            return Fuse.fuse(sources, cell: size).map { Fuse.restoringDetail($0, of: sources, cell: size, triangleLimit: 1_000_000) }
         }
     }
 

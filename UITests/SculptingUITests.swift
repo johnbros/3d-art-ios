@@ -93,6 +93,7 @@ final class SculptingUITests: XCTestCase {
         keepPicture("5 turned")
 
         app.buttons["detail"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Make all of it finer")).firstMatch.tap()
         XCTAssertTrue(app.staticTexts["notice"].waitForExistence(timeout: 10))
         keepPicture("5 told about detail")
         sleep(3)

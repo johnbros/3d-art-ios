@@ -92,7 +92,7 @@ final class ShapesUITests: XCTestCase {
         let sheet = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == %@ OR label CONTAINS[c] %@", "ActivityListView", "MPEG-4")).firstMatch
         let isOpen = sheet.waitForExistence(timeout: 300)
-        sleep(3)
+        sleep(12)
         keepPicture("13 video")
         XCTAssertTrue(isOpen)
         app.swipeDown(velocity: .fast)

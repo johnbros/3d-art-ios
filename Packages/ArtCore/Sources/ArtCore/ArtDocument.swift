@@ -60,6 +60,21 @@ public final class ArtDocument {
             meshes: [object.id: SculptMesh(shape.makeMesh(detail: detail))])
     }
 
+    /// Makes a change that isn't worth a step of its own. It undoes together with the next one.
+    func prepare(_ change: Change) {
+        let back = apply(change)
+        prepared = prepared.map { .group([back, $0]) } ?? back
+    }
+
+    /// Takes back what `prepare` did, when nothing came after it.
+    func dropPrepared() {
+        guard let change = prepared else { return }
+        prepared = nil
+        _ = apply(change)
+    }
+
+    private var prepared: Change?
+
     public var canUndo: Bool { !past.isEmpty }
     /// How many changes could be undone.
     public var stepCount: Int { past.count }
@@ -97,18 +112,22 @@ public final class ArtDocument {
     }
 
     public func undo() {
+        dropPrepared()
         guard let entry = past.popLast() else { return }
         let back = apply(entry.change)
         future.append(Entry(change: back, byteCount: back.byteCount))
     }
 
     public func redo() {
+        dropPrepared()
         guard let entry = future.popLast() else { return }
         let back = apply(entry.change)
         past.append(Entry(change: back, byteCount: back.byteCount))
     }
 
-    private func remember(_ change: Change) {
+    private func remember(_ last: Change) {
+        let change = prepared.map { Change.group([last, $0]) } ?? last
+        prepared = nil
         future.removeAll()
         past.append(Entry(change: change, byteCount: change.byteCount))
         var total = undoByteCount
@@ -122,7 +141,7 @@ public final class ArtDocument {
         switch change {
         case .sculpt(let id, let delta):
             guard let mesh = meshes[id] else { return change }
-            return .sculpt(id, SculptDelta(pieces: mesh.exchange(delta.pieces)))
+            return .sculpt(id, mesh.exchange(delta))
         case .color(let id, let colors):
             guard let mesh = meshes[id], mesh.pointCount == colors.count else { return change }
             let old = mesh.colors
@@ -149,7 +168,7 @@ public final class ArtDocument {
 extension SculptMesh {
     /// Roughly what this mesh takes up in memory.
     public var approximateByteCount: Int {
-        pointCount * 64 + triangleIndices.count * 8 + neighbors.count * 4
+        pointCount * 64 + triangleIndices.count * 8 + neighbors.items.count * 4
             + faceCount * 20
     }
 }

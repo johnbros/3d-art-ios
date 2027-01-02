@@ -20,6 +20,9 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
     public var source: UUID?
     /// When that piece had last changed as of the copy, to tell whether there is a newer one.
     public var sourceChanged: Date?
+    /// How much it was stretched before that went into its points, for when a newer version,
+    /// which was never stretched, takes their place.
+    public var stretch: Vec3?
     public var content: Content
 
     public enum Content: Equatable, Codable, Sendable {
@@ -54,6 +57,7 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
         mirrors = try c.decodeIfPresent(Bool.self, forKey: .mirrors) ?? true
         source = try c.decodeIfPresent(UUID.self, forKey: .source)
         sourceChanged = try c.decodeIfPresent(Date.self, forKey: .sourceChanged)
+        stretch = try c.decodeIfPresent(Vec3.self, forKey: .stretch)
         content = try c.decode(Content.self, forKey: .content)
     }
 }

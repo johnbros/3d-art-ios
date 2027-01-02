@@ -17,7 +17,7 @@ struct FrameUniforms {
     float4 eye;
     float4 keyLight;
     float4 up;
-    float4 circle;  // center and radius in pixels; radius 0 draws everywhere
+    float4 circle;  // center and radius in pixels; radius 0 draws everywhere. w: 1 hides protected parts, -1 shows them like the rest
     float4 look;    // x: how far to fade into the background, y: outline width, zw: picture size in pixels
     float4 tint;    // outline color
     float4 floor;   // x: height, y: spacing of the lines, z: how far they reach, w: 1 for a solid floor
@@ -103,6 +103,11 @@ fragment float4 modelFragment(
     depth2d<float> shadows [[texture(0)]])
 {
     clipToCircle(in.position.xy, frame.circle);
+    // What is hidden leaves a faint veil of dots, so it reads as out of the way and not as a hole.
+    if (frame.circle.w > 0 && in.surface.z > 0.5) {
+        uint2 spot = uint2(in.position.xy) % 9;
+        if (any(spot > 1)) { discard_fragment(); }
+    }
     float3 n = normalize(in.normal);
     float3 v = normalize(frame.eye.xyz - in.world);
     float3 l = frame.keyLight.xyz;
@@ -128,7 +133,9 @@ fragment float4 modelFragment(
 
     float rim = pow(1 - facing, 3.0) * saturate(0.4 + sky * 0.6) * 0.22;
     float3 color = base * (1 - metallic * 0.8) * light + glint + rim * float3(0.55, 0.65, 0.85);
-    color = mix(color, color * 0.35, in.surface.z);
+    // What is protected looks as if it were under a blue cloth, whatever color it is.
+    float3 cloth = float3(0.05, 0.13, 0.27) * (0.35 + 1.3 * dot(color, float3(0.3, 0.5, 0.2)));
+    color = mix(color, cloth, frame.circle.w < 0 ? 0 : in.surface.z);
     color = mix(color, float3(0.05, 0.054, 0.066) + color * 0.12, frame.look.x);
     return float4(color, 1);
 }

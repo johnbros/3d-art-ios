@@ -27,7 +27,7 @@ struct TurnDial: View {
         .font(.system(size: 11, weight: .semibold))
         .foregroundStyle(.white.opacity(0.8))
         .contentShape(.circle)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.panel.interactive(), in: .circle)
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { drag in
@@ -96,7 +96,7 @@ struct BrushDial: View {
         }
         .frame(width: 66, height: 66)
         .contentShape(.circle)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.panel.interactive(), in: .circle)
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { drag in adjust(drag.translation) }
@@ -187,7 +187,7 @@ struct PenDial: View {
         }
         .frame(width: 66, height: 66)
         .contentShape(.circle)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.panel.interactive(), in: .circle)
         .gesture(
             DragGesture(minimumDistance: 4)
                 .onChanged { drag in

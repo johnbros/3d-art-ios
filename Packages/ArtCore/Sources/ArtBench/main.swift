@@ -54,3 +54,23 @@ for level in 0..<4 {
     }
     source = finer
 }
+
+// Joining a finely made ball with a box of only six large faces. Each large face is near a great
+// many of the new points, and that once made this take a minute.
+let corners = (0..<8).map { Vec3($0 & 1 == 0 ? -2 : 2, $0 & 2 == 0 ? -2 : 2, $0 & 4 == 0 ? -2 : 2) }
+let box = Mesh(positions: corners, faces: [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]])
+let parts = [
+    Fuse.Source(mesh: box, matrix: Transform(rotation: Quat(angle: 0.7, axis: Vec3(1, 0.4, 0.2).normalized())).matrix),
+    Fuse.Source(mesh: StartingShape.ball.makeMesh(detail: 120), matrix: Transform(position: Vec3(0, 3, 0)).matrix),
+]
+guard let cell = Fuse.cellSize(for: parts, triangleLimit: 200_000) else { fatalError("nothing to join") }
+var even: Mesh?
+let joining = milliseconds { even = Fuse.fuse(parts, cell: cell) }
+guard let even else { fatalError("joining made nothing") }
+var joined: SculptMesh!
+let restoring = milliseconds { joined = Fuse.restoringDetail(even, of: parts, cell: cell, triangleLimit: 400_000) }
+print("join a box and a fine ball: \(even.triangleCount) triangles in\(show(joining)), fine marks back to \(joined.triangleCount) in\(show(restoring))")
+guard restoring < 5000 else {
+    print("error: bringing fine marks back took longer than five seconds")
+    exit(1)
+}

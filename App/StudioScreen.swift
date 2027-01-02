@@ -25,6 +25,13 @@ struct StudioScreen: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(studio.isOpen && !studio.isWorking)
 
+                // Names stay readable over light clay that fills the screen.
+                LinearGradient(colors: [.black.opacity(0), .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 230)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+
                 overlays.ignoresSafeArea().allowsHitTesting(false)
 
                 VStack(spacing: 0) {
@@ -81,7 +88,7 @@ struct StudioScreen: View {
                 Button(action: studio.showGallery) {
                     RoundLabel(symbol: "square.grid.2x2", title: "My art")
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .glassEffect(.panel.interactive(), in: .circle)
                 .accessibilityLabel("My art")
                 .accessibilityIdentifier("pieces")
 
@@ -136,6 +143,13 @@ struct StudioScreen: View {
                                 get: { studio.isKeptStill }, set: { studio.keepStill($0) }))
                                 .disabled(!studio.isPicked)
                         }
+                        if studio.mode == .shapes {
+                            Button("Hide this shape", systemImage: "eye.slash", action: studio.hideActive)
+                                .disabled(!studio.isPicked)
+                        }
+                        if studio.hiddenCount > 0 {
+                            Button("Show what's hidden", systemImage: "eye", action: studio.showHidden)
+                        }
                         Toggle("Show what my finger covers", systemImage: "magnifyingglass", isOn: $studio.showsBubble)
                             .disabled(studio.raisesBrush)
                         Toggle("Brush above my finger", systemImage: "arrow.up.to.line", isOn: $studio.raisesBrush)
@@ -149,7 +163,7 @@ struct StudioScreen: View {
                     .accessibilityIdentifier("options")
                 }
                 .padding(.horizontal, 4)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.panel.interactive(), in: .capsule)
             }
         }
         .buttonStyle(.plain)
@@ -158,13 +172,27 @@ struct StudioScreen: View {
     }
 
     private var finer: some View {
-                    Button(action: studio.addDetail) {
-                        RoundLabel(symbol: "circle.hexagongrid", title: "Finer", isOn: studio.canAddDetail)
-                    }
-                        .disabled(!studio.canAddDetail)
-                        .accessibilityLabel("Finer clay")
-                        .accessibilityHint("Gives brushes room for smaller marks")
-                        .accessibilityIdentifier("detail")
+        Menu {
+            Toggle(isOn: $studio.addsDetail) {
+                Text("Finer where I work")
+                Text("Zoom in, and small marks come out sharp")
+            }
+            Button(action: studio.evenOut) {
+                Text("Even out the clay")
+                Text("For spots that got stretched or bunched up")
+            }
+            Button(action: studio.addDetail) {
+                Text("Make all of it finer")
+                Text("Slower. Mostly for older pieces.")
+            }
+            .disabled(!studio.canAddDetail)
+        } label: {
+            RoundLabel(symbol: "circle.hexagongrid", title: "Detail", isOn: studio.hasArt)
+        }
+        .menuOrder(.fixed)
+        .disabled(!studio.hasArt)
+        .accessibilityLabel("Detail")
+        .accessibilityIdentifier("detail")
     }
 
     private var stick: some View {
@@ -205,7 +233,7 @@ struct StudioScreen: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
-                .glassEffect(.regular, in: .capsule)
+                .glassEffect(.panel, in: .capsule)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
                 .transition(.blurReplace)
@@ -247,7 +275,7 @@ struct StudioScreen: View {
         .padding(.leading, 18)
         .padding(.trailing, 9)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.panel, in: .capsule)
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .transition(.blurReplace)
@@ -274,7 +302,14 @@ struct StudioScreen: View {
                         joinBar
                     } else {
                         switch studio.mode {
-                        case .sculpt: brushes
+                        case .sculpt:
+                            brushes.overlay(alignment: .top) {
+                                // Taken away rather than faded: glass went on showing one that was only faded.
+                                Group {
+                                    if studio.kind == .protect, studio.hasProtection { protectBar.offset(y: -52) }
+                                }
+                                .animation(.easeInOut(duration: 0.2), value: studio.hasProtection)
+                            }
                         case .shapes: shapeTools
                         case .draw: pens
                         }
@@ -300,7 +335,7 @@ struct StudioScreen: View {
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, 6)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .glassEffect(.panel.interactive(), in: .capsule)
                     // Level with the dials, not with their names.
                     .frame(height: 66)
                     Spacer()
@@ -351,6 +386,31 @@ struct StudioScreen: View {
         .sensoryFeedback(.selection, trigger: studio.mode)
     }
 
+    /// What can be done with a part once it is covered.
+    private var protectBar: some View {
+        HStack(spacing: 0) {
+            pill(studio.hidesProtected ? "Show blue" : "Hide blue", studio.hideProtected)
+            pill("Protect the rest", studio.swapProtection)
+            pill("Clear blue", studio.clearProtection)
+        }
+        .padding(.horizontal, 4)
+        .glassEffect(.panel.interactive(), in: .capsule)
+        .transition(.opacity)
+    }
+
+    private func pill(_ title: String, _ act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(.horizontal, 14)
+                .frame(height: 42)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(title.lowercased())
+    }
+
     private var addButton: some View {
         Menu {
             Button("From My art", systemImage: "square.grid.2x2") { studio.isChoosingPiece = true }
@@ -370,7 +430,7 @@ struct StudioScreen: View {
         }
         .menuOrder(.fixed)
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.panel.interactive(), in: .circle)
         .accessibilityLabel("Add a shape")
         .accessibilityIdentifier("add")
     }
@@ -402,7 +462,7 @@ struct StudioScreen: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 6)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffect(.panel.interactive(), in: .capsule)
         .sensoryFeedback(.selection, trigger: studio.tool)
     }
 
@@ -448,7 +508,7 @@ struct StudioScreen: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 6)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffect(.panel.interactive(), in: .capsule)
         .sensoryFeedback(.selection, trigger: studio.pen)
     }
 
@@ -477,7 +537,7 @@ struct StudioScreen: View {
         }
         .font(.subheadline)
         .buttonStyle(.plain)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.panel, in: .capsule)
     }
 
     private var brushes: some View {
@@ -500,7 +560,7 @@ struct StudioScreen: View {
             }
         }
         .padding(.horizontal, 6)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .glassEffect(.panel.interactive(), in: .capsule)
         .sensoryFeedback(.selection, trigger: studio.kind)
     }
 }
@@ -531,6 +591,11 @@ private struct ToolLabel<Art: View>: View {
         }
         .contentShape(.rect)
     }
+}
+
+extension Glass {
+    /// Dark enough for white and orange names, whatever is behind it.
+    static var panel: Glass { .regular.tint(.black.opacity(0.4)) }
 }
 
 extension SculptSession.Mode {

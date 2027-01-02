@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: ${{ fromJSON(inputs.only || '["SculptingUITests", "ShapesUITests", "BlenderUITests", "DrawingUITests"]') }}
+        tests: ${{ fromJSON(inputs.only || '["SculptingUITests", "ShapesUITests", "BlenderUITests", "DrawingUITests", "DetailUITests", "PieceUITests"]') }}
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app
@@ -71,6 +71,14 @@ jobs:
               name=$(cat /tmp/art3d-picture); rm -f /tmp/art3d-picture; sleep 3
               xcrun simctl io 'iPhone 18 Pro' screenshot "build/pictures/$name-1.png"; sleep 1.5
               xcrun simctl io 'iPhone 18 Pro' screenshot "build/pictures/$name-2.png"
+            fi
+            # And keeps what the app has just made to send, which its next one replaces.
+            if [ -f /tmp/art3d-keep ]; then
+              name=$(cat /tmp/art3d-keep); rm -f /tmp/art3d-keep
+              data=$(xcrun simctl get_app_container 'iPhone 18 Pro' app.art3d.dev data)
+              for f in "$data"/tmp/Sending/*.mp4 "$data"/tmp/Sending/*.png; do
+                [ -f "$f" ] && cp "$f" "build/pictures/$name.${f##*.}"
+              done
             fi
             sleep 0.2
           done) &
@@ -131,6 +139,12 @@ jobs:
           for f in *.png; do
             sips -s format jpeg -s formatOptions 45 --resampleWidth 402 "$f" --out small.jpg > /dev/null
             echo "picture $f $(base64 -i small.jpg)"
+          done
+          for v in *.mp4; do
+            [ -f "$v" ] || continue
+            avconvert --preset Preset640x480 --source "$v" --output small.mov --replace > /dev/null || continue
+            base64 -i small.mov | fold -w 60000 | sed "s/^/video ${v%.mp4} /"; echo
+            rm -f small.mov
           done
           for m in *.json; do echo "manifest $(base64 -i $m)"; done
           rm -f small.jpg

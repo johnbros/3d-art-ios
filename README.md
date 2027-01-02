@@ -36,7 +36,10 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Brush size | Drag the Size dial up or down |
 | Brush strength | Drag the Size dial sideways |
 | Add or dig | Tap the Size dial |
-| Make room for finer marks | Finer |
+| Make finer marks | Pinch closer. The clay gets finer where you work. |
+| Smooth out stretched clay | Detail, Even out the clay |
+| Keep brushes off a part, or hide it | Protect |
+| Hide a whole shape | Shapes, then More, Hide this shape |
 | Add a shape, or something you made | Shapes, then Add |
 | Start a room, with a floor and two walls | My art, New, Room or scene, then Add, Room |
 | Move, turn or size a shape | Pick the tool, then drag the shape or a handle |

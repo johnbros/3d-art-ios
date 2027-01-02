@@ -21,7 +21,10 @@ extension XCTestCase {
     @MainActor func addShape(_ name: String, _ app: XCUIApplication) {
         app.buttons["add"].tap()
         XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 5))
-        app.buttons[name].tap()
+        let item = app.buttons[name]
+        item.tap()
+        // A menu that is still opening can miss a tap.
+        if !item.waitForNonExistence(timeout: 3) { item.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap() }
         sleep(2)
     }
 
@@ -34,6 +37,8 @@ extension XCTestCase {
 
     /// Colors the picked shape, then taps outside the swatches to put them away.
     @MainActor func color(_ name: String, _ app: XCUIApplication, _ finger: Finger, keeping picture: String? = nil) {
+        // Joining puts the tools away until it is done.
+        XCTAssertTrue(app.buttons["color"].waitForExistence(timeout: 180))
         app.buttons["color"].tap()
         let swatch = app.buttons["color-\(name)"]
         XCTAssertTrue(swatch.waitForExistence(timeout: 5))

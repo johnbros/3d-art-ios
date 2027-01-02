@@ -33,7 +33,7 @@ enum Lesson: String, CaseIterable {
     var text: String {
         switch self {
         case .sculpt: "Drag on the clay to shape it"
-        case .turn: "Drag an empty spot, or the View dial, to look from another side"
+        case .turn: "Drag the View dial, or any empty spot, to look around. Tap the dial to see it all."
         case .moveView: "Pinch to get closer. Drag with two fingers to slide."
         case .size: "Drag the Size dial: up or down for size, sideways for strength"
         case .dig: "Tap the Size dial to dig instead of add"
@@ -119,7 +119,7 @@ struct LessonCard: View {
         .padding(.leading, 16)
         .padding(.trailing, 10)
         .padding(.vertical, 9)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.panel, in: .capsule)
         .id(lesson)
         .transition(.blurReplace)
     }

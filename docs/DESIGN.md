@@ -86,8 +86,31 @@ rooms are not the same on both sides.
 Shapes overlap until they are joined. Joining turns each shape into a field (how far is the
 surface, and is this inside?), combines the fields, and draws a fresh skin of even four-sided
 faces where the result crosses zero. Parts hidden inside are gone, so a brush can cross the
-seam. Six parts take about half a second on a 4-core Linux machine. Remeshing in stage 5 is
-the same step with one shape.
+seam. Six parts take about half a second on a 4-core Linux machine. Evening out a
+single shape is the same step.
+
+### Detail where it is needed
+
+A brush is as fine as its size on screen, so moving closer makes finer marks, and the clay has to
+keep up. Where triangles under a brush are too long for it, they are cut in two until they are
+about a seventh of the brush's radius, and edges are turned where that makes rounder triangles.
+New points follow the curve between the old ones, so a smooth form stays smooth, and they take
+the color, surface and protection of the two points they sit between. Grab does it once at the
+end, where it stretched the clay.
+
+Added points and triangles always go at the end of the lists, in chunks of their own. Nothing
+else moves, so the cost depends on the brush and not on the model, and undo only has to cut the
+end off and put back the few triangles that were split. Faces nobody touched stay four-sided in
+the saved file.
+
+This is on by default and can be turned off. **Even out** rebuilds a shape with evenly spread
+points after a lot of pulling.
+
+A shape stretched more one way than another would stretch every mark too. The first mark on it
+moves the stretch into its points, as part of the same undo step.
+
+**Protect** covers an area so that brushes leave it alone. What is covered can be hidden to get at
+what is behind it. Whole shapes can be hidden as well.
 
 ### Color
 
@@ -204,7 +227,7 @@ Later modes swap the brush row and keep everything else where it is.
 | Part | Already in the core | Still to come |
 | --- | --- | --- |
 | Draw | Lines in the air, on shapes and on a flat sheet, as solids; puffed outlines; erasing | Moving single lines, several sheets, line styles |
-| Sculpt | Six brushes, mirror, masks, whole-model detail, joining shapes | Local detail, remeshing one shape, levels, hiding parts |
+| Sculpt | Seven brushes, mirror, detail under the brush, evening out, joining, protecting and hiding | Stepping between coarse and fine, more brushes |
 | Paint | Color and surface on every point, saved and drawn | Paint brushes, palettes, glass drawing, then textures |
 | Scenes | Many objects, a floor, moving and placing, plain pictures; lights and cameras as data | Lights to place, shadows, cameras, finished pictures |
 | Animate | Keys per object with easing | A timeline, playback, skeletons, weights, posing |
@@ -245,8 +268,8 @@ Each stage is something to use, and keeps the code of the one before.
    them, a floor to lay scenes out on, projects, and sending a model in Messages.
 3. **Blender and back.** *(done)* Early, because IDs and files have to be right before there is real
    work to lose.
-4. **Draw.** *(this stage)* Sketches, lines in space, lines on surfaces.
-5. **Sculpt in full.** Detail only where it is needed, remeshing, masks, hiding parts.
+4. **Draw.** *(done)* Sketches, lines in space, lines on surfaces.
+5. **Sculpt in full.** *(this stage)* Detail only where it is needed, remeshing, masks, hiding parts.
 6. **Paint.** Points first, then textures, which need the model unwrapped flat.
 7. **Scenes.** Lights, shadows, cameras, finished pictures, glass.
 8. **Animate.** Objects first, then skeletons and posing.
@@ -287,10 +310,10 @@ which one gives control. Only a person holding a phone can answer this.
 
 ### 3. Adding detail without losing what is attached
 
-New points have to inherit color, masks and later bone weights. Splitting every face already
-carries color, surface and mask, with tests. Detail in one spot and remeshing come in stage
-5, with a written rule for each kind of data: carried, blended from the nearest old points,
-or cleared with a warning.
+New points have to inherit color, protection and later bone weights. Each kind of data has a
+rule. Splitting blends it from the two or four points around. Joining and evening out take it
+from the nearest place on the old surface. Tests check every way of adding points: no holes, no
+double edges, nothing lost on undo and redo, and a ball that is still a ball.
 
 ### 4. Blender and back without losing edits
 

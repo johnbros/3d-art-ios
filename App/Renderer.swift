@@ -63,6 +63,7 @@ final class Renderer {
     private struct Item {
         var mesh: GPUMesh
         var points: any MTLBuffer
+        var indices: any MTLBuffer
         var matrix: Mat4
         var isOutlined = false
         var fade: Float = 0
@@ -80,42 +81,67 @@ final class Renderer {
     /// never writes to points that are still being drawn.
     private final class GPUMesh {
         let source: SculptMesh
-        let indices: any MTLBuffer
-        let points: [any MTLBuffer]
-        private var drawnRevision: [UInt64]
+        private var slots: [Slot]
+        private let device: any MTLDevice
+
+        /// One copy for each frame that may still be on its way to the screen.
+        private struct Slot {
+            var points: any MTLBuffer
+            var indices: any MTLBuffer
+            var drawn: UInt64 = 0
+        }
 
         /// - Parameter copies: one is enough for a mesh that is replaced, never changed.
         init?(_ mesh: SculptMesh, device: any MTLDevice, copies: Int = Renderer.framesInFlight) {
-            guard mesh.triangleCount > 0,
-                let indices = mesh.triangleIndices.withUnsafeBytes({
-                    device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
-                })
-            else { return nil }
-            var points: [any MTLBuffer] = []
-            for _ in 0..<copies {
-                guard let buffer = device.makeBuffer(
-                    length: mesh.pointCount * MemoryLayout<PackedVertex>.stride,
-                    options: .storageModeShared)
-                else { return nil }
-                points.append(buffer)
-            }
+            guard mesh.triangleCount > 0 else { return nil }
             source = mesh
-            self.indices = indices
-            self.points = points
-            drawnRevision = Array(repeating: 0, count: copies)
+            self.device = device
+            slots = []
+            for _ in 0..<copies {
+                guard let points = Self.points(for: mesh.pointCount, device),
+                    let indices = Self.indices(for: mesh.triangleCount, device)
+                else { return nil }
+                slots.append(Slot(points: points, indices: indices))
+            }
         }
 
-        /// Copies over only the chunks that changed since this buffer was last used.
-        func update(_ slot: Int) -> any MTLBuffer {
-            let seen = drawnRevision[slot]
-            if seen != source.revision {
-                let out = points[slot].contents().assumingMemoryBound(to: PackedVertex.self)
-                for (i, chunk) in source.chunks.enumerated() where chunk.revision > seen {
-                    source.pack(chunk: i, into: out)
-                }
-                drawnRevision[slot] = source.revision
+        private static func points(for count: Int, _ device: any MTLDevice) -> (any MTLBuffer)? {
+            device.makeBuffer(length: count * MemoryLayout<PackedVertex>.stride, options: .storageModeShared)
+        }
+
+        private static func indices(for triangles: Int, _ device: any MTLDevice) -> (any MTLBuffer)? {
+            device.makeBuffer(length: triangles * 12, options: .storageModeShared)
+        }
+
+        /// Copies over only the chunks that changed since this copy was last used. Nil only
+        /// when the phone is out of memory.
+        func update(_ slot: Int) -> (points: any MTLBuffer, indices: any MTLBuffer)? {
+            var s = slots[slot]
+            guard s.drawn != source.revision else { return (s.points, s.indices) }
+            // Brushes add points. Some room to spare keeps that from happening every frame.
+            if s.points.length < source.pointCount * MemoryLayout<PackedVertex>.stride
+                || s.indices.length < source.triangleCount * 12
+            {
+                guard let points = Self.points(for: source.pointCount * 5 / 4, device),
+                    let indices = Self.indices(for: source.triangleCount * 5 / 4, device)
+                else { return nil }
+                s = Slot(points: points, indices: indices)
             }
-            return points[slot]
+            let out = s.points.contents().assumingMemoryBound(to: PackedVertex.self)
+            let triangles = s.indices.contents()
+            source.triangleIndices.withUnsafeBytes { from in
+                for (i, chunk) in source.chunks.enumerated() {
+                    if chunk.revision > s.drawn { source.pack(chunk: i, into: out) }
+                    if chunk.triangleRevision > s.drawn, !chunk.triangles.isEmpty {
+                        let range = chunk.triangles.lowerBound * 12..<chunk.triangles.upperBound * 12
+                        triangles.advanced(by: range.lowerBound)
+                            .copyMemory(from: from.baseAddress! + range.lowerBound, byteCount: range.count)
+                    }
+                }
+            }
+            s.drawn = source.revision
+            slots[slot] = s
+            return (s.points, s.indices)
         }
     }
 
@@ -218,6 +244,7 @@ final class Renderer {
 
         let pixels = size.x / viewport.size.x
         uniforms.look.y = 2.5 * pixels
+        uniforms.circle.w = session.hidesProtected ? 1 : 0
         if session.mode == .shapes || session.document.scene.floor != nil { uniforms.floor = floor(session) }
         drawPicture(uniforms, session: session, items: items, lineScale: 1, encoder)
 
@@ -228,7 +255,7 @@ final class Renderer {
             uniforms.clipFromWorld = camera.bubbleProjection(
                 viewport, around: cursor.point, diameter: Float(bubble.diameter),
                 magnification: Float(bubble.magnification)) * camera.viewMatrix
-            uniforms.circle = Vec4(middle.x, middle.y, radius, 0)
+            uniforms.circle = Vec4(middle.x, middle.y, radius, uniforms.circle.w)
             encoder.setViewport(MTLViewport(
                 originX: Double(middle.x - radius), originY: Double(middle.y - radius),
                 width: Double(radius * 2), height: Double(radius * 2), znear: 0, zfar: 1))
@@ -292,6 +319,7 @@ final class Renderer {
             drawShadows(&uniforms, session, items, commands),
             let encoder = commands.makeRenderCommandEncoder(descriptor: pass)
         else { return nil }
+        uniforms.circle.w = -1
         if isPlace { uniforms.floor = floor(session) }
         drawPicture(
             uniforms, session: nil, items: items, lineScale: 1, encoder)
@@ -323,10 +351,10 @@ final class Renderer {
             guard let mesh = meshes[object.id] else { continue }
             if gpuMeshes[object.id] == nil { gpuMeshes[object.id] = GPUMesh(mesh, device: device) }
             guard let onChip = gpuMeshes[object.id] else { continue }
-            let points = onChip.update(slot)
+            guard let now = onChip.update(slot) else { continue }
             let isActive = object.id == session.activeID
             for matrix in scene.places(of: object.id) {
-                var item = Item(mesh: onChip, points: points, matrix: matrix)
+                var item = Item(mesh: onChip, points: now.points, indices: now.indices, matrix: matrix)
                 if !isPlain, session.mode == .shapes {
                     if let joining = session.joining {
                         item.isOutlined = isActive || joining.contains(object.id)
@@ -341,7 +369,9 @@ final class Renderer {
         // The line under the finger isn't part of the art yet.
         if let line = session.lineMesh, !isPlain {
             if liveLine?.source !== line { liveLine = GPUMesh(line, device: device, copies: 1) }
-            if let liveLine { items.append(Item(mesh: liveLine, points: liveLine.update(0), matrix: .identity)) }
+            if let liveLine, let now = liveLine.update(0) {
+                items.append(Item(mesh: liveLine, points: now.points, indices: now.indices, matrix: .identity))
+            }
         } else {
             liveLine = nil
         }
@@ -394,7 +424,7 @@ final class Renderer {
             encoder.setVertexBuffer(item.points, offset: 0, index: 0)
             encoder.drawIndexedPrimitives(
                 type: .triangle, indexCount: item.mesh.source.triangleCount * 3, indexType: .uint32,
-                indexBuffer: item.mesh.indices, indexBufferOffset: 0)
+                indexBuffer: item.indices, indexBufferOffset: 0)
         }
         encoder.endEncoding()
         frame.worldFromObject = .identity
@@ -444,7 +474,7 @@ final class Renderer {
                 for run in item.mesh.source.visibleRuns(frame.clipFromWorld * item.matrix) {
                     encoder.drawIndexedPrimitives(
                         type: .triangle, indexCount: run.count * 3, indexType: .uint32,
-                        indexBuffer: item.mesh.indices, indexBufferOffset: run.lowerBound * 12)
+                        indexBuffer: item.indices, indexBufferOffset: run.lowerBound * 12)
                 }
             }
         }

@@ -12,11 +12,13 @@ public enum BrushKind: String, CaseIterable, Codable, Sendable {
     case flatten
     /// Swells outward in every direction, or shrinks.
     case inflate
+    /// Covers a part so that no other brush changes it, or uncovers it.
+    case protect
 
     /// Whether pulling the other way means something for this brush.
     public var canReverse: Bool {
         switch self {
-        case .build, .crease, .inflate: true
+        case .build, .crease, .inflate, .protect: true
         case .smooth, .grab, .flatten: false
         }
     }
@@ -46,6 +48,7 @@ public struct Brush: Equatable, Codable, Sendable {
         case .crease: Brush(kind: kind, screenRadius: 20, strength: 0.5)
         case .flatten: Brush(kind: kind, screenRadius: 40, strength: 0.5)
         case .inflate: Brush(kind: kind, screenRadius: 40, strength: 0.5)
+        case .protect: Brush(kind: kind, screenRadius: 34, strength: 1)
         }
     }
 }
