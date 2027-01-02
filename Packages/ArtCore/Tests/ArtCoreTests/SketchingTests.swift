@@ -445,8 +445,12 @@ import Testing
         s.steer(by: 30)
         s.endSteering()
         #expect(s.activeObject!.transform.position.z < before.z - 0.1 && s.canSteer && !s.steersNext)
+        // Like a line, it is still the one step it was.
+        #expect(s.document.stepCount == 1)
         s.undo()
-        #expect(s.activeObject!.transform.position == before)
+        #expect(s.document.scene.objects.count == 1)
+        s.redo()
+        #expect(s.document.scene.objects.last!.transform.position.z < before.z - 0.1)
     }
 
     @Test func pushingALineUnderWayGoesOnFromWhereItIs() {

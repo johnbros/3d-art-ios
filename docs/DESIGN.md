@@ -103,8 +103,24 @@ Two things make the depth visible and adjustable:
   the finger lifts it goes on moving the last pull, as part of the same undo step, so one finger is
   enough. A tap with Grab chooses a spot without moving it, which the wheel then pushes or pulls.
 
+Fingers aren't precise, and they cover what they touch. So a dot marks where the last pull ended, and a
+**grip** with four arrows stands a little way off it, on a stem. Dragging the grip moves the clay any
+way on screen, at two fifths of the finger's pace, as often as needed and still as part of the same undo
+step. It stands where there is room, and the place right at the dot stays free for a new pull. The last
+line or puff has one as well: a line on a shape goes on lying on it, and what stands on the floor slides
+along the floor.
+
 Turning the view during a pull leaves the clay where it is, and from there the finger moves it along
 a pane that faces the new view.
+
+### Smoothing
+
+Averaging each point with its neighbors only reaches as far as the next few points. On dense clay it
+takes the grain off and leaves every lump. So **Smooth** also finds the gentle bowl or hill that the clay
+around the brush lies on, going by what is near the rim and not by what sticks up in the middle, and eases
+everything under the brush toward it. A lump as wide as the brush goes in a few rubs however many points
+there are, and a ball stays as big as it was, because the hill is as round as the ball. Where the clay
+curls away within the brush, as on a horn, that part holds back. Something thin is eased on both sides.
 
 ### Detail where it is needed
 

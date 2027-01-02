@@ -97,6 +97,7 @@ public final class SculptStroke {
             return
         }
         if ![.smooth, .flatten, .soften].contains(brush.kind) { addDetail(dabs) }
+        let grounds = brush.kind == .smooth ? grounds(around: dab) : nil
         // Smoothing has to reach round a thin edge; the others must not push the far side
         // of a thin shape.
         gather(dabs, facingOnly: brush.kind != .smooth)
@@ -109,7 +110,7 @@ public final class SculptStroke {
         }
 
         switch brush.kind {
-        case .smooth: smooth()
+        case .smooth: smooth(dab, grounds)
         default: displace(dabs)
         }
         let chunks = touchedChunks()
@@ -223,7 +224,7 @@ public final class SculptStroke {
                     move += normals[v] * (sign * 0.06 * r * s * w[k])
                 case .crease:
                     let sideways = (c - p[v]) - n * (c - p[v]).dot(n)
-                    move += (n * (-sign * 0.065 * r) + sideways * 0.14) * (s * w[k] * w[k])
+                    move += (n * (-sign * 0.095 * r) + sideways * 0.14) * (s * w[k] * w[k])
                 case .flatten:
                     move -= n * ((p[v] - m).dot(n) * min(1, 0.6 * s * w[k]))
                 case .smooth, .grab, .protect, .paint, .soften:
@@ -233,6 +234,10 @@ public final class SculptStroke {
             return p[v] + move * Self.overlapScale(w)
         }
     }
+
+    /// How much of a big bump one dab takes away, and the most it does as a share of the brush's radius.
+    private static let smoothShare: Float = 0.4
+    private static let smoothStep: Float = 0.08
 
     /// Works out where every gathered point goes, without moving any yet.
     private func makeTargets(
@@ -247,19 +252,85 @@ public final class SculptStroke {
         }
     }
 
-    private func smooth() {
+    /// What the clay around the brush lies on, and its other side if it is thin.
+    private func grounds(around dab: Dab) -> (top: Ground, under: Ground?)? {
+        gather([Dab(center: dab.center, normal: dab.normal, radius: dab.radius * Ground.reach)], facingOnly: false, heedsMask: false)
+        // A few hundred places say as much as all of them do.
+        let each = max(1, points.count / 2000)
+        let places = stride(from: 0, to: points.count, by: each).map { i in
+            (position: mesh.positions[Int(points[i])], normal: mesh.normals[Int(points[i])])
+        }
+        guard var top = Ground(places, center: dab.center, up: dab.normal, radius: dab.radius) else { return nil }
+        let isThin = places.contains { $0.normal.dot(top.up) < -0.7 && ($0.position - dab.center).length < dab.radius * 0.8 }
+        var under = isThin ? Ground(places, center: dab.center, up: -top.up, radius: dab.radius) : nil
+        if let trust = under?.trust {
+            // Both at the same pace, or one side would catch up with the other and pinch it thin.
+            top.trust = min(top.trust, trust)
+            under!.trust = top.trust
+        }
+        return top.trust > 0 ? (top, under) : nil
+    }
+
+    /// Evens out small bumps by averaging each point with its neighbors, and big ones by easing them
+    /// toward what the clay around the brush lies on. Something thin is eased on both sides, and its
+    /// rim goes along.
+    private func smooth(_ dab: Dab, _ grounds: (top: Ground, under: Ground?)?) {
         targets.removeAll(keepingCapacity: true)
-        let s = brush.strength
+        let s = brush.strength, most = Self.smoothStep * dab.radius
         mesh.positions.withUnsafeBufferPointer { p in
-            mesh.neighbors.spans.withUnsafeBufferPointer { spans in
-                mesh.neighbors.items.withUnsafeBufferPointer { near in
-                    for (i, v) in points.enumerated() {
-                        let around = spans[Int(v)].range
-                        guard !around.isEmpty else { targets.append(p[Int(v)]); continue }
-                        var sum = Vec3.zero
-                        for k in around { sum += p[Int(near[k])] }
-                        let w = max(weights[i].x, weights[i].y) * s
-                        targets.append(mix(p[Int(v)], sum / Float(around.count), w))
+            mesh.normals.withUnsafeBufferPointer { n in
+                mesh.neighbors.spans.withUnsafeBufferPointer { spans in
+                    mesh.neighbors.items.withUnsafeBufferPointer { near in
+                        func lift(_ ground: Ground, _ p: Vec3) -> Float {
+                            clamp(ground.height(above: p) * Self.smoothShare, -most, most) * ground.trust
+                        }
+                        var top = LiftMap(), rim = LiftMap()
+                        if let grounds {
+                            for (i, v) in points.enumerated() where weights[i].x > 0 {
+                                let here = p[Int(v)], facing = n[Int(v)].dot(grounds.top.up)
+                                if let under = grounds.under {
+                                    // Halfway between the two sides is where a rim belongs.
+                                    guard abs(facing) < 0.6 else { continue }
+                                    let off = (grounds.top.height(above: here) - under.height(above: here)) / 2
+                                    rim.add(clamp(off * Self.smoothShare, -most, most) * under.trust, at: grounds.top.spot(here))
+                                } else if facing > 0.5 {
+                                    top.add(lift(grounds.top, here), at: grounds.top.spot(here))
+                                }
+                            }
+                        }
+                        for (i, v) in points.enumerated() {
+                            let around = spans[Int(v)].range, here = p[Int(v)]
+                            guard !around.isEmpty else { targets.append(here); continue }
+                            var sum = Vec3.zero
+                            for k in around { sum += p[Int(near[k])] }
+                            // The other side of the middle is worked out as if it were this one.
+                            let isTwin = weights[i].y > weights[i].x
+                            func side(_ v: Vec3) -> Vec3 { isTwin ? v.mirroredX : v }
+                            // Averaging wears the rim of something thin down to a blade, so it is held back there.
+                            let w = (isTwin ? weights[i].y : weights[i].x) * s, even = grounds?.under == nil ? w : w * 0.35
+                            var goal = sum / Float(around.count), ease = Vec3.zero
+                            if let (over, under) = grounds {
+                                let q = side(here), facing = side(n[Int(v)]).dot(over.up), ground = facing < 0 ? under ?? over : over
+                                // What is thin moves as one, so how deep a point lies doesn't count.
+                                let w = under == nil ? w
+                                    : s * falloff(distanceSquared: over.spot(q).dot(over.spot(q)), radius: 1) * (1 - Float(mesh.surfaces[Int(v)].mask) / 255)
+                                let own = ground.facing(side(n[Int(v)]))
+                                if own > 0 {
+                                    // A smooth bend stays. Averaging alone would shave it off bit by bit.
+                                    var bend = -ground.level(at: q)
+                                    for k in around { bend += ground.level(at: side(p[Int(near[k])])) / Float(around.count) }
+                                    goal -= side(ground.up) * (bend * own * ground.trust)
+                                    ease -= side(ground.up) * (lift(ground, q) * own * w)
+                                }
+                                if own < 1 {
+                                    // What faces sideways goes along with what is next to it.
+                                    let along = under == nil
+                                        ? top.lift(at: over.spot(q)) * smoothstep(-0.6, 0, facing) : rim.lift(at: over.spot(q))
+                                    ease -= side(over.up) * (along * (1 - own) * w)
+                                }
+                            }
+                            targets.append(mix(here, goal, even) + ease)
+                        }
                     }
                 }
             }

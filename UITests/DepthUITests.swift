@@ -98,6 +98,80 @@ final class DepthUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["side-view"].exists)
     }
 
+    /// Puts a pull and a line right afterwards, with a finger that shakes and lands a little off.
+    @MainActor func testMovingItAfterwards() {
+        let (app, finger) = start()
+        let grip = app.descendants(matching: .any)["grip"].firstMatch
+        func nudge(by way: CGVector, stay: Double = 0) {
+            let size = finger.canvas.frame.size, at = CGPoint(x: grip.frame.midX + 13, y: grip.frame.midY - 11)
+            finger.trace((0...8).map { i in
+                let t = CGFloat(i) / 8, off: CGFloat = i == 0 || i == 8 ? 0 : i % 2 == 0 ? 4 : -4
+                return ((at.x + way.dx * t + off) / size.width, (at.y + way.dy * t - off) / size.height)
+            }, rest: stay)
+        }
+        app.buttons["brush-grab"].tap()
+        sleep(1)
+        keepPicture("n1 how big")
+        sleep(3)
+        finger.drag(0.45, 0.38, to: 0.36, 0.26)
+        XCTAssertTrue(grip.waitForExistence(timeout: 5))
+        sleep(2)
+        keepPicture("n2 pulled")
+        let before = grip.frame
+        askForPicture("held-nudge")
+        nudge(by: CGVector(dx: 150, dy: 30), stay: 7)
+        sleep(2)
+        keepPicture("n3 moved")
+        XCTAssertGreaterThan(grip.frame.midX, before.midX + 40)
+        XCTAssertLessThan(grip.frame.midX, before.midX + 80, "Slower than the finger")
+        app.buttons["undo"].tap()
+        XCTAssertFalse(app.buttons["undo"].isEnabled, "It is still one step")
+        XCTAssertTrue(grip.waitForNonExistence(timeout: 5))
+
+        app.buttons["mode-draw"].tap()
+        finger.trace([(0.35, 0.40), (0.45, 0.37), (0.55, 0.40)])
+        XCTAssertTrue(grip.waitForExistence(timeout: 5))
+        sleep(1)
+        keepPicture("n4 drawn")
+        nudge(by: CGVector(dx: -60, dy: 130))
+        sleep(1)
+        keepPicture("n5 line moved")
+        sleep(3)
+        keepPicture("n6 a little later")
+        finger.place(grip.frame.midX / finger.canvas.frame.width, grip.frame.midY / finger.canvas.frame.height).tap()
+        XCTAssertTrue(app.staticTexts["notice"].waitForExistence(timeout: 5))
+        app.buttons["undo"].tap()
+        XCTAssertFalse(app.buttons["undo"].isEnabled, "One line is one step, and a tap on the grip draws nothing")
+    }
+
+    /// Lumps as big as a finger pulls them, rubbed away, and creases as they come.
+    @MainActor func testSmoothingLumps() {
+        let (app, finger) = start("-noLessons")
+        app.buttons["mirror"].tap()
+        app.buttons["brush-grab"].tap()
+        finger.drag(0.45, 0.42, to: 0.45, 0.36)
+        finger.drag(0.62, 0.50, to: 0.66, 0.46)
+        finger.drag(0.35, 0.53, to: 0.35, 0.58)
+        sleep(2)
+        keepPicture("s1 lumps")
+        app.buttons["brush-smooth"].tap()
+        func rub() {
+            finger.trace((0...9).map { i in (i % 2 == 0 ? 0.25 : 0.75, 0.36 + 0.025 * CGFloat(i)) }, seconds: 3)
+        }
+        rub()
+        sleep(1)
+        keepPicture("s2 rubbed once")
+        rub()
+        rub()
+        sleep(1)
+        keepPicture("s3 rubbed three times")
+        app.buttons["brush-crease"].tap()
+        finger.trace([(0.25, 0.42), (0.5, 0.39), (0.75, 0.43)])
+        finger.trace([(0.3, 0.52), (0.5, 0.56), (0.7, 0.52)])
+        sleep(1)
+        keepPicture("s4 creases")
+    }
+
     /// A small camp, drawn with nothing but a finger, the way someone who has never used 3D would:
     /// each thing where it should appear, and the person from the head down.
     @MainActor func testDrawingACamp() {

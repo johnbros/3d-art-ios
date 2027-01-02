@@ -107,7 +107,8 @@ struct SideWindowFrame: View {
     }
 }
 
-/// A dot on the spot that the depth bar moves, once the finger has let go of it.
+/// A dot on the spot that can still be moved, once the finger has let go of it, and beside it the
+/// grip to drag it by. The finger is then on neither.
 struct SpotMark: View {
     let studio: Studio
     /// What was just drawn is marked for a moment only, since the next line may well go right there.
@@ -120,19 +121,48 @@ struct SpotMark: View {
 
     var body: some View {
         if let spot = studio.steeredSpot {
-            Circle()
-                .fill(.orange)
-                .overlay { Circle().strokeBorder(.white, lineWidth: 1.5) }
-                .shadow(color: .black.opacity(0.5), radius: 3)
-                .frame(width: 13, height: 13)
-                .opacity(isFresh || studio.mode != .draw || studio.sideWindow != nil ? 1 : 0)
-                .position(spot)
-                .accessibilityHidden(true)
+            let isPlain = isFresh || studio.mode != .draw || studio.sideWindow != nil
+            ZStack {
+                if let grip = studio.grip { handle(at: CGPoint(x: CGFloat(grip.at.x), y: CGFloat(grip.at.y)), from: spot).opacity(isPlain ? 1 : 0.55) }
+                Circle()
+                    .fill(.orange)
+                    .overlay { Circle().strokeBorder(.white, lineWidth: 1.5) }
+                    .shadow(color: .black.opacity(0.5), radius: 3)
+                    .frame(width: 13, height: 13)
+                    .opacity(isPlain ? 1 : 0)
+                    .position(spot)
+                    .accessibilityHidden(true)
+            }
                 .task(id: Mark(count: studio.markCount, isNext: studio.steersNext)) {
                     isFresh = true
                     try? await Task.sleep(for: .seconds(2.5))
                     if !Task.isCancelled { withAnimation(.easeOut) { isFresh = false } }
                 }
+        }
+    }
+}
+
+extension SpotMark {
+    private func handle(at place: CGPoint, from spot: CGPoint) -> some View {
+        ZStack {
+            Path { line in
+                line.move(to: spot)
+                line.addLine(to: place)
+            }
+            .stroke(.orange, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            .shadow(color: .black.opacity(0.5), radius: 2)
+            Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(.orange, in: .circle)
+                .overlay { Circle().strokeBorder(.white, lineWidth: 1.5) }
+                .shadow(color: .black.opacity(0.5), radius: 4)
+                .position(place)
+                .accessibilityElement()
+                .accessibilityLabel("Move it")
+                .accessibilityHint("Drag to move what you just made, slower than your finger")
+                .accessibilityIdentifier("grip")
         }
     }
 }

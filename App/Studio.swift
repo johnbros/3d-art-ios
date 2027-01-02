@@ -25,6 +25,8 @@ final class Studio {
     /// Whether there is something that can be pushed nearer or farther, and the spot on screen.
     private(set) var canSteer = false
     private(set) var steeredSpot: CGPoint?
+    private(set) var grip: Grip?
+    private var gripTaps = 0
     private(set) var hasLastMark = false
     private(set) var isLastPuff = false
     private(set) var lineFooting: LineFooting?
@@ -111,6 +113,7 @@ final class Studio {
     var kind: BrushKind = .build {
         didSet {
             session.kind = kind
+            if kind != oldValue { showBrush() }
             if explained.insert(kind).inserted { tell(kind.explanation, for: kind == .protect ? 5 : 2.6) }
             refresh()
         }
@@ -245,6 +248,19 @@ final class Studio {
 
     /// The size ring shown while the brush dial is turned.
     var isAdjustingBrush = false
+    /// A brush that was just picked up shows how big it is, until the dial for that has been found.
+    private(set) var isShowingBrush = false
+    @ObservationIgnored private var brushTimer: Task<Void, Never>?
+
+    private func showBrush() {
+        brushTimer?.cancel()
+        guard !learned.contains(.size), mode == .sculpt else { return isShowingBrush = false }
+        withAnimation(.easeOut(duration: 0.15)) { isShowingBrush = true }
+        brushTimer = Task {
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { withAnimation(.easeOut) { isShowingBrush = false } }
+        }
+    }
 
     /// Set by the canvas: starts drawing again after a rest.
     @ObservationIgnored var wake: () -> Void = {}
@@ -605,12 +621,17 @@ final class Studio {
         }
         update(\.canUndo, session.canUndo)
         update(\.canRedo, session.document.canRedo)
-        update(\.isStroking, session.isStroking || session.isDrawing)
+        update(\.isStroking, session.isStroking || session.isDrawing || session.isNudging)
         update(\.triangleCount, session.mesh?.triangleCount ?? 0)
         update(\.bubble, makeBubble())
         update(\.sideWindow, makeSideWindow())
         update(\.canSteer, session.canSteer)
         update(\.hasLastMark, session.hasLastMark)
+        update(\.grip, session.grip)
+        if isShowingBrush, !session.touchesAreIdle { isShowingBrush = false }
+        if session.gripTaps > gripTaps { tell("Drag this to move it any way. It goes slower than your finger.", for: 4) }
+        gripTaps = session.gripTaps
+        if session.isNudging { learn(mode == .draw ? .lineDepth : .steer) }
         update(\.isLastPuff, session.isLastPuff)
         update(\.lineFooting, session.lineFooting)
         if steersNext != session.steersNext { steersNext = session.steersNext }

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import ArtCore
@@ -132,6 +133,56 @@ import Testing
         let bump = reach(mesh)
         _ = stroke(.smooth, on: mesh, dabs: 300)
         #expect(reach(mesh) < bump - 0.01)
+    }
+
+    /// A lump as wide as the brush, on clay that is coarse or dense.
+    @Test(arguments: [24, 90]) func aFewRubsTakeAwayALumpAsBigAsTheBrush(detail: Int) {
+        var lumpy = StartingShape.ball.makeMesh(detail: detail)
+        let top = Vec3(0, 0, 1)
+        for i in lumpy.positions.indices {
+            lumpy.positions[i] += top * (0.15 * falloff(distanceSquared: (lumpy.positions[i] - top).lengthSquared, radius: 0.3))
+        }
+        let mesh = SculptMesh(lumpy), stroke = SculptStroke(on: mesh, brush: .standard(.smooth), mirror: false)
+        #expect(reach(mesh, toward: top) > 1.14)
+        for rub in 0..<4 {
+            for i in -5...5 { stroke.apply(dabOnBall(Vec3(Float(rub % 2 == 0 ? i : -i) * 0.05, 0, 1), radius: 0.3)) }
+        }
+        _ = stroke.finish()
+        #expect(reach(mesh, toward: top) < 1.045, "\(reach(mesh, toward: top))")
+        // And nothing was worn away around it.
+        #expect(mesh.positions.allSatisfy { $0.length > 0.99 })
+    }
+
+    @Test func smoothingABallLeavesItAsBigAsItWas() {
+        let mesh = SculptMesh(StartingShape.ball.makeMesh(detail: 60))
+        let stroke = SculptStroke(on: mesh, brush: .standard(.smooth), mirror: true)
+        for i in 0..<400 { stroke.apply(dabOnBall(Vec3(sin(Float(i) * 0.7), cos(Float(i) * 0.31), 0.9), radius: 0.35)) }
+        _ = stroke.finish()
+        for p in mesh.positions { #expect(abs(p.length - 1) < 0.02, "\(p.length)") }
+    }
+
+    @Test func aThinRoofIsSmoothedOnBothSides() {
+        var roof = StartingShape.slab.makeMesh(detail: 60)
+        let thick = roof.bounds.size.y, dent = Vec3(0, 0, 0)
+        for i in roof.positions.indices {
+            let p = roof.positions[i], d = Vec3(p.x, 0, p.z) - dent
+            roof.positions[i].y -= 0.15 * falloff(distanceSquared: d.lengthSquared, radius: 0.35)
+        }
+        let mesh = SculptMesh(roof), stroke = SculptStroke(on: mesh, brush: .standard(.smooth), mirror: false)
+        func side(_ up: Float) -> Float { mesh.hit(by: Ray(origin: Vec3(0, 5 * up, 0), direction: Vec3(0, -up, 0)))!.position.y }
+        #expect(side(1) < thick / 2 - 0.14)
+        for rub in 0..<6 {
+            for i in -5...5 {
+                let x = Float(rub % 2 == 0 ? i : -i) * 0.06
+                let hit = mesh.hit(by: Ray(origin: Vec3(x, 5, 0), direction: Vec3(0, -1, 0)))!
+                stroke.apply(.init(center: hit.position, normal: hit.normal, radius: 0.35))
+                stroke.finishBatch()
+            }
+        }
+        _ = stroke.finish()
+        #expect(side(1) > thick / 2 - 0.05 && side(-1) > -thick / 2 - 0.05, "\(side(1)) \(side(-1)) \(thick)")
+        // As thick as it was.
+        #expect(abs(side(1) - side(-1) - thick) < 0.03)
     }
 
     @Test func grabMovesTheMiddleAsFarAsTheFinger() {

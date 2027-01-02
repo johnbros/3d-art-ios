@@ -114,6 +114,12 @@ public final class SculptSession {
     /// What it was before each part of it, for undo.
     var figurePast: [Figure?] = []
     var markSteering: MarkSteering?
+    /// What moves the last pull or line a little at a time. See Nudging.swift.
+    public internal(set) var grip: Grip?
+    var gripWay: Int?
+    var nudge: Nudge?
+    /// How often the grip was tapped and not dragged.
+    public private(set) var gripTaps = 0
     /// The depth bar was told to leave the last line alone.
     var wantsNext = false
     /// A finished outline, waiting to be filled.
@@ -205,6 +211,9 @@ public final class SculptSession {
         var normal: Vec3
         var tip: Vec3
         var lift: Vec3
+        /// How it was held, and where it was looked at from.
+        var isSteered: Bool
+        var view: OrbitCamera
         var radius: Float
         /// Nothing else may have happened since.
         var revision: Int
@@ -233,6 +242,7 @@ public final class SculptSession {
     }
 
     public var mesh: SculptMesh? { document.meshes[activeID] }
+    public var touchesAreIdle: Bool { touches.isIdle }
     public var isStroking: Bool { live != nil || markSteering?.isTakenBack == true }
     public var canUndo: Bool { document.canUndo || live?.stroke.hasChanges == true }
 
@@ -257,6 +267,11 @@ public final class SculptSession {
     private func handle(_ actions: [TouchAction]) {
         for action in actions {
             switch action {
+            case .strokeBegan(let p) where isOnGrip(p): beginNudge(p)
+            case .strokeMoved(let p) where nudge != nil: moveNudge(p)
+            case .strokeEnded where nudge != nil: endNudge()
+            case .strokeCancelled where nudge != nil: cancelNudge()
+            case .tap(let p) where isOnGrip(p), .doubleTap(let p) where isOnGrip(p): gripTaps += 1
             case .strokeBegan(let p):
                 switch mode {
                 case .shapes, .scene: beginMove(p)
@@ -369,6 +384,7 @@ public final class SculptSession {
 
     /// Whether one finger here works on something. Anywhere else it turns the view.
     private func canWork(at point: Vec2) -> Bool {
+        if isOnGrip(point) { return true }
         // A pen can start anywhere. The View dial turns things while it is out.
         if mode == .draw { return true }
         if mode == .shapes || mode == .scene, handle(at: point) != nil { return true }
@@ -459,7 +475,7 @@ public final class SculptSession {
     /// Where the last pull ended, while it can still be changed.
     public var lastPulled: Vec3? {
         guard mode == .sculpt, canSteer else { return nil }
-        return live == nil ? lastPull?.tip : hold?.finger == nil ? hold?.tip : nil
+        return live == nil ? lastPull?.tip : hold?.finger == nil || hold?.isNudged == true ? hold?.tip : nil
     }
 
     private func takeHold(_ new: inout LiveStroke, of hold: Hold, radius: Float) {
@@ -474,7 +490,7 @@ public final class SculptSession {
         finishStroke()
         guard kind == .grab, let hit = sceneHit(raised(p)), document.scene[hit.object]?.isLocked != true else { return }
         lastPull = LastPull(
-            object: hit.object, isTwin: hit.isTwin, brush: brush, start: hit.position, normal: hit.normal, tip: hit.position, lift: .zero,
+            object: hit.object, isTwin: hit.isTwin, brush: brush, start: hit.position, normal: hit.normal, tip: hit.position, lift: .zero, isSteered: false, view: camera,
             radius: brushRadius(.grab, at: hit.position), revision: document.revision, isRecorded: false)
     }
 
@@ -486,9 +502,27 @@ public final class SculptSession {
         let b = pull.isRecorded ? pull.brush : brushes[.grab]!
         let radius = pull.isRecorded ? pull.radius : brushRadius(.grab, at: pull.start)
         guard var new = makeStroke(on: pull.object, isTwin: pull.isTwin, with: b, .grab, at: .zero) else { return }
-        takeHold(&new, of: Hold(pull.start, pull.normal, at: nil, tip: pull.tip, lift: pull.lift, camera), radius: radius)
+        // From another side, what the finger is over has nothing to do with what it holds.
+        let isTurned = pull.view.yaw != camera.yaw || pull.view.pitch != camera.pitch
+        takeHold(
+            &new,
+            of: Hold(pull.start, pull.normal, at: nil, tip: pull.tip, lift: pull.lift, isSteered: pull.isSteered || isTurned, camera),
+            radius: radius)
         live = new
     }
+
+    /// Moves the end of the last pull on screen.
+    func nudgePull(by way: Vec2) {
+        if live == nil {
+            reopenPull()
+            nudge?.hold = nil
+        }
+        guard live?.hold != nil else { return }
+        if nudge?.hold == nil { nudge?.hold = live!.hold }
+        live!.hold!.nudge(by: way, camera, viewport)
+    }
+
+    func putBack(_ hold: Hold) { live?.hold = hold }
 
     func steerPull(by points: Float) {
         if live == nil { reopenPull() }
@@ -606,6 +640,7 @@ public final class SculptSession {
     /// the other thumb can reach the controls during a stroke or a drag. The finger has to
     /// land again to go on.
     public func finishTouch() {
+        endNudge()
         finishAdjusting()
         fillAt = nil
         paintBefore = nil
@@ -686,7 +721,8 @@ public final class SculptSession {
             if let hold = current.hold {
                 lastPull = LastPull(
                     object: current.object, isTwin: isOnTwin, brush: current.stroke.brush, start: hold.start, normal: hold.normal,
-                    tip: delta == nil ? hold.start : hold.tip, lift: delta == nil ? .zero : hold.lift, radius: current.radius, revision: document.revision,
+                    tip: delta == nil ? hold.start : hold.tip, lift: delta == nil ? .zero : hold.lift,
+                    isSteered: hold.isSteered, view: camera, radius: current.radius, revision: document.revision,
                     isRecorded: delta != nil)
             }
             live = nil
@@ -703,6 +739,7 @@ public final class SculptSession {
     @discardableResult
     public func tick(time: Double, strokeBudget: Double = 0.006) -> Bool {
         handle(touches.tick(time: time))
+        workOnNudge()
         workOnStroke(budget: strokeBudget)
         workOnLine(time: time)
         play(time)
@@ -714,7 +751,8 @@ public final class SculptSession {
             camera = .blend(f.from, f.to, smoothstep(0, 1, t))
             flight = t < 1 ? f : nil
         }
-        return live != nil || isWatching || markSteering != nil || isPlaying || boneDrag != nil || move != nil || line != nil || flight != nil || !touches.isIdle
+        settleGrip()
+        return live != nil || nudge != nil || isWatching || markSteering != nil || isPlaying || boneDrag != nil || move != nil || line != nil || flight != nil || !touches.isIdle
     }
 
     /// Zooming moves toward what the view turns around. Far away that is the middle of the

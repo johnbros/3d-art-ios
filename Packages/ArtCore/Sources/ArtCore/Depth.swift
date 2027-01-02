@@ -64,8 +64,14 @@ struct Hold {
     /// How near or far it is was set on purpose, by the other thumb or by turning the view. It no
     /// longer goes by the surface then.
     private(set) var isSteered = false
+    /// The finger is on the grip, after the pull itself.
+    private(set) var isNudged = false
 
-    init(_ start: Vec3, _ normal: Vec3, at finger: Vec2?, tip: Vec3? = nil, lift: Vec3 = .zero, _ camera: OrbitCamera) {
+    init(
+        _ start: Vec3, _ normal: Vec3, at finger: Vec2?, tip: Vec3? = nil, lift: Vec3 = .zero, isSteered: Bool = false,
+        _ camera: OrbitCamera
+    ) {
+        self.isSteered = isSteered
         self.normal = normal
         self.lift = lift
         self.start = start
@@ -109,6 +115,20 @@ struct Hold {
         let halfway = camera.ray(through: (from + finger + slip) / 2, viewport), straight = (start + tip) / 2
         let rise = surface(halfway).map { $0 - straight } ?? .zero
         lift = rise.dot(halfway.direction) < 0 ? rise : .zero
+    }
+
+    /// Moves it on screen from where it is, with a finger that is somewhere else.
+    mutating func nudge(by way: Vec2, _ camera: OrbitCamera, _ viewport: Viewport) {
+        if !isNudged || finger == nil {
+            guard let at = camera.project(tip, viewport) else { return }
+            isNudged = true
+            finger = at
+            met = at
+            slip = .zero
+            view = camera
+            pane = Pane(through: tip, facing: camera)
+        }
+        finger! += way
     }
 
     mutating func push(_ distance: Float, _ viewport: Viewport) {
@@ -162,6 +182,8 @@ struct LastMark {
     var revision: Int
     /// What came nearer together with it.
     var approach: Approach?
+    /// It was pushed nearer or farther, so it no longer lies or stands on anything.
+    var isLoose = false
 }
 
 /// The depth bar is moving what was drawn last, or nothing but where the next line goes.
@@ -171,6 +193,7 @@ struct MarkSteering {
     /// The line is out of the sketch while it moves.
     var isTakenBack = false
     var approach: Approach?
+    var isLoose = false
 }
 
 extension Drawing.Line {
@@ -232,7 +255,7 @@ extension SculptSession {
     /// The middle of what the depth bar would move, or where the last pull got to.
     public var steeredPlace: Vec3? {
         if mode == .sculpt { return lastPulled }
-        guard canSteer, sheet == nil, line == nil else { return nil }
+        guard canSteer, line == nil else { return nil }
         if showsNext { return depthInQuestion?.tip }
         guard hasLastMark else { return nil }
         switch markSteering?.what ?? lastMark?.what {
@@ -257,6 +280,8 @@ extension SculptSession {
         }
         if let l = line { return steerLine(by: size(at: l.places.last?.position ?? l.anchor)) }
         if markSteering == nil { beginSteeringMark() }
+        markSteering!.isLoose = true
+        nudge?.mark = nil
         switch markSteering?.what {
         case .line(var moved):
             let away = Pane(through: .zero, facing: camera).normal * -size(at: moved.center)
@@ -264,14 +289,8 @@ extension SculptSession {
             markSteering!.what = .line(moved)
             lineMesh = SculptMesh(Drawing(lines: [moved]).makeMesh())
         case .puff(let id):
-            guard var object = document.scene[id] else { return }
-            var way = Pane(through: .zero, facing: camera).normal * size(at: object.transform.position)
-            // One that is alike on both sides stays in the middle, or it would turn into two.
-            if object.mirrors, !document.scene.isPair(id) { way.x = 0 }
-            object.transform.position -= way
-            var scene = document.scene
-            scene[id] = object
-            document.preview(scene)
+            guard let place = document.scene[id]?.transform.position else { return }
+            movePuff(id, to: place - Pane(through: .zero, facing: camera).normal * size(at: place))
         case nil:
             guard markSteering != nil else { return }
             let now = depthOfNext
@@ -311,12 +330,12 @@ extension SculptSession {
         }
     }
 
-    private func beginSteeringMark() {
+    func beginSteeringMark() {
         guard !steersNext, let mark = lastMark else {
             markSteering = MarkSteering(before: document.scene)
             return
         }
-        markSteering = MarkSteering(before: document.scene, what: mark.what)
+        markSteering = MarkSteering(before: document.scene, what: mark.what, isLoose: mark.isLoose)
         if case .line = mark.what {
             markSteering!.isTakenBack = true
             markSteering!.approach = mark.approach
@@ -333,11 +352,12 @@ extension SculptSession {
         case .line(let line):
             lineMesh = nil
             addLine(line, steering.approach)
+            lastMark?.isLoose = steering.isLoose
             if linesStick { drawDepth = line.points.last?.position }
         case .puff(let id):
-            document.keepPreview(since: steering.before)
+            if document.scene != steering.before { redoLastStep(from: steering.before) }
             if let object = document.scene[id] {
-                lastMark = LastMark(what: .puff(id), center: object.transform.position, revision: document.revision)
+                lastMark = LastMark(what: .puff(id), center: object.transform.position, revision: document.revision, isLoose: steering.isLoose)
             }
         case nil: break
         }
@@ -349,7 +369,7 @@ extension SculptSession {
 
     /// What is being moved right now, if its depth is anyone's guess.
     private var depthInQuestion: (start: Vec3?, tip: Vec3, pane: Pane)? {
-        if let hold, hold.finger == nil || (hold.tip - hold.start).length > 3 * camera.worldPerPoint(at: hold.start, viewport) {
+        if let hold, hold.finger == nil || hold.isNudged || (hold.tip - hold.start).length > 3 * camera.worldPerPoint(at: hold.start, viewport) {
             return (hold.start, hold.tip, hold.pane)
         }
         if let line, line.pen != .erase, line.places.count > 3, !line.followsSurface, sheet == nil {

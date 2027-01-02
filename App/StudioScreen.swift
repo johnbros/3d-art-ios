@@ -108,6 +108,8 @@ struct StudioScreen: View {
             SideWindowFrame(studio: studio)
             if studio.isAdjustingBrush {
                 if studio.mode == .draw { PenPreview(studio: studio) } else { BrushPreview(brush: studio.brush) }
+            } else if studio.isShowingBrush {
+                BrushPreview(brush: studio.brush, isHint: true)
             }
             if let share = studio.pictureProgress {
                 VStack(spacing: 14) {
@@ -459,7 +461,7 @@ struct StudioScreen: View {
                     Spacer()
                     switch studio.mode {
                     case .sculpt:
-                        Captioned("Size", isPointedOut: studio.lesson == .size || studio.lesson == .dig) {
+                        Captioned("Size", isPointedOut: studio.isShowingBrush || studio.lesson == .size || studio.lesson == .dig) {
                             BrushDial(studio: studio)
                         }
                     case .draw:
@@ -1089,6 +1091,7 @@ private struct PenPreview: View {
 /// The brush at its real size, shown in the middle of the screen while it is being set.
 private struct BrushPreview: View {
     let brush: Brush
+    var isHint = false
 
     var body: some View {
         ZStack {
@@ -1096,8 +1099,10 @@ private struct BrushPreview: View {
                 .fill(.orange.opacity(0.08 + 0.4 * Double(brush.strength)))
                 .stroke(.white, lineWidth: 2)
                 .frame(width: CGFloat(brush.screenRadius) * 2, height: CGFloat(brush.screenRadius) * 2)
-            Text("Size \(Int(brush.screenRadius.rounded()))  ·  Strength \(Int((brush.strength * 100).rounded()))%")
+            Text(isHint ? "This big. Drag the Size dial up or down to change it."
+                : "Size \(Int(brush.screenRadius.rounded()))  ·  Strength \(Int((brush.strength * 100).rounded()))%")
                 .font(.callout.monospacedDigit())
+                .shadow(color: .black.opacity(0.6), radius: 3)
                 .offset(y: CGFloat(Brush.radiusRange.upperBound) + 24)
         }
         .transition(.opacity)

@@ -53,9 +53,9 @@ public struct Brush: Equatable, Codable, Sendable {
     public static func standard(_ kind: BrushKind) -> Brush {
         switch kind {
         case .build: Brush(kind: kind, screenRadius: 34, strength: 0.5)
-        case .smooth: Brush(kind: kind, screenRadius: 40, strength: 0.5)
+        case .smooth: Brush(kind: kind, screenRadius: 60, strength: 0.7)
         case .grab: Brush(kind: kind, screenRadius: 70, strength: 1)
-        case .crease: Brush(kind: kind, screenRadius: 20, strength: 0.5)
+        case .crease: Brush(kind: kind, screenRadius: 30, strength: 0.7)
         case .flatten: Brush(kind: kind, screenRadius: 40, strength: 0.5)
         case .inflate: Brush(kind: kind, screenRadius: 40, strength: 0.5)
         case .protect: Brush(kind: kind, screenRadius: 34, strength: 1)
