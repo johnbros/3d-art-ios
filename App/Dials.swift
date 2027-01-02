@@ -2,10 +2,13 @@ import ArtCore
 import SwiftUI
 
 /// A round control that turns the model wherever the thumb drags, so the view can change
-/// even when the model fills the screen. Tap it to see the whole model.
+/// even when the model fills the screen. Tap it to get the usual view back.
 struct TurnDial: View {
     let studio: Studio
     @State private var last: CGSize?
+    /// Whether the thumb set off sideways. It goes on that way, because a thumb never goes quite
+    /// straight, and a view that also tips while it turns is hard to find back from.
+    @State private var isSideways: Bool?
     @State private var turn: CGFloat = 0
     @State private var tilt: CGFloat = 0
 
@@ -36,25 +39,34 @@ struct TurnDial: View {
                         self.last = move
                         return
                     }
-                    let step = CGSize(width: move.width - last.width, height: move.height - last.height)
+                    if isSideways == nil {
+                        guard hypot(move.width, move.height) > 6 else { return }
+                        isSideways = abs(move.width) >= abs(move.height)
+                        // What it took to tell isn't part of the turn.
+                        self.last = move
+                        return
+                    }
+                    let step = isSideways == true ? CGSize(width: move.width - last.width, height: 0)
+                        : CGSize(width: 0, height: move.height - last.height)
                     self.last = move
                     turn += step.width * 0.02
                     tilt += step.height * 0.02
                     // A thumb on a small dial needs to go further than one on the picture.
                     studio.turn(by: CGSize(width: step.width * 1.6, height: step.height * 1.6))
                 }
-                .onEnded { drag in
+                .onEnded { _ in
+                    if isSideways == nil { studio.resetView() }
                     last = nil
-                    if hypot(drag.translation.width, drag.translation.height) < 6 { studio.frameAll() }
+                    isSideways = nil
                 }
         )
         .accessibilityElement()
         .accessibilityLabel("Turn the model")
         .accessibilityValue(studio.facing)
-        .accessibilityHint("Drag to turn. Double tap to see the whole model.")
+        .accessibilityHint("Drag to turn. Double tap to get the usual view back.")
         .accessibilityIdentifier("turn")
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { studio.frameAll() }
+        .accessibilityAction { studio.resetView() }
         .accessibilityAdjustableAction { direction in
             studio.turn(by: CGSize(width: direction == .increment ? 60 : -60, height: 0))
         }

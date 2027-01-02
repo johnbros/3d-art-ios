@@ -1,0 +1,51 @@
+tap pieces
+wait 1
+tap new-piece
+tap Room or scene
+wait 3
+tap add a room
+wait 2
+touch 0.7865 0.4294
+has 0.000 1.510 -3.400 3.500 1.500 1.000
+color Sand
+touch 0.1879 0.4434
+has -3.400 1.510 0.100 3.400 1.500 1.000
+color Sand
+touch 0.5260 0.5794
+has 0.000 -0.040 0.000 3.500 0.500 3.500
+color Dark brown
+touch 0.1879 0.4434
+has -3.400 1.510 0.100 3.400 1.500 1.000
+tap copy
+wait 1
+look Front
+look Front
+drag 0.1546 0.4895 0.8767 0.4941
+is 3.400 1.510 0.100 3.400 1.500 1.000
+tap turn
+tap add
+tap Ceiling
+wait 8
+color Brown
+tap arch-round
+wait 1
+look Front
+look Front
+picture hall 1 gap
+tap fill it
+wait 1
+picture hall 2 filled
+tap arch-low
+wait 1
+picture hall 3 low
+tap arch-round
+tap turn
+drag 0.1493 0.3432 0.2674 0.2806
+drag 0.0746 0.2403 0.0746 0.2458
+drag 0.0746 0.2403 0.0746 0.2458
+drag 0.0746 0.2403 0.0746 0.2458
+drag 0.0746 0.2403 0.0746 0.2458
+picture hall 4 inside
+tap mode-scene
+wait 2
+picture hall 5 lit

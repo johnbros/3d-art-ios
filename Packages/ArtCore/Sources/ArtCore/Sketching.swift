@@ -212,7 +212,7 @@ extension SculptSession {
         guard ray.direction.y < -1e-4 else { return nil }
         let distance = ((line.level ?? line.anchor.y) + line.radius * 0.35 - ray.origin.y) / ray.direction.y
         // Near the horizon it runs off to nowhere useful.
-        return distance > 0 && distance < camera.distance * 3 ? ray.at(distance) : nil
+        return distance > 0 && distance < camera.distance * (camera.lens + 2) ? ray.at(distance) : nil
     }
 
     /// What is drawn on the ground stands on its lowest point, wherever it was begun, unless it is

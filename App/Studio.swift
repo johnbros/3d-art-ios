@@ -61,6 +61,15 @@ final class Studio {
     private(set) var joinCount: Int?
     private(set) var activeName = ""
     private(set) var handles: [Handle] = []
+    /// What the shape in hand has clicked into line with.
+    private(set) var guides: [[Vec2]] = []
+    private(set) var groundLine: Float?
+    private(set) var canBend = false
+    private(set) var canTurnArch = false
+    /// Which of the ready arches the picked shape has now, if it has one of them.
+    private(set) var readyArch: ReadyArch?
+    /// A wall that leaves a gap under the picked arch.
+    private(set) var gap: String?
     private(set) var measure: SculptSession.Measure?
     private(set) var snapCount = 0
     /// Where the view is from, in words.
@@ -139,8 +148,14 @@ final class Studio {
             wake()
         }
     }
+    @ObservationIgnored private var hasExplainedBend = false
     var tool = MoveTool.move {
         didSet {
+            // Not when the session picked it up itself, and is about to say more.
+            if tool == .bend, session.tool != tool, !hasExplainedBend {
+                hasExplainedBend = true
+                tell("Pull the arrow and the middle bends out. The ends stay where they are.", for: 4)
+            }
             session.tool = tool
             if tool != .move { learn(.turnAndSize) }
             refresh()
@@ -348,7 +363,7 @@ final class Studio {
         if isScene {
             use(SculptSession(
                 document: ArtDocument(scene: ArtCore.Scene(floor: 0)),
-                camera: nil, startingAt: OrbitCamera(distance: 12, yaw: 0.6, pitch: 0.42)), as: id, savedIn: store)
+                camera: nil, startingAt: .overAPlace), as: id, savedIn: store)
             mode = .shapes
         } else {
             let mesh = await Self.make(.ball)
@@ -684,6 +699,17 @@ final class Studio {
         update(\.measure, session.measure)
         update(\.snapCount, session.snapCount)
         update(\.facing, Self.words(for: session.camera))
+        update(\.guides, session.guides)
+        let isBending = mode == .shapes && session.tool == .bend
+        update(\.canBend, session.canBend)
+        if isBending {
+            update(\.canTurnArch, session.canTurnArch)
+            update(\.readyArch, session.readyArch)
+        }
+        if !session.isMoving {
+            update(\.gap, mode == .shapes && session.isPicked ? session.gaps.first.flatMap { session.document.scene[$0]?.name } : nil)
+        }
+        update(\.groundLine, session.groundLine)
         update(\.handles, session.isMoving && session.heldHandle == nil ? [] : session.handles)
         if mode != session.mode { mode = session.mode }
         if tool != session.tool { tool = session.tool }
@@ -705,8 +731,8 @@ final class Studio {
 
     private static func words(for camera: OrbitCamera) -> String {
         let yaw = camera.yaw.remainder(dividingBy: 2 * .pi)
+        guard camera.isFlat else { return "At an angle" }
         if camera.pitch > 1.4 { return "From above" }
-        guard abs(camera.pitch) < 0.05 else { return "At an angle" }
         if abs(yaw) < 0.05 { return "From the front" }
         return abs(yaw - .pi / 2) < 0.05 ? "From the side" : "At an angle"
     }
@@ -814,7 +840,12 @@ final class Studio {
         command { $0.undo() }
     }
     func redo() { command { $0.redo() } }
-    func frameAll() { command { $0.frameAll(animated: true) } }
+    /// Back to the view a piece opens in, however far it was turned.
+    func resetView() {
+        command { $0.resetView() }
+        // The lesson about the dial is done only by turning it.
+        if lesson != .turn { tell("Back to the usual view") }
+    }
     func turn(by drag: CGSize) {
         command { $0.turn(by: Vec2(Float(drag.width), Float(drag.height))) }
         if mode == .draw { learn(.lookAround) }
@@ -852,8 +883,28 @@ final class Studio {
             let back = await Self.make(.wall, detail: 36), side = await Self.make(.wall, detail: 36)
             self.session.addRoom(floor: floor, back: back, side: side)
             self.learn(.addShape)
-            self.tell("The room stays put. Tap Add again for furniture.", for: 4)
+            self.tell("The room stays put. Tap Add again for a ceiling or furniture.", for: 4)
         }
+    }
+
+    /// A ceiling that fits the walls there are.
+    func addCeiling() {
+        work {
+            guard self.session.addCeiling(await Self.make(.slab, detail: 72)) else {
+                return self.tell("A ceiling goes on top of walls. Add a room or a wall first.", for: 4)
+            }
+            self.learn(.addShape)
+            self.hasExplainedBend = true
+            self.tell("It fits your walls. To arch it, pull the green arrow up or tap Half circle.", for: 7)
+        }
+    }
+
+    func bend(to arch: ReadyArch) { command { $0.bend(to: arch) } }
+    func turnArch() { command { $0.turnArch() } }
+
+    func fillGaps() {
+        guard command({ $0.fillGaps() }) else { return }
+        tell("Filled. It goes on following the arch.", for: 3)
     }
 
     /// The color and finish of the picked shape.
@@ -938,7 +989,27 @@ final class Studio {
         }
     }
 
-    enum Angle { case front, side, top }
+    enum Angle: CaseIterable {
+        case front, side, top, usual
+
+        var title: String {
+            switch self {
+            case .front: "Front"
+            case .side: "Side"
+            case .top: "Top"
+            case .usual: "3D"
+            }
+        }
+
+        var facing: String {
+            switch self {
+            case .front: "From the front"
+            case .side: "From the side"
+            case .top: "From above"
+            case .usual: "At an angle"
+            }
+        }
+    }
 
     func look(from angle: Angle) {
         command { session in
@@ -946,6 +1017,7 @@ final class Studio {
             case .front: session.look(yaw: 0, pitch: 0)
             case .side: session.look(yaw: .pi / 2, pitch: 0)
             case .top: session.look(yaw: 0, pitch: .pi / 2)
+            case .usual: session.resetView()
             }
         }
     }

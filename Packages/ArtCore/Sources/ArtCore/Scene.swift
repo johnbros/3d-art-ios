@@ -25,6 +25,12 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
     public var stretch: Vec3?
     /// What bends it, once someone has put bones in.
     public var skeleton: Skeleton?
+    /// How its points were bowed, so that the arch can still be changed.
+    public var arch: Arch?
+    /// The arch whose underside its top follows.
+    public var meets: ObjectID?
+    /// How its points were raised to do that.
+    var filling: Filling?
     public var content: Content
 
     public enum Content: Equatable, Codable, Sendable {
@@ -61,6 +67,9 @@ public struct SceneObject: Equatable, Codable, Sendable, Identifiable {
         sourceChanged = try c.decodeIfPresent(Date.self, forKey: .sourceChanged)
         stretch = try c.decodeIfPresent(Vec3.self, forKey: .stretch)
         skeleton = try c.decodeIfPresent(Skeleton.self, forKey: .skeleton)
+        arch = try c.decodeIfPresent(Arch.self, forKey: .arch)
+        meets = try c.decodeIfPresent(ObjectID.self, forKey: .meets)
+        filling = try c.decodeIfPresent(Filling.self, forKey: .filling)
         content = try c.decode(Content.self, forKey: .content)
     }
 }

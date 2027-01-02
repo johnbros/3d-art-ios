@@ -25,7 +25,7 @@ struct FrameUniforms {
     float4x4 clipFromWorld;
     float4x4 worldFromObject;
     float4x4 worldNormalFromObject;
-    float4 eye;
+    float4 eye;     // w: how many times farther back the eye is than in the usual view
     float4 keyLight;
     float4 up;
     float4 circle;  // center and radius in pixels; radius 0 draws everywhere. w: 1 hides protected parts, -1 shows them like the rest
@@ -180,12 +180,14 @@ static float reaches(
     return sum / 16;
 }
 
-static float sunlight(float3 world, float3 normal, constant FrameUniforms &frame, depth2d<float> shadows)
+static float sunlight(float3 world, float3 normal, constant FrameUniforms &frame, depth2d<float> shadows, bool isStaged)
 {
     if (frame.sun.w <= 0) { return 1; }
+    // Seen straight on there is no telling a shadow from a dark shape beside it, so they are faint.
+    float faint = 0.75 * saturate(log2(max(frame.eye.w, 1.0)) / 6);
     // Sides that face away from the sun are in their own shade.
     return min(
-        reaches(world, normal, frame.sunFromWorld, frame.sun, shadows),
+        mix(reaches(world, normal, frame.sunFromWorld, frame.sun, shadows), 1.0, isStaged ? 0.0 : faint),
         smoothstep(-0.02, 0.22, dot(normal, frame.sun.xyz)));
 }
 
@@ -299,7 +301,7 @@ fragment float4 modelFragment(
     float sky = dot(n, frame.up.xyz) * 0.5 + 0.5;
     float3 fill = mix(float3(0.10, 0.085, 0.08), float3(0.26, 0.30, 0.38), sky);
     // In a place, a sun that stays put throws shadows, to show what stands on what.
-    float sun = sunlight(in.world, n, frame, shadows);
+    float sun = sunlight(in.world, n, frame, shadows, isStaged);
     key *= mix(0.42, 1.0, sun);
     fill *= mix(0.72, 1.0, sun);
     float3 light = float3(1.0, 0.95, 0.88) * key * 1.05 + fill;
@@ -365,7 +367,8 @@ vertex float4 outlineVertex(
     float size = length(out);
     if (size > 1e-6) { place.xy += out / size * frame.look.y * 2 / frame.look.zw * place.w; }
     // A touch nearer, so the floor or wall it rests against doesn't hide the line.
-    place.z *= 1.004;
+    // The eye of a flat view is so far back that the same share would be many steps.
+    place.z *= 1 + 0.004 / frame.eye.w;
     return place;
 }
 
@@ -412,7 +415,7 @@ fragment float4 floorFragment(
     float3 color = mix(float3(0.45, 0.5, 0.62), float3(1.0, 0.62, 0.25), middle);
     if (lighting.sun.w > 0) {
         float3 up = float3(0, 1, 0);
-        float3 light = lighting.sun.rgb * frame.sun.y * sunlight(in.world, up, frame, shadows)
+        float3 light = lighting.sun.rgb * frame.sun.y * sunlight(in.world, up, frame, shadows, true)
             + skylight(in.world, up, lighting, dome) + lamplight(in.world, up, lighting, { lampA, lampB, lampC, lampD });
         float3 ground = mix(float3(0.34, 0.33, 0.32), float3(0.5), line * (lighting.settings.y > 0 ? 0 : 0.25));
         // Runs out into the haze where the ground meets the sky.
@@ -423,7 +426,7 @@ fragment float4 floorFragment(
         // A real floor: a soft surface, and no mirror line, since a room has no middle.
         float ground = 0.55 * fade;
         float3 surface = mix(float3(0.075, 0.08, 0.10), float3(0.30, 0.33, 0.40), line * 0.5);
-        float shade = (1 - sunlight(in.world, float3(0, 1, 0), frame, shadows)) * saturate(sight.y * 4);
+        float shade = (1 - sunlight(in.world, float3(0, 1, 0), frame, shadows, false)) * saturate(sight.y * 4);
         return float4(mix(surface, float3(0.012, 0.013, 0.018), shade), max(ground, shade * 0.6));
     }
     return float4(color, max(line * 0.20, middle * 0.55) * fade);

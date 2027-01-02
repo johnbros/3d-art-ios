@@ -8,7 +8,16 @@ struct HandlesOverlay: View {
 
     var body: some View {
         let handles = studio.handles, held = studio.session.heldHandle
-        SwiftUI.Canvas { context, _ in
+        let guides = studio.guides, ground = studio.groundLine
+        SwiftUI.Canvas { context, size in
+            if let ground {
+                // Seen exactly from the side, the floor itself is too thin to see.
+                var line = Path()
+                line.move(to: CGPoint(x: 0, y: CGFloat(ground)))
+                line.addLine(to: CGPoint(x: size.width, y: CGFloat(ground)))
+                context.stroke(line, with: .color(.white.opacity(0.22)), lineWidth: 1)
+            }
+            for guide in guides { drawGuide(guide, in: &context) }
             // Far parts first, so near ones cross over them.
             for handle in handles where held == nil || held?.axis == handle.axis {
                 switch handle.kind {
@@ -23,6 +32,17 @@ struct HandlesOverlay: View {
     static func color(_ axis: Int) -> Color {
         [Color(red: 1, green: 0.36, blue: 0.38), Color(red: 0.45, green: 0.85, blue: 0.35),
             Color(red: 0.35, green: 0.62, blue: 1)][axis]
+    }
+
+    /// Where two shapes are in line.
+    private func drawGuide(_ corners: [Vec2], in context: inout GraphicsContext) {
+        var outline = Path()
+        outline.addLines(corners.map(point))
+        outline.closeSubpath()
+        context.fill(outline, with: .color(.yellow.opacity(0.1)))
+        context.stroke(
+            outline, with: .color(.yellow.opacity(0.95)),
+            style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round, dash: [6, 4]))
     }
 
     private func drawGrip(_ handle: Handle, in context: inout GraphicsContext) {
@@ -50,7 +70,7 @@ struct HandlesOverlay: View {
             layer.translateBy(x: CGFloat(knob.x), y: CGFloat(knob.y))
             layer.rotate(by: angle)
             var mark = Path()
-            if handle.kind == .arrow {
+            if !handle.isTwoSided {
                 mark.move(to: CGPoint(x: -7, y: 0)); mark.addLine(to: CGPoint(x: 7, y: 0))
                 mark.move(to: CGPoint(x: 1, y: -6)); mark.addLine(to: CGPoint(x: 7, y: 0)); mark.addLine(to: CGPoint(x: 1, y: 6))
             } else {

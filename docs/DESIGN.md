@@ -193,6 +193,26 @@ still. A finger that lands on something kept still turns the view, so furniture 
 about without pulling a wall along, and a tap on a wall offers to let it move. Things slid up to
 a wall stop there. With Stick off they go anywhere, through walls too.
 
+A finger on glass can't say how near or far it means. So a shape that stands on something is
+carried by what is under the finger, and any other shape, such as a ceiling or a shelf in the air,
+slides in an upright plane and keeps its depth. Seen from high up it is the height that stays. While
+Stick is on, a shape clicks into line with others: on top, right under, up against, level with, or
+in the middle of them. Words and a yellow outline say which.
+
+**Front, Side and Top** look straight at a place with no perspective, so what is in line looks in
+line whatever its depth. The direction that can't be seen there still has an arrow, drawn slanting
+the way a third direction is drawn on paper.
+
+**Ceiling**, also in Add, lays a slab on the walls that are there, level with their outsides.
+**Bend** bows any shape between its two ends. The ends stay where they are and the middle goes out,
+because that is what an arch on two walls does, and it never has to be fitted again. Something flat
+keeps its ends level with the wall tops and flush with their outsides, and something thick bends like
+a pipe. How it was bowed is kept with the shape, so an arch can be made higher, lower or flat again
+later, with whatever was sculpted on it since. An arch over an end wall leaves a gap, and a tip offers
+to fill it. From then on that wall follows the arch. It is the same
+wall, drawn up at the top, and how it was drawn up is kept too, so a flat ceiling gives back the
+very wall there was.
+
 A place has a sun that stays put and throws soft shadows, because without them nobody can tell
 what stands where. A form on its own has light that follows the viewer, and no shadows, so it
 always reads the same way while it is sculpted.
@@ -296,7 +316,9 @@ Apple offers only an older feature set.
   then are at the top.
 - **The Size dial:** drag up or down for size and sideways for strength, with the brush
   shown at its real size. One control replaces two sliders.
-- **The View dial:** turns the model even when it fills the screen, and while the other
+- **The View dial:** turns the model one way at a time, sideways or up and down, and a tap brings
+  back the usual view. Turning stops short of straight above, where going sideways would only spin
+  the picture. It works even when the model fills the screen, and while the other
   thumb is holding a brush down.
 - **Seeing past the finger:** a bubble above the finger shows the covered area, closer. The
   other option lifts the brush above the finger.
@@ -317,7 +339,7 @@ Later modes swap the brush row and keep everything else where it is.
 | Draw | Lines in the air, on shapes and on a flat sheet, as solids; puffed outlines; erasing | Moving single lines, several sheets, line styles |
 | Sculpt | Seven brushes, mirror, detail under the brush, evening out, joining, protecting and hiding | Stepping between coarse and fine, more brushes |
 | Paint | A brush, soften, fill, pick, five finishes, glass | Patterns, pictures to paint with, a palette of one's own |
-| Scenes | A floor, rooms, skies, a sun, lamps, soft shadows, kept views, finished pictures | Bounced light, blur with distance, haze |
+| Scenes | A floor, rooms, ceilings and arches, skies, a sun, lamps, soft shadows, kept views, finished pictures | Openings in walls, pointed arches, seeing past a wall that is in the way, bounced light, blur with distance, haze |
 | Animate | Poses over time, ready-made moves, bones with automatic weights, pulling a limb, sending all of it | Copying a pose to another moment, several motions in one piece, adjusting weights by hand |
 | Share | Lasting IDs, stable point order, USDZ models, pictures, a video of it turning, Blender and back | Stickers |
 

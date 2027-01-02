@@ -33,7 +33,9 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Turn the model | Drag beside it, or drag the View dial |
 | Slide and zoom | Two fingers |
 | Move in on a spot | Double tap it |
-| See the whole model | Double tap beside it, or tap the View dial |
+| See the whole model | Double tap beside it |
+| Get the usual view back | Tap the View dial |
+| Look straight from the front, side or top | In a scene, the buttons above the tools. Anywhere, More, Look from. Once more brings everything into view |
 | Undo, redo | Two-finger tap, three-finger tap, or the buttons |
 | Brush size | Drag the Size dial up or down |
 | Brush strength | Drag the Size dial sideways |
@@ -44,7 +46,11 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Hide a whole shape | Shapes, then More, Hide this shape |
 | Add a shape, or something you made | Shapes, then Add |
 | Start a room, with a floor and two walls | Shapes, then Add, Room |
-| Move, turn or size a shape | Pick the tool, then drag the shape or a handle |
+| Put a ceiling on the walls there are | Shapes, then Add, Ceiling |
+| Arch a ceiling, or bend any shape | Bend, then pull the arrow, or tap Low arch or Half circle. Other way turns it. A tip offers to fill the gap over an end wall |
+| Move, turn or size a shape | Pick the tool, then drag the shape or a handle. Pulling a side moves only that side |
+| Put a shape exactly on, under or level with another | Shapes, Move, with Stick on. It clicks into line, and a yellow outline shows with what |
+| Move a shape nearer or farther in a straight view | Drag the slanting arrow: down is nearer |
 | Color a shape | Color |
 | Stop a shape from being moved by accident | More, Keep this shape still |
 | Make touching shapes one piece of clay | Join |

@@ -112,6 +112,33 @@ extension BrushKind {
     }
 }
 
+/// An arch, for the tool that makes them.
+nonisolated struct ArchGlyph: Shape {
+    func path(in box: CGRect) -> Path {
+        var p = Path()
+        for inset in [0, box.width * 0.24] {
+            let r = box.width / 2 - inset
+            p.move(to: CGPoint(x: box.midX - r, y: box.maxY))
+            p.addArc(center: CGPoint(x: box.midX, y: box.maxY), radius: r, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+        }
+        for side in [-1.0, 1] {
+            p.move(to: CGPoint(x: box.midX + side * box.width / 2, y: box.maxY))
+            p.addLine(to: CGPoint(x: box.midX + side * box.width * 0.26, y: box.maxY))
+        }
+        return p
+    }
+}
+
+extension ReadyArch {
+    var title: String {
+        switch self {
+        case .flat: "Flat"
+        case .low: "Low arch"
+        case .round: "Half circle"
+        }
+    }
+}
+
 extension StartingShape {
     var title: String { rawValue.capitalized }
 

@@ -41,7 +41,9 @@ final class DetailUITests: XCTestCase {
         app.buttons["options"].tap()
         app.buttons["Front"].tap()
         sleep(1)
-        app.descendants(matching: .any)["turn"].firstMatch.tap()
+        // Once more, to see all of it.
+        app.buttons["options"].tap()
+        app.buttons["Front"].tap()
         sleep(1)
         keepPicture("f3 both eyes")
 

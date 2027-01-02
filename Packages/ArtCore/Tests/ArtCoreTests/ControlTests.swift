@@ -61,11 +61,40 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         #expect(widest > 140)
     }
 
-    @Test func tiltStopsAtStraightUpAndDown() {
+    @Test func tiltStopsBeforeTurningOnlySpinsThePicture() {
         var c = camera
         c.orbit(by: Vec2(0, 10_000))
-        #expect(c.pitch == .pi / 2)
-        #expect(abs(c.up.length - 1) < 1e-5)
+        #expect(c.pitch < 1.2 && c.pitch > 1)
+        c.orbit(by: Vec2(0, -20_000))
+        #expect(c.pitch > -1.2 && c.pitch < -1)
+        // From straight above, turning tips it back, a little at a time.
+        c.pitch = .pi / 2
+        c.orbit(by: Vec2(10, 0))
+        #expect(c.pitch < .pi / 2 && c.pitch > 1.4)
+        for _ in 0..<10 { c.orbit(by: Vec2(10, 0)) }
+        #expect(c.pitch < 1.2 && c.pitch > 1)
+    }
+
+    @Test func aFlatViewShowsWhatIsInLineInLine() {
+        var c = OrbitCamera(target: Vec3(0.5, 1, 0), distance: 9, yaw: 0, pitch: 0)
+        func gap() -> Float { (c.project(Vec3(3, 2, 3), phone)! - c.project(Vec3(3, 2, -3), phone)!).length }
+        #expect(gap() > 20)
+        let wide = c.project(Vec3(3, 1, 0), phone)!
+        c.lens = OrbitCamera.flatLens
+        #expect(gap() < 3)
+        // What is as far away as the middle stays where it was.
+        #expect((c.project(Vec3(3, 1, 0), phone)! - wide).length < 0.01)
+        let p = Vec3(1.2, 2.3, -2), at = c.project(p, phone)!
+        #expect((c.unproject(at, facingPlaneThrough: p, phone) - p).length < 0.01)
+    }
+
+    @Test func aViewSavedBeforeThereWereFlatOnesStillOpens() throws {
+        let old = #"{"target":[0,1,0],"distance":4,"yaw":0.5,"pitch":0.2}"#
+        let c = try JSONDecoder().decode(OrbitCamera.self, from: Data(old.utf8))
+        #expect(c.lens == 1 && c.distance == 4)
+        var flat = c
+        flat.lens = OrbitCamera.flatLens
+        #expect(try JSONDecoder().decode(OrbitCamera.self, from: JSONEncoder().encode(flat)) == flat)
     }
 
     @Test func theBubbleShowsTheBrushInItsMiddle() {
@@ -457,5 +486,34 @@ let phone = Viewport(size: Vec2(402, 874), topInset: 120, bottomInset: 190)
         s.viewport = phone
         drag(s, from: phone.center, to: phone.center + Vec2(6, 0), at: 0, lift: false)
         #expect(abs((s.cursor!.surface!.position - Vec3(3, 1, 0)).length - 2) < 0.15)
+    }
+
+    @Test func theViewTurnsAroundWhatWasMade() {
+        let s = SculptSession(document: ArtDocument(scene: Scene(floor: 0)), camera: .overAPlace)
+        s.viewport = phone
+        s.mode = .shapes
+        s.add(.ball, mesh: SculptMesh(StartingShape.ball.makeMesh(detail: 12)))
+        // Far in front of the middle of the floor, and straight ahead.
+        var scene = s.document.scene, c = s.camera
+        scene[s.activeID]!.transform = Transform(position: c.position - c.back * 4, scale: Vec3(repeating: 0.4))
+        s.document.perform(.scene(scene))
+        func spot() -> Vec2 { s.camera.project(s.bounds { _ in true }.center, s.viewport)! }
+        let was = spot()
+        c = s.camera
+        s.touchBegan(.init(id: 1, point: Vec2(40, 260), time: 0))
+        for i in 1...30 { s.touchMoved(.init(id: 1, point: Vec2(40 + Float(i) * 8, 260), time: Double(i) * 0.02)) }
+        s.touchEnded(.init(id: 1, point: Vec2(280, 260), time: 0.7))
+        #expect(abs(s.camera.yaw - c.yaw) > 0.5)
+        #expect((spot() - was).length < 20, "\(was) \(spot())")
+        // Nor does it drift when that is off to one side and the view goes all the way round.
+        for isFlat in [false, true] {
+            if isFlat { s.look(yaw: 0, pitch: 0); for i in 0..<60 { s.tick(time: 1000 + Double(i) * 0.016) } }
+            s.camera.target += s.camera.right * 2
+            let start = spot(), distance = (s.camera.position - s.bounds { _ in true }.center).length / s.camera.lens
+            for i in 0..<200 { s.turn(by: Vec2(12, 0)); s.tick(time: 2000 + Double(i) * 0.016) }
+            for i in 0..<60 { s.tick(time: 3000 + Double(i) * 0.016) }
+            #expect(abs((s.camera.position - s.bounds { _ in true }.center).length - distance) < 0.4 * distance, "\(distance) \(s.camera)")
+            #expect((spot() - start).length < 60, "\(isFlat) \(start) \(spot())")
+        }
     }
 }

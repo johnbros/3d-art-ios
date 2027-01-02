@@ -3,47 +3,47 @@ tap animate-bones
 tap Put together
 wait 4
 look Side
-tap turn
-drag 0.6679 0.4581 0.4927 0.4486
+look Side
+drag 0.6612 0.4584 0.4931 0.4492
 did
-drag 0.4927 0.4486 0.3174 0.4486
+drag 0.4931 0.4493 0.3254 0.4493
 did
-drag 0.3174 0.4486 0.1009 0.4676
+drag 0.3248 0.4492 0.1169 0.4675
 did
-drag 0.6679 0.4581 0.8225 0.4628
+drag 0.6612 0.4584 0.8095 0.4629
 did
-drag 0.8225 0.4628 0.9875 0.4676
+drag 0.8262 0.4628 0.9930 0.4676
 did
 look Front
-tap turn
-drag 0.7461 0.4895 0.7646 0.5848
+look Front
+drag 0.7317 0.4880 0.7491 0.5778
 did
-drag 0.7646 0.5848 0.7689 0.6736
+drag 0.7456 0.5762 0.7496 0.6586
 did
 look Side
-tap turn
-drag 0.6867 0.4826 0.6870 0.5324
+look Side
+drag 0.6776 0.4817 0.6779 0.5291
 did
-drag 0.6870 0.5324 0.6765 0.5724
+drag 0.6780 0.5291 0.6680 0.5672
 did
 drag 0.0746 0.2403 0.3454 0.2689
 tap turn
+drag 0.9204 0.2403 0.8582 0.2331
 picture beast bones
 tap bones done
 wait 3
 look Side
-tap turn
+look Side
 time 0.3000
-drag 0.1025 0.4676 0.1334 0.4012
-did
-drag 0.9875 0.4676 0.9256 0.3822
+drag 0.1042 0.4676 0.1350 0.4015
 did
 drag 0.0746 0.2403 0.2832 0.2546
 tap turn
-drag 0.2856 0.5563 0.1987 0.5044
+drag 0.9204 0.6751 0.7960 0.6536
+drag 0.2234 0.5867 0.1108 0.5195
 did
-drag 0.0746 0.2403 0.0746 0.2431
 tap turn
+drag 0.9204 0.6751 0.7960 0.6536
 picture roar bones
 time 0.6000
 tap time options
@@ -52,6 +52,7 @@ tap time options
 tap End as it began
 drag 0.0746 0.2403 0.1368 0.2546
 tap turn
+drag 0.9204 0.2403 0.8582 0.2331
 time 0.4000
 tap animate-move
 picture roar
