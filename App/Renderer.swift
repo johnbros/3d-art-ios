@@ -38,8 +38,6 @@ final class Renderer {
     private let inFlight = DispatchSemaphore(value: Renderer.framesInFlight)
     private var frame = 0
     private var gpuMeshes: [ObjectID: GPUMesh] = [:]
-    /// How bones move each shape, as last worked out.
-    private var skins: [ObjectID: (name: UUID, weights: any MTLBuffer, slopes: any MTLBuffer)] = [:]
     private var liveLine: GPUMesh?
     private let gpuSeconds = GPUTime()
     private var lastFloor = Vec4.zero
@@ -97,36 +95,7 @@ final class Renderer {
         var fade: Float = 0
         /// Set for a lamp, which shines in this color.
         var glow: Vec3?
-        /// Set for something whose bones are turned.
-        var bones: Bones?
         var castsShadow: Bool { glow == nil }
-
-        /// The parts that may be in the picture. What is bent may be anywhere, so it is always
-        /// drawn whole.
-        func runs(_ clipFromObject: Mat4) -> [Range<Int>] {
-            bones == nil ? mesh.source.visibleRuns(clipFromObject) : [0..<mesh.source.triangleCount]
-        }
-
-        func send(to encoder: any MTLRenderCommandEncoder) {
-            encoder.setVertexBuffer(points, offset: 0, index: 0)
-            var count = UInt32(bones?.count ?? 0), none = Mat4.identity
-            // Something has to be there even when it isn't looked at.
-            encoder.setVertexBuffer(bones?.weights ?? points, offset: 0, index: 2)
-            encoder.setVertexBuffer(bones?.slopes ?? points, offset: 0, index: 5)
-            if let bones {
-                encoder.setVertexBuffer(bones.matrices, offset: 0, index: 3)
-            } else {
-                encoder.setVertexBytes(&none, length: MemoryLayout<Mat4>.stride, index: 3)
-            }
-            encoder.setVertexBytes(&count, length: 4, index: 4)
-        }
-    }
-
-    private struct Bones {
-        var weights: any MTLBuffer
-        var slopes: any MTLBuffer
-        var matrices: any MTLBuffer
-        var count: Int
     }
 
     private struct RingUniforms {
@@ -347,7 +316,7 @@ final class Renderer {
         let pixels = size.x / viewport.size.x
         uniforms.look.y = 2.5 * pixels
         uniforms.circle.w = session.hidesProtected ? 1 : 0
-        if session.mode == .shapes || session.mode == .animate || session.mode == .scene || session.document.scene.floor != nil {
+        if session.mode == .shapes || session.mode == .scene || session.document.scene.floor != nil {
             uniforms.floor = floor(session)
         }
         drawPicture(uniforms, lighting, session: session, items: items, lineScale: 1, encoder)
@@ -383,7 +352,7 @@ final class Renderer {
     /// - Parameter moment: how far through a video of the piece turning around, from 0 to 1.
     func picture(of session: SculptSession, width: Int, height: Int, moment: Float? = nil) -> CGImage? {
         let isPlace = session.document.scene.floor != nil
-        var box = moment == nil ? session.sceneBounds : session.motionBounds
+        var box = session.sceneBounds
         if isPlace, box.isEmpty { box = Bounds(min: Vec3(-2, 0, -2), max: Vec3(2, 1, 2)) }
         guard !box.isEmpty, width > 0, height > 0 else { return nil }
         let viewport = Viewport(size: Vec2(Float(width), Float(height)))
@@ -450,32 +419,10 @@ final class Renderer {
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
-    /// How the bones of an object move it now. Nil when nothing is bent, or not worked out yet.
-    private func bones(of object: SceneObject, _ session: SculptSession) -> Bones? {
-        guard let skeleton = object.skeleton, skeleton.bones.contains(where: { $0.turn != .identity }),
-            let skin = session.skin(of: object.id), !skin.weights.isEmpty
-        else { return nil }
-        if skins[object.id]?.name != skin.name {
-            guard let buffer = device.makeBuffer(
-                bytes: skin.weights, length: skin.weights.count * MemoryLayout<BoneSkin.Weights>.stride, options: .storageModeShared),
-                let slopes = device.makeBuffer(
-                    bytes: skin.slopes, length: skin.slopes.count * MemoryLayout<BoneSkin.Slopes>.stride, options: .storageModeShared)
-            else { return nil }
-            skins[object.id] = (skin.name, buffer, slopes)
-        }
-        let matrices = skeleton.matrices
-        guard let skin = skins[object.id],
-            let buffer = device.makeBuffer(
-                bytes: matrices, length: matrices.count * MemoryLayout<Mat4>.stride, options: .storageModeShared)
-        else { return nil }
-        return Bones(weights: skin.weights, slopes: skin.slopes, matrices: buffer, count: matrices.count)
-    }
-
     /// Brings every mesh on the graphics chip up to date and lists what to draw.
     private func gather(_ session: SculptSession, _ slot: Int, isPlain: Bool) -> [Item] {
         let scene = session.document.scene, meshes = session.document.meshes
         gpuMeshes = gpuMeshes.filter { meshes[$0.key] === $0.value.source }
-        skins = skins.filter { scene[$0.key]?.skeleton != nil }
         var items: [Item] = []
         for object in scene.objects where object.isVisible {
             // Lamps show where they can be picked up, and never in a picture.
@@ -484,14 +431,11 @@ final class Renderer {
             if gpuMeshes[object.id] == nil { gpuMeshes[object.id] = GPUMesh(mesh, device: device) }
             guard let onChip = gpuMeshes[object.id] else { continue }
             guard let now = onChip.update(slot) else { continue }
-            let isActive = object.id == session.activeID, bent = bones(of: object, session)
+            let isActive = object.id == session.activeID
             for matrix in scene.places(of: object.id) {
                 var item = Item(mesh: onChip, points: now.points, indices: now.indices, matrix: matrix)
-                item.bones = bent
                 if let light = object.light { item.glow = light.color }
-                if !isPlain, session.mode == .scene || session.mode == .animate {
-                    item.isOutlined = isActive && session.isPicked && !session.isPlaying && session.boneLines.isEmpty
-                }
+                if !isPlain, session.mode == .scene { item.isOutlined = isActive && session.isPicked }
                 if !isPlain, session.mode == .shapes {
                     if let joining = session.joining {
                         item.isOutlined = isActive || joining.contains(object.id)
@@ -525,7 +469,7 @@ final class Renderer {
     private func floor(_ session: SculptSession) -> Vec4 {
         if !session.isMoving || lastFloor == .zero {
             let level = session.document.scene.floor
-            var box = session.restingBounds
+            var box = session.sceneBounds
             if level != nil { box.add(Bounds(min: Vec3(-3, 0, -3), max: Vec3(3, 1, 3))) }
             guard !box.isEmpty else { return lastFloor }
             // Squares come in whole steps, so they don't swim as the scene grows.
@@ -582,7 +526,7 @@ final class Renderer {
             encoder.setRenderPipelineState(item.mesh.hasGlass ? sunGlassPipeline : sunPipeline)
             frame.worldFromObject = item.matrix
             encoder.setVertexBytes(&frame, length: MemoryLayout<FrameUniforms>.stride, index: 1)
-            item.send(to: encoder)
+            encoder.setVertexBuffer(item.points, offset: 0, index: 0)
             encoder.drawIndexedPrimitives(
                 type: .triangle, indexCount: item.mesh.source.triangleCount * 3, indexType: .uint32,
                 indexBuffer: item.indices, indexBufferOffset: 0)
@@ -639,7 +583,7 @@ final class Renderer {
     ) -> Bool {
         let count = Int(light.settings.x)
         guard count > 0 else { return true }
-        let now = session.document.revision + session.document.poseCount
+        let now = session.document.revision
         if !always, lampShadowsIn === session.document, lampShadowsFor == now { return true }
         lampShadowsIn = session.document
         lampShadowsFor = always ? nil : now
@@ -670,8 +614,8 @@ final class Renderer {
                     encoder.setRenderPipelineState(item.mesh.hasGlass ? lampGlassPipeline : lampPipeline)
                     var matrix = look * item.matrix
                     encoder.setVertexBytes(&matrix, length: MemoryLayout<Mat4>.stride, index: 1)
-                    item.send(to: encoder)
-                    for run in item.runs(matrix) {
+                    encoder.setVertexBuffer(item.points, offset: 0, index: 0)
+                    for run in item.mesh.source.visibleRuns(matrix) {
                         encoder.drawIndexedPrimitives(
                             type: .triangle, indexCount: run.count * 3, indexType: .uint32,
                             indexBuffer: item.indices, indexBufferOffset: run.lowerBound * 12)
@@ -861,8 +805,8 @@ final class Renderer {
                 send()
                 // A twin is a reflection, which flips which way around its triangles go.
                 encoder.setFrontFacing(item.matrix.isReflection != farSide ? .clockwise : .counterClockwise)
-                item.send(to: encoder)
-                for run in item.runs(frame.clipFromWorld * item.matrix) {
+                encoder.setVertexBuffer(item.points, offset: 0, index: 0)
+                for run in item.mesh.source.visibleRuns(frame.clipFromWorld * item.matrix) {
                     encoder.drawIndexedPrimitives(
                         type: .triangle, indexCount: run.count * 3, indexType: .uint32,
                         indexBuffer: item.indices, indexBufferOffset: run.lowerBound * 12)

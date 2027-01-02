@@ -74,14 +74,3 @@ guard restoring < 5000 else {
     print("error: bringing fine marks back took longer than five seconds")
     exit(1)
 }
-
-// Bones in something as fine as a sculpt gets.
-let fine = SculptMesh(StartingShape.ball.makeMesh(detail: 64).subdivided().subdivided().subdivided())
-var skeleton = Skeleton()
-for i in 0..<8 {
-    let a = Float(i) * .pi / 4
-    skeleton.bones.append(.init(head: .zero, tail: Vec3(cos(a), sin(a), 0) * 0.9))
-}
-let snapshot = fine.snapshot()
-let boning = milliseconds { _ = BoneSkin(snapshot, skeleton) }
-print("8 bones in \(fine.triangleCount) triangles:\(show(boning))")

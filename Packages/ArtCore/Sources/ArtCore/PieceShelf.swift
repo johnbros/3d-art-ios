@@ -95,10 +95,7 @@ public final class PieceShelf {
         everyPiece = found.compactMap { folder in
             guard folder.pathExtension == "art3d",
                 let id = UUID(uuidString: folder.deletingPathExtension().lastPathComponent),
-                // The version before is enough to open it.
-                let about = ["index.json", "earlier.json"].lazy.compactMap({ [files] name in
-                    try? files.attributesOfItem(atPath: folder.appendingPathComponent(name).path)
-                }).first,
+                let about = try? files.attributesOfItem(atPath: folder.appendingPathComponent("index.json").path),
                 let changed = about[.modificationDate] as? Date
             else { return nil }
             let card = (try? Data(contentsOf: self.card(of: id))).flatMap { try? JSONDecoder().decode(Card.self, from: $0) }
