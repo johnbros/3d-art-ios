@@ -232,6 +232,11 @@ final class Studio {
     @ObservationIgnored private var savedTime = 0.0
     @ObservationIgnored private var seenRevision = 0
     @ObservationIgnored private var saveTimer: Task<Void, Never>?
+    @ObservationIgnored private var saveClock = SaveClock()
+    @ObservationIgnored private var retryTimer: Task<Void, Never>?
+    @ObservationIgnored private var savesAfterStroke = false
+    /// The last save didn't work, which shows until one does.
+    private(set) var isUnsaved = false
     @ObservationIgnored private var saving: Task<Bool, Never>?
     @ObservationIgnored private var working: Task<Void, Never>?
 
@@ -295,6 +300,7 @@ final class Studio {
                 as: id, savedIn: store)
             // A scene is for arranging. Clay opens in whatever was being done last.
             if loaded.scene.floor != nil { mode = .shapes }
+            if loaded.isEarlier { tell("The last save was cut short, so this is from just before it.", for: 7) }
         } catch ArtStore.Failure.tooNew {
             message = "That piece was made with a newer version of this app. Update the app to open it."
             await make(isScene: false, in: nil)
@@ -332,8 +338,17 @@ final class Studio {
         await working?.value
         session.touchesCancelled()
         session.finishTouch()
+        // An outline that was just finished still has to fill up.
+        refresh()
+        await working?.value
         updatePicture()
-        guard await saveNow() else { return false }
+        repeat {
+            guard await saveNow() else {
+                message = "This piece couldn't be saved, so it stays open. The phone may be full. Make some room, then try again."
+                return false
+            }
+            // Something may have changed while that was being written.
+        } while session.document.revision != savedRevision
         isOpen = false
         return true
     }
@@ -362,9 +377,17 @@ final class Studio {
 
     /// Deletes pieces, which can be brought back for a month. If the one on screen goes, the
     /// newest of the rest takes its place.
-    func delete(_ body: (PieceShelf) -> Void) async {
+    ///
+    /// - Parameter includesOpen: whether the one on screen is among them.
+    func delete(includesOpen: Bool, _ body: (PieceShelf) -> Void) async {
+        guard !isChanging else { return }
         // Save first, so what can be brought back is the latest.
-        guard !isChanging, await saveNow() else { return }
+        if includesOpen {
+            guard await saveNow() else {
+                message = "The latest changes couldn't be saved, so nothing was deleted. The phone may be full. Make some room, then try again."
+                return
+            }
+        }
         library.change(body)
         guard library.shelf.piece(pieceID)?.deleted != nil else { return }
         await change {
@@ -374,7 +397,12 @@ final class Studio {
 
     func duplicate(_ id: UUID) async {
         // The copy is made from what is on disk.
-        if id == pieceID { guard await saveNow() else { return } }
+        if id == pieceID {
+            guard await saveNow() else {
+                message = "The latest changes couldn't be saved, so there is no copy. The phone may be full. Make some room, then try again."
+                return
+            }
+        }
         library.change { _ = $0.copy(piece: id) }
     }
 
@@ -461,30 +489,55 @@ final class Studio {
         wake()
     }
 
+    /// Saves in the next short pause, and after ten seconds without one between two strokes.
     private func scheduleSave() {
         saveTimer?.cancel()
+        let wait = saveClock.changed(at: ProcessInfo.processInfo.systemUptime)
         saveTimer = Task {
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(wait))
             if !Task.isCancelled { save() }
         }
     }
 
-    private func save() {
-        guard isOpen, !session.isStroking, session.document.revision != savedRevision || session.chosenTime != savedTime else { return }
+    /// Older steps of undo go first when the phone runs short of memory.
+    func freeMemory() {
+        session.document.forgetUndo(past: 48 << 20)
+        refresh()
+    }
+
+    /// A test can't fill up a phone, so it says when to act as if it were.
+    private static let actsFull = ProcessInfo.processInfo.arguments.contains("-actsFull")
+
+    func save() {
+        guard isOpen else { return }
+        retryTimer?.cancel()
+        // Right after this stroke, then.
+        if session.isStroking { return savesAfterStroke = true }
+        guard session.document.revision != savedRevision || session.chosenTime != savedTime else { return saveClock.saved() }
         savedRevision = session.document.revision
         savedTime = session.chosenTime
+        saveClock.saved()
         let snapshot = ArtStore.snapshot(of: session.document, camera: session.camera, time: savedTime)
         let store = store
         let before = saving
         saving = Task {
             _ = await before?.value
             do {
+                if Self.actsFull, FileManager.default.fileExists(atPath: "/tmp/art3d-full") { throw CocoaError(.fileWriteOutOfSpace) }
                 try await store.save(snapshot)
                 library.change { $0.reload() }
+                isUnsaved = false
                 return true
             } catch {
                 savedRevision = -1
-                message = "Saving didn't work: \(error.localizedDescription)"
+                // Goes on trying by itself. After being told once, a line on the screen is enough.
+                if !isUnsaved { message = "Saving didn't work: \(error.localizedDescription)" }
+                isUnsaved = true
+                retryTimer?.cancel()
+                retryTimer = Task {
+                    try? await Task.sleep(for: .seconds(20))
+                    if !Task.isCancelled { save() }
+                }
                 return false
             }
         }
@@ -495,14 +548,20 @@ final class Studio {
     /// - Parameter takesPicture: false once the app is out of sight, when drawing isn't allowed.
     func saveBeforeLeaving(takesPicture: Bool) {
         guard isOpen else { return }
-        session.touchesCancelled()
+        // What is under the finger counts, rather than being lost.
         session.finishTouch()
+        session.touchesCancelled()
         refresh()
         if takesPicture { updatePicture() }
-        let time = UIApplication.shared.beginBackgroundTask(withName: "Save")
+        let time = TimeAway()
         Task {
             _ = await saveNow()
-            UIApplication.shared.endBackgroundTask(time)
+            // What was still being worked out, such as two shapes being joined, comes after.
+            while isWorking {
+                await working?.value
+                _ = await saveNow()
+            }
+            time.end()
         }
     }
 
@@ -587,6 +646,10 @@ final class Studio {
         if session.document.revision != seenRevision {
             seenRevision = session.document.revision
             if isOpen { scheduleSave() }
+        }
+        if savesAfterStroke, !session.isStroking {
+            savesAfterStroke = false
+            save()
         }
         noticeSteps()
     }
@@ -1246,13 +1309,34 @@ final class Studio {
             defer { self.pictureProgress = nil }
             _ = await self.finishedSkins()
             guard let image = await self.finishPicture(shape, { self.pictureProgress = $0 }) else {
-                self.tell("The picture couldn't be made. Try again with fewer things in the scene.", for: 5)
+                if UIApplication.shared.applicationState == .active {
+                    self.tell("The picture couldn't be made. Try again with fewer things in the scene.", for: 5)
+                } else {
+                    // Waits until someone is back to read it.
+                    self.message = "Leaving the app stopped the picture. Tap Picture to make it again."
+                }
                 return
             }
             do { self.finished = Finished(image: image, url: try Sending.picture(image, title: title)) } catch {
                 self.message = "The picture couldn't be saved: \(error.localizedDescription)"
             }
             self.learn(.picture)
+        }
+    }
+
+    /// The time the system gives to finish something once the app is put away.
+    private final class TimeAway {
+        private var id = UIBackgroundTaskIdentifier.invalid
+
+        init() {
+            // Out of time, the version before is still there. Not letting go would end the app.
+            id = UIApplication.shared.beginBackgroundTask(withName: "Save") { [weak self] in self?.end() }
+        }
+
+        func end() {
+            guard id != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(id)
+            id = .invalid
         }
     }
 

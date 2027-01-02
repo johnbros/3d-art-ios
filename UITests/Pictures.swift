@@ -22,7 +22,10 @@ extension XCTestCase {
     /// take a while over.
     @MainActor func write(_ text: String, _ app: XCUIApplication) {
         let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        // The first keyboard of a simulator takes so long to come up that a look at the screen
+        // meanwhile can run out of time, and that ends the test.
+        sleep(10)
+        XCTAssertTrue(field.waitForExistence(timeout: 30))
         for _ in 0..<5 {
             if field.value(forKey: "hasKeyboardFocus") as? Bool == true { break }
             field.tap()

@@ -149,6 +149,81 @@ import Testing
             == document.meshes.mapValues { $0.makeMesh() })
     }
 
+    private func stroke(_ document: ArtDocument, _ id: ObjectID) {
+        let stroke = SculptStroke(on: document.meshes[id]!, brush: .standard(.inflate), mirror: false)
+        stroke.apply(.init(center: Vec3(0, 1.1, 0), normal: Vec3(0, 1, 0), radius: 0.4))
+        document.record(stroke.finish()!, on: id)
+    }
+
+    /// As when the battery runs out while saving.
+    @Test(arguments: ["index", "mesh", "both gone"]) func aDamagedVersionGivesWayToTheOneBefore(what: String) async throws {
+        let folder = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let document = document(), id = document.scene.objects[0].id
+        func save(_ store: ArtStore) async throws { try await store.save(ArtStore.snapshot(of: document, camera: OrbitCamera())) }
+        func damage() throws {
+            let index = folder.appendingPathComponent("index.json")
+            if what == "mesh" {
+                let names = try JSONSerialization.jsonObject(with: Data(contentsOf: index)) as! [String: Any]
+                let name = (names["meshFiles"] as! [String: String])[id.uuidString]!
+                let file = folder.appendingPathComponent("meshes/" + name)
+                try Data(contentsOf: file).prefix(200).write(to: file)
+            } else if what == "index" {
+                try Data(contentsOf: index).prefix(300).write(to: index)
+            } else {
+                try FileManager.default.removeItem(at: index)
+            }
+        }
+        let store = ArtStore(folder: folder)
+        try await save(store)
+        let first = document.meshes[id]!.positions
+        stroke(document, id)
+        #expect(document.meshes[id]!.positions != first)
+        try await save(store)
+        #expect(try await ArtStore(folder: folder).load()!.isEarlier == false)
+        try damage()
+        let second = ArtStore(folder: folder), back = try await second.load()!
+        #expect(back.isEarlier && back.meshes[id]!.positions == first)
+        // Carrying on from there saves over the damage, and can lose its last version in turn.
+        try await save(second)
+        #expect(try await ArtStore(folder: folder).load()!.isEarlier == false)
+        try damage()
+        #expect(try await ArtStore(folder: folder).load()!.meshes[id]!.positions == first)
+    }
+
+    @Test func undoGivesMemoryBackWhenItRunsShort() {
+        let document = document(), id = document.scene.objects[0].id
+        for _ in 0..<12 { stroke(document, id) }
+        let all = document.undoByteCount
+        document.forgetUndo(past: all / 2)
+        #expect(document.undoByteCount <= all / 2 && document.stepCount > 2)
+        document.forgetUndo(past: 0)
+        #expect(document.stepCount == 1)
+        document.undo()
+        #expect(!document.canUndo && document.canRedo)
+        // What could be redone takes up memory as well.
+        document.forgetUndo(past: 0)
+        #expect(document.undoByteCount == 0 && !document.canRedo)
+    }
+
+    @Test func aSaveThatFailsLeavesNothingBehind() async throws {
+        let folder = temporaryFolder(), files = FileManager.default
+        defer { try? files.removeItem(at: folder) }
+        let document = document(), id = document.scene.objects[0].id, store = ArtStore(folder: folder)
+        try await store.save(ArtStore.snapshot(of: document, camera: OrbitCamera()))
+        // A folder in the way keeps the index from being written.
+        let wall = folder.appendingPathComponent("index.json.draft")
+        try files.createDirectory(at: wall, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: wall.appendingPathComponent("x"))
+        let before = try files.contentsOfDirectory(atPath: folder.appendingPathComponent("meshes").path)
+        stroke(document, id)
+        await #expect(throws: (any Error).self) { try await store.save(ArtStore.snapshot(of: document, camera: OrbitCamera())) }
+        #expect(try files.contentsOfDirectory(atPath: folder.appendingPathComponent("meshes").path) == before)
+        try? files.removeItem(at: wall)
+        #expect(try await store.save(ArtStore.snapshot(of: document, camera: OrbitCamera())) == 1)
+        #expect(try await ArtStore(folder: folder).load()!.meshes[id]!.positions == document.meshes[id]!.positions)
+    }
+
     @Test func onlyChangedMeshesAreWrittenAndOldFilesGo() async throws {
         let folder = temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -156,13 +231,17 @@ import Testing
         let id = document.scene.objects[0].id
         #expect(try await store.save(ArtStore.snapshot(of: document, camera: OrbitCamera())) == 1)
         #expect(try await store.save(ArtStore.snapshot(of: document, camera: OrbitCamera())) == 0)
-        let stroke = SculptStroke(on: document.meshes[id]!, brush: .standard(.inflate), mirror: false)
-        stroke.apply(.init(center: Vec3(0, 1.1, 0), normal: Vec3(0, 1, 0), radius: 0.4))
-        document.record(stroke.finish()!, on: id)
+        stroke(document, id)
         #expect(try await store.save(ArtStore.snapshot(of: document, camera: OrbitCamera())) == 1)
         let files = try FileManager.default.contentsOfDirectory(
             atPath: folder.appendingPathComponent("meshes").path)
-        #expect(files.count == 1)
+        // The one in use, and the one from before in case this one turns out damaged.
+        #expect(files.count == 2)
+        for _ in 0..<2 {
+            stroke(document, id)
+            try await store.save(ArtStore.snapshot(of: document, camera: OrbitCamera()))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("meshes").path).count == 2)
         // A store that has just opened the file knows it is already saved.
         let second = ArtStore(folder: folder)
         let loaded = try await second.load()!
@@ -211,5 +290,21 @@ import Testing
 
     @Test func checksumMatchesTheStandard() {
         #expect(Checksum.crc32(Data("123456789".utf8)) == 0xCBF4_3926)
+    }
+
+    @Test func someoneWhoNeverPausesIsSavedEveryTenSeconds() {
+        var clock = SaveClock(), due = Double.infinity, saves: [Double] = []
+        for i in 0..<3000 {
+            let now = Double(i) / 60
+            if now >= due { saves.append(now); clock.saved() }
+            due = now + clock.changed(at: now)
+        }
+        #expect(saves.count == 4)
+        #expect(zip([0] + saves, saves).allSatisfy { $1 - $0 < 10.1 })
+        // And in the first short pause of someone who does.
+        clock.saved()
+        #expect(clock.changed(at: 100) == SaveClock.pause)
+        #expect(clock.changed(at: 101) == SaveClock.pause)
+        #expect(abs(clock.changed(at: 109.5) - 0.5) < 1e-9)
     }
 }

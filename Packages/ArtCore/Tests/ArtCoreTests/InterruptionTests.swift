@@ -40,6 +40,22 @@ import Testing
         s.tick(time: 200)
     }
 
+    /// The picture stops being drawn once `tick` says there is nothing to do. Hours of looking at
+    /// one thing shouldn't use up the battery.
+    @Test func nothingRunsWhileNothingHappens() {
+        for mode in SculptSession.Mode.allCases {
+            let s = clay()
+            s.mode = mode
+            s.frameAll(animated: true)
+            s.touchBegan(.init(id: 1, point: screen(s, middle(s)), time: 0))
+            s.touchEnded(.init(id: 1, point: screen(s, middle(s)), time: 0.05))
+            s.tick(time: 1)
+            s.tick(time: 3)
+            let revision = s.document.revision
+            #expect((4...6).allSatisfy { !s.tick(time: Double($0)) } && s.document.revision == revision, "\(mode)")
+        }
+    }
+
     @Test func copyingInTheMiddleOfADragKeepsBoth() {
         let s = clay()
         s.add(.ball, mesh: mesh())
@@ -177,6 +193,27 @@ import Testing
         // The name is one the file format needs for itself.
         let text = String(decoding: USDWriter.model(USDWriter.parts(of: s.document), name: "x").text, as: UTF8.self)
         #expect(!text.contains("def Mesh \"Materials\"") && text.contains("def Scope \"Materials\""))
+    }
+
+    @Test func namesAndProjectsWaitForRoomOnAFullPhone() throws {
+        let root = temporaryFolder(), shelf = PieceShelf(root: root), files = FileManager.default
+        let id = shelf.addPiece(in: nil, isScene: false)
+        try Data("{}".utf8).write(to: shelf.place(of: id).appendingPathComponent("index.json"))
+        // A folder where a file has to go keeps it from being written, as a full phone would.
+        shelf.reload()
+        let inTheWay = [root.appendingPathComponent("projects.json"), shelf.place(of: id).appendingPathComponent("info.json")]
+        for place in inTheWay { try? files.removeItem(at: place) }
+        for place in inTheWay { try files.createDirectory(at: place.appendingPathComponent("full"), withIntermediateDirectories: true) }
+        let game = shelf.addFolder("Game")
+        shelf.move(piece: id, to: game)
+        shelf.rename(piece: id, to: "Troll")
+        shelf.reload()
+        #expect(shelf.piece(id)?.title == "Troll" && shelf.piece(id)?.folder == game)
+        #expect(PieceShelf(root: root).piece(id)?.title != "Troll", "None of it is on disk yet")
+        for place in inTheWay { try? files.removeItem(at: place) }
+        shelf.reload()
+        let later = PieceShelf(root: root)
+        #expect(later.piece(id)?.title == "Troll" && later.piece(id)?.folder == game && later.folder(game)?.name == "Game")
     }
 
     @Test func aDamagedListOfProjectsIsKept() throws {

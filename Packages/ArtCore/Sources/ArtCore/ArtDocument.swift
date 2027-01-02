@@ -76,7 +76,7 @@ public final class ArtDocument {
     /// How many changes could be undone.
     public var stepCount: Int { past.count }
     public var canRedo: Bool { !future.isEmpty }
-    public var undoByteCount: Int { past.reduce(0) { $0 + $1.byteCount } }
+    public var undoByteCount: Int { (past + future).reduce(0) { $0 + $1.byteCount } }
 
     public func perform(_ change: Change) {
         remember(apply(change))
@@ -150,9 +150,24 @@ public final class ArtDocument {
         prepared = nil
         future.removeAll()
         past.append(Entry(change: change, byteCount: change.byteCount))
+        forgetUndo(past: undoByteLimit)
+    }
+
+    /// Lets go of the oldest changes, for when memory runs short. The latest can always be undone,
+    /// however big it is.
+    public func forgetUndo(past limit: Int) {
         var total = undoByteCount
-        // The latest change can always be undone, however big it is.
-        while total > undoByteLimit, past.count > 1 { total -= past.removeFirst().byteCount }
+        func drop(_ steps: inout [Entry], keeping least: Int) {
+            var count = 0
+            while total > limit, count < steps.count - least {
+                total -= steps[count].byteCount
+                count += 1
+            }
+            steps.removeFirst(count)
+        }
+        // First what was undone longest ago, which takes the most steps to get back to.
+        drop(&future, keeping: 0)
+        drop(&past, keeping: 1)
     }
 
     /// Makes a change and returns the one that takes it back.

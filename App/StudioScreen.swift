@@ -17,6 +17,10 @@ struct StudioScreen: View {
     /// jump when one comes or goes.
     private static let noteHeight: CGFloat = 62
 
+    /// While My art is up, and until it has slid all the way out of sight. An alert that comes
+    /// meanwhile would get lost.
+    @State private var isCovered = false
+
     var body: some View {
         GeometryReader { screen in
             ZStack {
@@ -25,7 +29,7 @@ struct StudioScreen: View {
                     bottomInset: screen.safeAreaInsets.bottom + Self.dockHeight
                 )
                 .ignoresSafeArea()
-                .allowsHitTesting(studio.isOpen && !studio.isWorking)
+                .allowsHitTesting(studio.isOpen && !studio.isWorking && !studio.isChanging)
 
                 // Names stay readable over light clay that fills the screen.
                 LinearGradient(colors: [.black.opacity(0), .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
@@ -42,6 +46,8 @@ struct StudioScreen: View {
                     Spacer()
                     dock
                 }
+                // Nothing done to a piece that is being put away would be kept.
+                .allowsHitTesting(!studio.isChanging)
                 // Out of the way while the finger is down, but still there for the other thumb.
                 .opacity(studio.isStroking || studio.isMoving ? 0.35 : 1)
                 .animation(.easeInOut(duration: 0.2), value: studio.isStroking || studio.isMoving)
@@ -52,9 +58,10 @@ struct StudioScreen: View {
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .bottom)
         .sensoryFeedback(.impact(weight: .light), trigger: studio.snapCount)
-        .fullScreenCover(isPresented: $studio.showsGallery) { Gallery(studio: studio) }
-        .sheet(isPresented: $studio.isChoosingPiece) { Gallery(studio: studio, choose: studio.place) }
+        .fullScreenCover(isPresented: $studio.showsGallery, onDismiss: { isCovered = false }) { Gallery(studio: studio) }
+        .sheet(isPresented: $studio.isChoosingPiece, onDismiss: { isCovered = false }) { Gallery(studio: studio, choose: studio.place) }
         .sheet(item: $studio.outgoing) { ShareSheet(url: $0.url).presentationDetents([.medium, .large]).ignoresSafeArea() }
+        .onChange(of: studio.showsGallery || studio.isChoosingPiece) { _, isUp in if isUp { isCovered = true } }
         .quickLookPreview($studio.preview)
         .fullScreenCover(item: $studio.finished) { FinishedPicture(finished: $0) }
         .sheet(isPresented: $studio.showsBlender) { BlenderSheet(studio: studio) }
@@ -70,7 +77,7 @@ struct StudioScreen: View {
         .sheet(item: $studio.merging) { MergeSheet(studio: studio, merging: $0).interactiveDismissDisabled() }
         .alert(
             "Something went wrong",
-            isPresented: Binding(get: { studio.message != nil && !studio.showsBlender }, set: { if !$0 { studio.message = nil } })
+            isPresented: Binding(get: { studio.message != nil && !studio.showsBlender && !isCovered }, set: { if !$0 { studio.message = nil } })
         ) {
             Button("OK") {}
         } message: {
@@ -267,6 +274,8 @@ struct StudioScreen: View {
                 .transition(.blurReplace)
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("notice")
+        } else if studio.isUnsaved {
+            card("Not saved yet. The phone may be full, so make some room.", button: "Try now", studio.save)
         } else if studio.isKeptStill {
             card("\(studio.activeName) stays put, so it won't move by accident", button: "Let it move") {
                 studio.keepStill(false)
@@ -951,20 +960,29 @@ private struct Captioned<Dial: View>: View {
     var body: some View {
         VStack(spacing: 4) {
             dial.overlay {
-                if isPointedOut {
-                    Circle()
-                        .stroke(.orange, lineWidth: 2.5)
-                        .phaseAnimator([0.25, 1.0]) { ring, strength in
-                            ring.opacity(strength)
-                        } animation: { _ in .easeInOut(duration: 0.8) }
-                        .allowsHitTesting(false)
-                }
+                if isPointedOut { Pulse() }
             }
             Text(title)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white.opacity(0.8))
                 .accessibilityHidden(true)
         }
+    }
+}
+
+/// A ring that lights up a few times and then stays. Going on forever would keep the screen busy
+/// for as long as nobody takes the hint.
+private struct Pulse: View {
+    @State private var isShown = false
+
+    var body: some View {
+        Circle()
+            .stroke(.orange, lineWidth: 2.5)
+            .phaseAnimator([1, 0.25, 1, 0.25, 1, 0.25, 1, 0.25], trigger: isShown) { ring, strength in
+                ring.opacity(strength)
+            } animation: { _ in .easeInOut(duration: 0.8) }
+            .onAppear { isShown = true }
+            .allowsHitTesting(false)
     }
 }
 

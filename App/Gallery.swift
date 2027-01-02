@@ -9,16 +9,18 @@ struct Gallery: View {
     var choose: ((PieceShelf.Piece) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var path: [Place] = []
+    /// On the way to another piece. What there is to say then is said over there.
+    @State private var isOpening = false
 
     /// Where in the gallery someone is.
     enum Place: Hashable { case folder(UUID), deleted }
 
     var body: some View {
         NavigationStack(path: $path) {
-            ShelfPage(studio: studio, folder: nil, choose: choose, close: { dismiss() })
+            ShelfPage(studio: studio, folder: nil, choose: choose, isOpening: $isOpening, close: { dismiss() })
                 .navigationDestination(for: Place.self) { place in
                     switch place {
-                    case .folder(let id): ShelfPage(studio: studio, folder: id, choose: choose, close: { dismiss() })
+                    case .folder(let id): ShelfPage(studio: studio, folder: id, choose: choose, isOpening: $isOpening, close: { dismiss() })
                     case .deleted: DeletedPage(library: studio.library)
                     }
                 }
@@ -27,6 +29,13 @@ struct Gallery: View {
         .overlay { if studio.isChanging { ProgressView().controlSize(.large) } }
         .preferredColorScheme(.dark)
         .tint(.orange)
+        .alert(
+            "Something went wrong", isPresented: Binding(get: { studio.message != nil && !isOpening }, set: { if !$0 { studio.message = nil } })
+        ) {
+            Button("OK") {}
+        } message: {
+            Text(studio.message ?? "")
+        }
         // Open on the project being worked in, which is nearly always the one wanted.
         .onAppear {
             guard choose == nil, path.isEmpty else { return }
@@ -41,6 +50,7 @@ private struct ShelfPage: View {
     let studio: Studio
     let folder: UUID?
     let choose: ((PieceShelf.Piece) -> Void)?
+    @Binding var isOpening: Bool
     let close: () -> Void
 
     private enum Item: Identifiable {
@@ -167,8 +177,12 @@ private struct ShelfPage: View {
         .alert("Delete \(deleting?.name ?? "")?", isPresented: isShowing($deleting), presenting: deleting) { item in
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
+                let includesOpen = switch item {
+                case .piece(let p): p.id == studio.pieceID
+                case .folder(let f): library.shelf.allPieces(in: f.id).contains { $0.id == studio.pieceID }
+                }
                 Task {
-                    await studio.delete { shelf in
+                    await studio.delete(includesOpen: includesOpen) { shelf in
                         switch item {
                         case .piece(let p): shelf.delete(piece: p.id)
                         case .folder(let f): shelf.delete(folder: f.id)
@@ -251,9 +265,12 @@ private struct ShelfPage: View {
     }
 
     private func open(_ body: @escaping () async -> Void) {
+        let before = studio.pieceID
+        isOpening = true
         Task {
             await body()
-            close()
+            // It stays when the piece that is open couldn't be put away.
+            if studio.pieceID != before { close() } else { isOpening = false }
         }
     }
 

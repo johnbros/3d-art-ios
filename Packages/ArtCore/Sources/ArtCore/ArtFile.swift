@@ -3,8 +3,11 @@ import Foundation
 /// How a piece of art is kept on disk: a folder with `index.json` and one file per mesh.
 ///
 /// Saving writes only meshes that changed, under new names, then replaces the index in one
-/// step, then clears out files the index no longer mentions. Stopping at any moment leaves
+/// step, then clears out files that are no longer mentioned. Stopping at any moment leaves
 /// either the old version or the new one, never a mix.
+///
+/// The version before the last one is kept as well. Should a battery run out at the worst moment
+/// and leave a file half written, that one opens instead.
 public actor ArtStore {
     public static let formatName = "art3d"
     public static let formatVersion = 1
@@ -34,6 +37,8 @@ public actor ArtStore {
         public var time: Double
         public var meshes: [ObjectID: SculptMesh]
         public var ledger: Exchange.Ledger
+        /// Whether the last version was damaged and this is the one before it.
+        public var isEarlier = false
 
         public func makeDocument() -> ArtDocument {
             let document = ArtDocument(scene: scene, meshes: meshes)
@@ -57,8 +62,12 @@ public actor ArtStore {
     private let folder: URL
     private var meshFolder: URL { folder.appendingPathComponent("meshes", isDirectory: true) }
     private var indexFile: URL { folder.appendingPathComponent("index.json") }
+    /// The index as it was before the last save.
+    private var earlierIndexFile: URL { folder.appendingPathComponent("earlier.json") }
     /// What is already on disk, so an unchanged mesh is not written again.
     private var onDisk: [ObjectID: (instance: UUID, revision: UInt64, file: String)] = [:]
+    /// Whether the index on disk opened, or was written here, and so is worth going back to.
+    private var isSound = false
 
     public init(folder: URL) { self.folder = folder }
 
@@ -79,7 +88,12 @@ public actor ArtStore {
     public func save(_ snapshot: Snapshot) throws -> Int {
         let files = FileManager.default
         try files.createDirectory(at: meshFolder, withIntermediateDirectories: true)
-        var written = 0
+        var written: [String] = [], isDone = false
+        // On a phone that is nearly full, what a save that didn't work leaves behind would take the
+        // room the next one needs.
+        defer {
+            if !isDone { for name in written { try? files.removeItem(at: meshFolder.appendingPathComponent(name)) } }
+        }
         var current: [ObjectID: (instance: UUID, revision: UInt64, file: String)] = [:]
         for (id, mesh) in snapshot.meshes {
             if let known = onDisk[id], known.instance == mesh.instance, known.revision == mesh.revision {
@@ -87,10 +101,9 @@ public actor ArtStore {
                 continue
             }
             let name = "\(id.uuidString)-\(UUID().uuidString.prefix(8)).mesh"
-            try MeshFile.encode(mesh.content.makeMesh())
-                .write(to: meshFolder.appendingPathComponent(name), options: .atomic)
+            try Self.write(MeshFile.encode(mesh.content.makeMesh()), to: meshFolder.appendingPathComponent(name))
             current[id] = (mesh.instance, mesh.revision, name)
-            written += 1
+            written.append(name)
         }
         let index = Index(
             format: Self.formatName, version: Self.formatVersion, scene: snapshot.scene,
@@ -99,20 +112,65 @@ public actor ArtStore {
             exchanged: snapshot.ledger.shapes.isEmpty ? nil : snapshot.ledger)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(index).write(to: indexFile, options: .atomic)
+        if isSound, let last = try? Data(contentsOf: indexFile) { try Self.write(last, to: earlierIndexFile) }
+        let wanted = Set((Array(current.values) + Array(onDisk.values)).map(\.file))
+        try Self.write(encoder.encode(index), to: indexFile)
+        isDone = true
         onDisk = current
-
-        let wanted = Set(current.values.map(\.file))
-        for file in try files.contentsOfDirectory(atPath: meshFolder.path)
-        where file.hasSuffix(".mesh") && !wanted.contains(file) {
+        isSound = true
+        for file in (try? files.contentsOfDirectory(atPath: meshFolder.path)) ?? []
+        where file.hasSuffix(".draft") || file.hasSuffix(".mesh") && !wanted.contains(file) {
             try? files.removeItem(at: meshFolder.appendingPathComponent(file))
         }
-        return written
+        return written.count
+    }
+
+    /// Puts a file in place in one step, and only once all of it has reached the disk.
+    static func write(_ data: Data, to place: URL) throws {
+        let draft = place.appendingPathExtension("draft")
+        do { try data.write(to: draft) } catch {
+            try? FileManager.default.removeItem(at: draft)
+            throw error
+        }
+        let file = open(draft.path, O_RDWR)
+        guard file >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        #if canImport(Darwin)
+        let isSafe = fcntl(file, F_FULLFSYNC) == 0 || fsync(file) == 0
+        #else
+        let isSafe = fsync(file) == 0
+        #endif
+        close(file)
+        guard isSafe, rename(draft.path, place.path) == 0 else {
+            try? FileManager.default.removeItem(at: draft)
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 
     /// Nil when nothing has been saved here yet.
     public func load() throws -> Loaded? {
-        guard FileManager.default.fileExists(atPath: indexFile.path) else { return nil }
+        let files = FileManager.default
+        guard files.fileExists(atPath: indexFile.path) || files.fileExists(atPath: earlierIndexFile.path) else { return nil }
+        do {
+            let loaded: Loaded
+            do { loaded = try load(indexFile) } catch let error as CocoaError {
+                // The phone couldn't read it just now, which says nothing about what is in it.
+                guard error.code != .fileReadCorruptFile, let again = try? load(indexFile) else { throw error }
+                loaded = again
+            }
+            isSound = true
+            return loaded
+        } catch Failure.tooNew(let version) {
+            throw Failure.tooNew(version)
+        } catch {
+            // The next save leaves the one that opened in place, and not the damaged one.
+            isSound = false
+            guard var loaded = try? load(earlierIndexFile) else { throw error }
+            loaded.isEarlier = true
+            return loaded
+        }
+    }
+
+    private func load(_ indexFile: URL) throws -> Loaded {
         let data = try Data(contentsOf: indexFile)
         struct Header: Decodable { var format: String; var version: Int }
         guard let header = try? JSONDecoder().decode(Header.self, from: data),
@@ -142,6 +200,24 @@ public actor ArtStore {
         return Loaded(
             scene: index.scene, camera: index.camera, time: index.time ?? 0, meshes: meshes, ledger: index.exchanged ?? Exchange.Ledger())
     }
+}
+
+/// When to save: in the next short pause, and never long after the first change that isn't
+/// saved yet, for someone who works without pausing.
+public struct SaveClock: Sendable {
+    public static let pause = 1.5, limit = 10.0
+    private var since: Double?
+
+    public init() {}
+
+    /// How long to wait after a change, unless another one comes first.
+    public mutating func changed(at now: Double) -> Double {
+        let first = since ?? now
+        since = first
+        return max(0, min(Self.pause, Self.limit - (now - first)))
+    }
+
+    public mutating func saved() { since = nil }
 }
 
 /// One mesh as bytes: a short header, then named blocks. A new kind of data, such as bone

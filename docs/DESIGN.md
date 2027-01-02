@@ -62,16 +62,14 @@ renumbered so that each chunk owns one unbroken run. That one decision pays thre
 
 It can always give back the saved form exactly. A test checks that.
 
-Bone weights are not in memory yet. They will be one more per-point list, and one more named
-block in the file, so nothing already saved has to change.
+A new kind of thing per point is one more list, and one more named block in the file, so nothing
+already saved has to change.
 
 ### Scene
 
 `Scene` is a flat list of objects. Each has an ID it keeps for life, a name, a parent, a
-transform, and its content: a mesh, a drawing, a light, a camera, or a group. Lights,
-cameras, drawings and motion have their data types, saving and tests now, but no screens.
-They are here early so the file format meets every kind of object before real work depends on
-it.
+transform, and its content: a mesh, a drawing, a light, a camera, or a group. Every kind was in
+the file format from the first stage, before any of them had a screen, so files from then still open.
 
 ### Mirror
 
@@ -221,14 +219,19 @@ this phone isn't asked about: it goes back into the one it came from.
 Every change goes through `ArtDocument`. Making a change returns the change that takes it
 back, so undo and redo are the same code. Strokes keep chunks, small edits keep a copy of the
 scene list, and a remade mesh keeps the old one. Undo holds up to 384 MB, then forgets the
-oldest change.
+oldest change, and lets go of more when the phone runs short of memory.
 
 ### File format
 
 A folder: `index.json` with a version number, and one file per mesh made of named, checksummed
-blocks. A save writes new mesh files, swaps the index in one step, then removes files the index no longer
-mentions, so being interrupted leaves the old version or the new one. Damaged files are
-reported and set aside, never overwritten. A file from a later version of the app is refused
+blocks. A save writes new mesh files, waits until they have really reached the disk, swaps the
+index in one step, then removes files no longer mentioned, so being interrupted leaves the old version or
+the new one. The version before is kept too, and opens by itself if a battery that ran out left
+the last one damaged. A piece that can't be opened either way is reported and
+set aside, not deleted. When a save fails, as on a full phone, the screen says so until one works.
+
+Nobody has to save. It happens in the first short pause after a change, after ten seconds at
+most when there is no pause, and when the app is put away. A file from a later version of the app is refused
 rather than half read.
 
 ### Touch
@@ -319,7 +322,7 @@ Each stage is something to use, and keeps the code of the one before.
 5. **Sculpt in full.** *(done)* Detail only where it is needed, remeshing, masks, hiding parts.
 6. **Paint.** *(done)* Color and five finishes on the points themselves.
 7. **Scenes.** *(done)* Lights, shadows, cameras, finished pictures, glass.
-8. **Animate.** *(this stage)* Objects first, then skeletons and posing.
+8. **Animate.** *(done)* Objects first, then skeletons and posing.
 
 Basic sculpting is first, ahead of arranging shapes, because its speed and feel are the
 biggest risks. If a finger on a phone can't shape a form well, much of this design changes,
