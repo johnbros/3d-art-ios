@@ -65,8 +65,7 @@ public final class SculptStroke {
         var origins: [Vec3]
         var chunks: [Int]
         var dab: Dab
-        /// Of the brush itself, which sets how fine the clay has to be.
-        var brushRadius: Float
+        var slide: (way: Vec3, ahead: Float)?
     }
 
     /// The length of a triangle's side where a brush adds detail, as a share of its radius.
@@ -295,15 +294,41 @@ public final class SculptStroke {
         gather(dabs, facingOnly: false)
         grab = Grab(
             points: points, weights: weights, origins: points.map { mesh.positions[Int($0)] },
-            chunks: touchedChunks(), dab: dab, brushRadius: dab.radius)
+            chunks: touchedChunks(), dab: dab)
     }
 
-    /// Takes more or less of the clay around along. `moveGrab` has to follow.
-    func reachGrab(_ radius: Float) {
-        guard let old = grab, old.dab.radius != radius else { return }
+    /// Takes clay along that lies ahead of the brush, or only what is under it. `moveGrab` has to
+    /// follow.
+    func slideGrab(_ slide: (way: Vec3, ahead: Float)?) {
+        guard let old = grab, old.slide != nil || slide != nil else { return }
+        if let slide, let was = old.slide, was.way.dot(slide.way) > 0.9995, abs(was.ahead / slide.ahead - 1) < 0.02 { return }
         if !saved.isEmpty { moveGrab(to: .zero) }
-        beginGrab(Dab(center: old.dab.center, normal: old.dab.normal, radius: radius))
-        grab?.brushRadius = old.brushRadius
+        guard let slide else { return beginGrab(old.dab) }
+        beginGrab(Dab(center: old.dab.center, normal: old.dab.normal, radius: slide.ahead))
+        // An egg with its long end ahead, cut out of the ball that was gathered.
+        let r = old.dab.radius, squeeze = r / slide.ahead
+        func weight(_ p: Vec3, _ center: Vec3, _ way: Vec3) -> Float {
+            let v = p - center, along = v.dot(way), side = v - way * along, a = along > 0 ? along * squeeze : along
+            let d2 = side.lengthSquared + a * a
+            return d2 < r * r ? falloff(distanceSquared: d2, radius: r) : 0
+        }
+        var new = grab!
+        new.points.removeAll(keepingCapacity: true)
+        new.weights.removeAll(keepingCapacity: true)
+        new.origins.removeAll(keepingCapacity: true)
+        for (i, v) in grab!.points.enumerated() {
+            let p = grab!.origins[i]
+            var w = Vec2(
+                weight(p, old.dab.center, slide.way), mirror ? weight(p, old.dab.center.mirroredX, slide.way.mirroredX) : 0)
+            w *= 1 - Float(mesh.surfaces[Int(v)].mask) / 255
+            guard w.x + w.y > 0 else { continue }
+            new.points.append(v)
+            new.weights.append(w)
+            new.origins.append(p)
+        }
+        new.dab = old.dab
+        new.slide = slide
+        grab = new
     }
 
     /// Looks at the clay as it was before the pull. `moveGrab` has to follow.
@@ -368,7 +393,7 @@ public final class SculptStroke {
         guard detailLimit > mesh.triangleCount else { return }
         var new = mesh.startPatch()
         if mesh.refine(
-            around: grab.points, edge: grab.brushRadius * Self.detailShare, limit: detailLimit, into: &new)
+            around: grab.points, edge: grab.dab.radius * Self.detailShare, limit: detailLimit, into: &new)
         { patch = new }
     }
 

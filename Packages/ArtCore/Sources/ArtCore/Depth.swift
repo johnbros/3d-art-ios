@@ -76,14 +76,14 @@ struct Hold {
         pane = Pane(through: self.tip, facing: camera)
     }
 
-    /// How far around the clay has to come along. Sliding skin sideways by more than about half
-    /// the brush folds it over what lies ahead, so a longer slide takes more with it. Pulling
-    /// straight out doesn't.
-    func reach(_ radius: Float) -> Float {
-        let way = tip - start, slide = (way - normal * way.dot(normal)).length * 1.75
-        guard slide > radius else { return radius }
-        // In steps, so it isn't gathered anew for every hair's breadth.
-        return radius * min(1.4, pow(1.12, (log2(slide / radius) / log2(1.12)).rounded(.up)))
+    /// Which way the clay slides sideways, and how far ahead of the brush it has to start moving.
+    ///
+    /// Skin slid by more than about half the brush folds over what lies ahead. So what is ahead is
+    /// pushed along, farther ahead the longer the slide. Pulling straight out doesn't need that.
+    func slide(_ radius: Float) -> (way: Vec3, ahead: Float)? {
+        let way = tip - start, along = way - normal * way.dot(normal), far = along.length * 1.75
+        guard far > radius else { return nil }
+        return (along.normalized(), min(far, radius * 3))
     }
 
     /// Catches up with the finger and the view.

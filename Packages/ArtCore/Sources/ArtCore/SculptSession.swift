@@ -644,7 +644,9 @@ public final class SculptSession {
                 current.stroke.beforeGrab { hit(current.mesh, ray, toObject: current.toObject, toWorld: current.toWorld)?.world }
             }
             current.hold = hold
-            current.stroke.reachGrab(hold.reach(current.radius) * current.scale)
+            current.stroke.slideGrab(hold.slide(current.radius).map {
+                (current.toObject.transformVector($0.way).normalized(), $0.ahead * current.scale)
+            })
             current.stroke.moveGrab(
                 to: current.toObject.transformVector(hold.tip - hold.start), lift: current.toObject.transformVector(hold.lift))
             if cursor != nil { showCursor(.init(position: hold.tip, normal: hold.pane.normal, radius: current.radius), current) }

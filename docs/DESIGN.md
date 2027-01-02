@@ -93,7 +93,7 @@ Glass has no depth, so a finger that drags clay down says nothing about whether 
 closer. **Grab** moves along a pane that stands straight up through the spot it took hold of, so down
 on the screen is down for the clay however the view is tilted. Seen from high above, the pane lies
 flat. What is held slides over clay that bulges out in front of the pane, because going through it
-would press a dent. A long slide takes more of the clay around it along, or the skin would fold.
+would press a dent. On a long slide it pushes along what lies ahead, or the skin would fold.
 
 Two things make the depth visible and adjustable:
 
