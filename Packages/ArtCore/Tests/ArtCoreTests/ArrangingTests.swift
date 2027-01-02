@@ -181,6 +181,20 @@ import Testing
         }
     }
 
+    /// A finger that lifts before it has gone far enough to pull.
+    @Test func tappingTheEndOfAHandleKeepsTheShapeInHand() {
+        let s = session()
+        s.add(.ball, mesh: mesh())
+        settle(s)
+        let id = s.activeID
+        for handle in s.handles where handle.knob != nil {
+            tap(s, handle.knob!)
+            #expect(s.isPicked && s.activeID == id)
+        }
+        tap(s, Vec2(30, 200))
+        #expect(!s.isPicked)
+    }
+
     @Test func ringsTurnAndStopAtEvenSteps() {
         let s = session()
         s.tool = .turn
@@ -197,7 +211,10 @@ import Testing
         #expect(abs(a - .pi / 2) < 1e-4)
         let up = s.activeObject!.transform.rotation.rotate(Vec3(1, 0, 0))
         #expect((up - Vec3(0, 1, 0)).length < 1e-3)
+        // The system taking the finger away keeps what came so far, as one step.
         s.touchesCancelled()
+        #expect((s.activeObject!.transform.rotation.rotate(Vec3(1, 0, 0)) - up).length < 1e-5)
+        s.undo()
         #expect(s.activeObject!.transform.rotation == .identity && !s.canUndo)
     }
 

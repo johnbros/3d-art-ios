@@ -46,6 +46,19 @@ final class MenusUITests: XCTestCase {
         keepPicture("m3 dark and wide")
     }
 
+    @MainActor func testEveryMove() {
+        let app = open()
+        app.buttons["mode-animate"].tap()
+        sleep(1)
+        for move in ["Spin", "Float", "Sway", "Hop"] {
+            pick(move, from: "moves", app)
+            if app.buttons["play"].label == "Pause" { app.buttons["play"].tap() }
+        }
+        pick("Hold still here", from: "time options", app)
+        pick("Delete all movement", from: "time options", app)
+        keepPicture("m4 still again")
+    }
+
     /// A room needs a floor, so asking for one in a piece without starts a scene.
     @MainActor func testARoomFromAPiece() {
         let app = open()

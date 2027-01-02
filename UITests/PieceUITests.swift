@@ -5,8 +5,8 @@ import XCTest
 final class PieceUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    /// An armored beast, and then the ruined hall it lives in, lit for a picture.
-    @MainActor func testBeastInARuinedHall() throws { try make("beast", "hall") }
+    /// An armored beast that roars, and then the ruined hall it lives in, lit for a picture.
+    @MainActor func testBeastInARuinedHall() throws { try make("beast", "roar", "hall") }
 
     @MainActor private func make(_ names: String...) throws {
         let steps = try names.flatMap { name in
@@ -22,6 +22,9 @@ final class PieceUITests: XCTestCase {
         let finger = Finger(canvas: canvas)
         // Dials remember where they are, and so does this.
         var size: [String: Double] = [:], strength: [String: Double] = [:]
+
+        /// Longer when it is tried again, for a Mac that is slow to notice.
+        var hold = 0.2
 
         func perform(_ step: String) throws {
             let words = step.split(separator: " ", maxSplits: 1).map(String.init), rest = words.count > 1 ? words[1] : ""
@@ -41,7 +44,7 @@ final class PieceUITests: XCTestCase {
                 XCTAssertEqual(dial.value as? String, wanted)
             case "add": addShape(rest, app)
             case "color": color(rest, app, finger)
-            case "drag": finger.drag(numbers[0], numbers[1], to: numbers[2], numbers[3], hold: 0.2)
+            case "drag": finger.drag(numbers[0], numbers[1], to: numbers[2], numbers[3], hold: hold)
             case "twice":
                 finger.place(numbers[0], numbers[1]).doubleTap()
                 sleep(1)
@@ -116,6 +119,7 @@ final class PieceUITests: XCTestCase {
             let before = Standing.still(canvas)
             var isRight = false
             for attempt in 0..<4 where !isRight {
+                hold = 0.2 + 0.3 * Double(attempt)
                 if attempt > 0 {
                     retried += 1
                     print("step \(n) again: \(step), wanted \(check), got \(Standing.still(canvas))")
