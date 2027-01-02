@@ -55,6 +55,14 @@ If Xcode says the Metal toolchain is missing, let it download it, or run
 | Make it shiny, metal or glass | Color, then the finish at the bottom |
 | Blend two colors | Paint, Soften, then rub where they meet |
 | Use a color again that is already there | Paint, Pick, then touch it |
+| Choose the time of day | Scene, Sky |
+| Move the sun | Scene, then drag the Sun dial |
+| Hang up a lamp | Scene, Lamp, then drag it |
+| Keep an angle you like | Scene, Angles, Keep this view |
+| Make a finished picture | Scene, Picture |
+| Make something move | Animate, then Ready-made, or pick a time and move the shape |
+| Make it bend | Animate, Bones, then drag along the body and each limb |
+| Pose it | Animate, Bend, then drag the dot at the end of a bone |
 | Start a new piece or scene, or a project | My art |
 | Put a piece in a project or folder | My art, touch and hold it, Move to |
 | Send a model, a picture, or a video of it turning | Send |

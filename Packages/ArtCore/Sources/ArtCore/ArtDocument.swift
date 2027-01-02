@@ -76,9 +76,17 @@ public final class ArtDocument {
     /// How many changes could be undone.
     public var stepCount: Int { past.count }
     public var canRedo: Bool { !future.isEmpty }
-    public var undoByteCount: Int { past.reduce(0) { $0 + $1.byteCount } }
+    public var undoByteCount: Int { (past + future).reduce(0) { $0 + $1.byteCount } }
 
-    public func perform(_ change: Change) { remember(apply(change)) }
+    public func perform(_ change: Change) {
+        remember(apply(change))
+        followMotion()
+    }
+
+    /// While animating, a change of place is a pose and not a new place to start from.
+    var isAnimating = false
+
+    private func followMotion() { if !isAnimating { scene = scene.followed() } }
 
     /// Records a stroke that has already happened.
     public func record(_ delta: SculptDelta, on id: ObjectID) {
@@ -93,6 +101,20 @@ public final class ArtDocument {
         self.scene = scene
     }
 
+    /// Places and poses what moves as it is at a moment. Nothing changes by that, since where
+    /// things are follows from the motion, so it neither counts as an edit nor needs saving.
+    func pose(_ scene: Scene) {
+        guard scene != self.scene else { return }
+        poseCount += 1
+        self.scene = scene
+    }
+
+    func looksDifferent() { poseCount += 1 }
+
+    /// Goes up whenever things are shown posed in another way, for what is kept from picture to
+    /// picture.
+    public private(set) var poseCount = 0
+
     /// Shows a mesh while a finger is still deciding, in the same way.
     func preview(_ mesh: SculptMesh?, of id: ObjectID) {
         revision += 1
@@ -106,6 +128,7 @@ public final class ArtDocument {
         guard scene != before || !old.isEmpty else { return }
         revision += 1
         remember(old.isEmpty ? .scene(before) : .group(old.map { .mesh($0.key, $0.value) } + [.scene(before)]))
+        followMotion()
     }
 
     public func undo() {
@@ -127,9 +150,24 @@ public final class ArtDocument {
         prepared = nil
         future.removeAll()
         past.append(Entry(change: change, byteCount: change.byteCount))
+        forgetUndo(past: undoByteLimit)
+    }
+
+    /// Lets go of the oldest changes, for when memory runs short. The latest can always be undone,
+    /// however big it is.
+    public func forgetUndo(past limit: Int) {
         var total = undoByteCount
-        // The latest change can always be undone, however big it is.
-        while total > undoByteLimit, past.count > 1 { total -= past.removeFirst().byteCount }
+        func drop(_ steps: inout [Entry], keeping least: Int) {
+            var count = 0
+            while total > limit, count < steps.count - least {
+                total -= steps[count].byteCount
+                count += 1
+            }
+            steps.removeFirst(count)
+        }
+        // First what was undone longest ago, which takes the most steps to get back to.
+        drop(&future, keeping: 0)
+        drop(&past, keeping: 1)
     }
 
     /// Makes a change and returns the one that takes it back.
